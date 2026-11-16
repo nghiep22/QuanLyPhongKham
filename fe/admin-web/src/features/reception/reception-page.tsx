@@ -2,11 +2,16 @@ import { ApiClientError } from '@clinic/generated-api-client'
 import type { CheckInCandidate, CreateWalkInRequest, ReceptionPatient, ReceptionWorkspace } from '@clinic/generated-api-types'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useRef, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { apiClient } from '../../shared/api/client'
-import { openPrintDocument, receptionSlipPrintDocument } from '../../shared/printing'
+import { openPrintDocument, receptionSlipPrintDocument, registrationSlipPrintDocument } from '../../shared/printing'
+import { CollapsiblePanel } from '../../shared/ui/collapsible-panel'
+import { workflowUrl } from '../../shared/workflow-url'
 import { getAdminAccess } from '../auth/admin-access'
 import { useAuth } from '../auth/auth-context'
 import { scopedSelection } from './scoped-selection'
+import { RegistrationDesk } from './registration-desk'
+import { ServicePrepaymentDesk } from './service-prepayment-desk'
 
 function idempotencyKey() {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID()
@@ -25,6 +30,8 @@ function message(error: unknown) {
   if (error.code === 'PATIENT_TIME_CONFLICT') return 'Bệnh nhân đã có lịch hẹn trùng giờ này.'
   if (error.code === 'RECEPTION_STATE_CONFLICT') return 'Lịch hoặc tài nguyên tiếp nhận vừa thay đổi. Hãy tải lại.'
   if (error.code === 'QUEUE_STATE_CONFLICT') return 'Số hàng đợi đã đổi trạng thái. Hãy tải lại trước khi thao tác.'
+  if (error.code === 'QUEUE_SESSION_HAS_PENDING_WORK') return 'Còn lịch hẹn hoặc số đang xử lý. Hãy hoàn tất hoặc hủy đúng quy trình trước khi kết ca.'
+  if (error.code === 'QUEUE_SESSION_STATE_CONFLICT') return 'Phiên hàng đợi vừa thay đổi. Hãy tải lại.'
   if (error.code === 'ENCOUNTER_CANCELLATION_NOT_ALLOWED') return 'Chỉ có thể hủy lượt đang chờ hoặc đang khám.'
   if (error.code === 'ENCOUNTER_MEDICATION_NOT_REVERSED') return 'Cần đảo toàn bộ thuốc đã cấp trước khi hủy lượt khám.'
   if (error.code === 'ENCOUNTER_HAS_PAYMENT') return 'Lượt khám đã có thanh toán nên không thể hủy.'
@@ -34,48 +41,126 @@ function message(error: unknown) {
 
 export function ReceptionPage() {
   const { user } = useAuth()
-  const { canCancelEncounters } = getAdminAccess(user)
+  const { canCancelEncounters, canUseClinical, canManageQueueSession, canManageAppointments, canManagePatients } = getAdminAccess(user)
+  const [params] = useSearchParams()
+  const requestedBranchId = params.get('branchId') ?? ''
+  const focusedAppointmentId = params.get('appointmentId') ?? ''
   const queryClient = useQueryClient()
-  const [branchId, setBranchId] = useState('')
+  const [branchId, setBranchId] = useState(requestedBranchId)
+  const focusedEncounterId = params.get('encounterId') ?? ''
   const branches = useQuery({ queryKey: ['reception-branches'], queryFn: () => apiClient.reception.branches() })
-  const selectedBranchId = branchId || branches.data?.data[0]?.publicId || ''
+  const selectedBranchId = branches.data?.data.some((branch) => branch.publicId === branchId)
+    ? branchId : branches.data?.data[0]?.publicId || ''
+  const linkedBranchMatches = !requestedBranchId || requestedBranchId === selectedBranchId
   const workspace = useQuery({ queryKey: ['reception', selectedBranchId], queryFn: () => apiClient.reception.get(selectedBranchId),
     enabled: Boolean(selectedBranchId), refetchInterval: 15_000 })
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ['reception', selectedBranchId] })
   const [callError, setCallError] = useState<unknown>(null); const [calling, setCalling] = useState(false)
-  const callNext = async () => { if (!selectedBranchId) return; setCalling(true); setCallError(null); try {
+  const [callNotice, setCallNotice] = useState('')
+  const callNext = async () => { if (!selectedBranchId) return; setCalling(true); setCallError(null); setCallNotice(''); try {
     const response = await apiClient.reception.callNext({ branchPublicId: selectedBranchId }); refresh()
-    if (!response.data) window.alert('Chưa có bệnh nhân đến giờ được gọi.')
+    setCallNotice(response.data ? `Đã gọi số ${response.data.displayNumber}. Bảng gọi số sẽ tự cập nhật.`
+      : 'Chưa có lượt có thể gọi. Kiểm tra lượt đã gọi hoặc tải lại hàng đợi.')
   } catch (error) { setCallError(error) } finally { setCalling(false) } }
 
   if (branches.isLoading) return <div className="page-state">Đang tải phạm vi tiếp nhận…</div>
   if (branches.error) return <div className="page-state error-state">{message(branches.error)}</div>
   if (!branches.data?.data.length) return <div className="page-state error-state">Tài khoản chưa được cấp phạm vi tiếp nhận.</div>
   const data = workspace.data?.data
+  const canCallNext = data?.branch.queueSessionStatus === 'OPEN'
+    && data.queue.some((ticket) => ticket.status === 'WAITING' && ticket.eligibleToCall)
+  const callUnavailableReason = !data ? 'Đang tải hàng đợi.'
+    : data.branch.queueSessionStatus === 'CLOSED' ? 'Phiên hàng đợi đã kết ca.'
+      : !data.queue.some((ticket) => ticket.status === 'WAITING') ? 'Chưa có bệnh nhân đã check-in đang chờ khám.'
+        : !canCallNext ? 'Chưa có lượt sẵn sàng được gọi. Hãy tải lại hàng đợi.' : ''
   return <><header><div><span className="eyebrow">TIẾP NHẬN BỆNH NHÂN</span><h1>Tiếp nhận & hàng đợi</h1>
-    <p>Tiếp nhận theo ô giờ của bác sĩ và gọi số khi gần đến giờ phục vụ.</p></div>
-    <button type="button" disabled={calling || !data?.queue.some((ticket) => ticket.status === 'WAITING' && ticket.eligibleToCall)}
-      onClick={() => void callNext()}>{calling ? 'Đang gọi…' : 'Gọi bệnh nhân kế tiếp'}</button></header>
-    <section className="panel reception-toolbar"><label>Chi nhánh<select value={selectedBranchId} onChange={(event) => setBranchId(event.target.value)}>
+    <p>Phát số khi đến, gọi làm hồ sơ, thu phí khám và chuyển vào hàng chờ bác sĩ.</p></div>
+    <div className="reception-call-action">
+      {canManageAppointments && canManagePatients && selectedBranchId && <Link className="workflow-link" to={workflowUrl('/appointments', {
+        branchId: selectedBranchId, new: '1',
+      })}>Đặt lịch hẹn mới</Link>}
+      <button type="button" disabled={calling || !canCallNext}
+      onClick={() => void callNext()}>{calling ? 'Đang gọi…' : 'Gọi bệnh nhân kế tiếp'}</button>
+      {callUnavailableReason && <small role="status">{callUnavailableReason}</small>}</div></header>
+    <section className="panel reception-toolbar"><label>Chi nhánh<select value={selectedBranchId} onChange={(event) => {
+      setBranchId(event.target.value); setCallNotice(''); setCallError(null)
+    }}>
       {branches.data.data.map((item) => <option key={item.publicId} value={item.publicId}>{item.name}</option>)}</select></label>
       {data && <div className="policy-note"><strong>Ngày nghiệp vụ {data.branch.businessDate}</strong>
-        <span>Check-in từ trước giờ hẹn {data.branch.checkInEarlyMinutes} phút đến sau giờ kết thúc {data.branch.checkInLateMinutes} phút. Walk-in nhận khi có ô giờ trong {data.branch.walkInMaxWaitMinutes} phút tới; gọi số sớm tối đa 10 phút.</span></div>}
+        <span>Check-in từ trước giờ hẹn {data.branch.checkInEarlyMinutes} phút đến sau giờ kết thúc {data.branch.checkInLateMinutes} phút. Walk-in nhận khi có ô giờ trong {data.branch.walkInMaxWaitMinutes} phút tới; bệnh nhân đã check-in có thể được gọi ngay theo thứ tự hàng đợi.</span></div>}
+      {selectedBranchId && <Link className="secondary workflow-link" to={`/queue-display/${encodeURIComponent(selectedBranchId)}`}
+        target="_blank" rel="noopener noreferrer">Mở bảng gọi số</Link>}
       <button type="button" className="secondary" onClick={refresh}>Tải lại</button></section>
     {Boolean(callError) && <div className="form-error" role="alert">{message(callError)}</div>}
+    {callNotice && <div className="form-success" role="status">{callNotice}</div>}
     {workspace.isLoading ? <div className="page-state panel">Đang tải quầy tiếp nhận…</div>
       : workspace.error ? <div className="page-state error-state">{message(workspace.error)}</div>
-        : data && <><section className="reception-grid"><QueueBoard key={selectedBranchId} branch={data.branch} tickets={data.queue} refresh={refresh}
+        : data && <><QueueSessionPanel key={`session-${selectedBranchId}`} branch={data.branch}
+          canManage={canManageQueueSession} refresh={refresh} />
+          {focusedAppointmentId && linkedBranchMatches && <div className="panel workflow-context" role="status">
+          <strong>Lịch được chuyển từ màn Lịch hẹn</strong>
+          <span>{focusedEncounterId && data.queue.some((item) => item.encounterPublicId === focusedEncounterId)
+            ? 'Đã check-in. Số vừa cấp được đánh dấu trong hàng đợi.'
+            : data.appointments.some((item) => item.publicId === focusedAppointmentId)
+            ? 'Lịch đang chờ check-in và được đánh dấu bên dưới.'
+            : 'Lịch không còn trong danh sách chờ check-in. Kiểm tra hàng đợi hoặc tải lại trạng thái lịch hẹn.'}</span>
+        </div>}
+          <RegistrationDesk key={`registration-${selectedBranchId}`} branch={data.branch} data={data}
+            printedBy={user?.displayName ?? null} refresh={refresh} />
+          <ServicePrepaymentDesk key={`service-payment-${selectedBranchId}`} branch={data.branch}
+            printedBy={user?.displayName ?? null} />
+          <section className="reception-grid"><QueueBoard key={selectedBranchId} branch={data.branch} tickets={data.queue} refresh={refresh}
           printedBy={user?.displayName ?? null}
-          canCancel={canCancelEncounters} />
-          <AppointmentArrivals items={data.appointments} refresh={refresh} /></section>
-          <WalkInPanel key={selectedBranchId} branchId={selectedBranchId} data={data} refresh={refresh} /></>}
+          canCancel={canCancelEncounters} canUseClinical={canUseClinical} focusedEncounterId={focusedEncounterId} />
+          </section></>}
   </>
 }
 
-function QueueBoard({ branch, tickets, printedBy, refresh, canCancel }: {
+function QueueSessionPanel({ branch, canManage, refresh }: { branch: ReceptionWorkspace['branch'];
+  canManage: boolean; refresh: () => void }) {
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<unknown>(null)
+  const [notice, setNotice] = useState('')
+  const closing = branch.queueSessionStatus !== 'CLOSED'
+  const blockers = branch.openTicketCount + branch.activeAppointmentCount
+  const change = async () => {
+    if (reason.trim().length < 10 || reason.trim().length > 500) return
+    if (closing && !window.confirm(`Xác nhận kết ca hàng đợi của ${branch.name} ngày ${branch.businessDate}?`)) return
+    setBusy(true); setError(null); setNotice('')
+    try {
+      const response = await apiClient.reception.changeSession({ branchPublicId: branch.publicId,
+        action: closing ? 'CLOSE' : 'REOPEN', reason: reason.trim() })
+      setNotice(response.data.status === 'CLOSED' ? 'Đã kết ca hàng đợi.' : 'Đã mở lại phiên hàng đợi.')
+      setReason(''); refresh()
+    } catch (cause) { setError(cause) }
+    finally { setBusy(false) }
+  }
+  return <CollapsiblePanel title="Phiên hàng đợi" detail={`${branch.businessDate} · ${branch.queueSessionStatus === 'CLOSED' ? 'Đã kết ca' : branch.queueSessionStatus === 'OPEN' ? 'Đang mở' : 'Chưa phát số'}`} defaultOpen={false}>
+    <div className="queue-session-panel"><div><span className="eyebrow">PHIÊN HÀNG ĐỢI · {branch.businessDate}</span>
+    <h2>{branch.queueSessionStatus === 'CLOSED' ? 'Đã kết ca' : branch.queueSessionStatus === 'OPEN' ? 'Đang mở' : 'Chưa phát số'}</h2>
+    <p>Đã cấp {branch.queueLastNumber} số. Còn {branch.openTicketCount} số chưa xử lý và {branch.activeAppointmentCount} lịch đang hoạt động.</p>
+    {branch.queueSessionStatus === 'CLOSED' && <p>Lượt tiếp nhận hợp lệ mới sẽ tự mở lại phiên khi cấp số tiếp theo.</p>}
+    {closing && blockers > 0 && <p className="queue-session-blockers">Cần hoàn tất hoặc xử lý các số và lịch đang hoạt động trước khi kết ca.</p>}
+  </div>
+    {canManage && <div className="queue-session-action"><label>Lý do {closing ? 'kết ca' : 'mở lại'}
+      <textarea rows={2} maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)}
+        placeholder="Ghi rõ lý do, tối thiểu 10 ký tự" /></label>
+      <button type="button" className={closing ? 'secondary' : ''}
+        disabled={busy || reason.trim().length < 10 || (closing && blockers > 0)} onClick={() => void change()}>
+        {busy ? 'Đang xử lý…' : closing ? 'Kết ca hàng đợi' : 'Mở lại phiên'}</button>
+    </div>}
+    {notice && <div className="form-success" role="status">{notice}</div>}
+    {Boolean(error) && <div className="form-error" role="alert">{message(error)}</div>}
+    </div></CollapsiblePanel>
+}
+
+function QueueBoard({ branch, tickets, printedBy, refresh, canCancel, canUseClinical, focusedEncounterId }: {
   branch: ReceptionWorkspace['branch']; tickets: ReceptionWorkspace['queue']; printedBy: string | null;
-  refresh: () => void; canCancel: boolean
+  refresh: () => void; canCancel: boolean; canUseClinical: boolean; focusedEncounterId: string
 }) {
+  const arrivals = useQuery({ queryKey: ['reception-arrivals', branch.publicId],
+    queryFn: () => apiClient.registration.list(branch.publicId), refetchInterval: 10_000 })
   const groups = [['SERVING', 'Đang phục vụ'], ['CALLED', 'Đã gọi'], ['WAITING', 'Đang chờ'],
     ['SKIPPED', 'Đã bỏ qua']] as const
   const [busy, setBusy] = useState(''); const [error, setError] = useState<unknown>(null); const [notice, setNotice] = useState('')
@@ -106,18 +191,24 @@ function QueueBoard({ branch, tickets, printedBy, refresh, canCancel }: {
     } catch (cause) { setError(cause) }
     finally { setBusy('') }
   }
-  return <section className="panel queue-board"><div className="detail-heading"><div><h2>Hàng đợi hiện tại</h2>
-    <p>{tickets.length} bệnh nhân đang chờ, được gọi, phục vụ hoặc đã bỏ qua.</p></div></div>
+  return <CollapsiblePanel title="Hàng đợi hiện tại" detail={`${tickets.length} bệnh nhân đang chờ hoặc xử lý`}>
     {notice && <div className="form-success" role="status">{notice}</div>}
     {Boolean(error) && <div className="form-error" role="alert">{message(error)}</div>}
     <div className="queue-columns">{groups.map(([status, label]) => <div key={status}><h3>{label}</h3>
-      {tickets.filter((ticket) => ticket.status === status).map((ticket) => <article className={`queue-ticket queue-${status.toLowerCase()}`} key={ticket.publicId}>
+      {tickets.filter((ticket) => ticket.status === status).map((ticket) => <article className={`queue-ticket queue-${status.toLowerCase()}${ticket.encounterPublicId === focusedEncounterId ? ' workflow-focused' : ''}`} key={ticket.publicId}>
         <strong>{ticket.displayNumber}</strong><div><b>{ticket.patient.fullName}</b><span>{ticket.patient.code} · {ticket.doctor.fullName}</span>
           <small>{ticket.room?.name ?? 'Chưa xếp phòng'}{ticket.priorityLevel ? ` · Ưu tiên ${ticket.priorityLevel}` : ''}
             {ticket.plannedStartTimeLocal ? ` · Giờ dự kiến ${ticket.plannedStartTimeLocal}` : ''}
             {ticket.status === 'WAITING' && ticket.estimatedWaitMinutes !== null ? ` · Còn ${ticket.estimatedWaitMinutes} phút đến giờ dự kiến` : ''}</small></div>
         <div className="queue-ticket-actions"><button type="button" className="secondary"
-          onClick={() => openPrintDocument(receptionSlipPrintDocument(branch, ticket, printedBy))}>In phiếu</button>
+          onClick={() => { const arrival = arrivals.data?.data.find((item) => item.encounterPublicId === ticket.encounterPublicId)
+            openPrintDocument(arrival ? registrationSlipPrintDocument(branch, ticket,
+              arrival.paymentNumber && arrival.paymentAmount
+                ? { number: arrival.paymentNumber, amount: arrival.paymentAmount } : null, printedBy)
+              : receptionSlipPrintDocument(branch, ticket, printedBy)) }}>In phiếu</button>
+          {canUseClinical && <Link className="secondary workflow-link" to={workflowUrl('/clinical', {
+            branchId: branch.publicId, encounterId: ticket.encounterPublicId,
+          })}>Mở lượt khám</Link>}
           {status === 'CALLED' && <button type="button" className="secondary" disabled={Boolean(busy)}
             onClick={() => void changeStatus(ticket, 'SKIP')}>Bỏ qua</button>}
           {status === 'SKIPPED' && <button type="button" className="secondary" disabled={Boolean(busy)}
@@ -126,10 +217,13 @@ function QueueBoard({ branch, tickets, printedBy, refresh, canCancel }: {
             {busy === ticket.publicId ? 'Đang hủy…' : 'Hủy lượt'}
           </button>}</div></article>)}
       {!tickets.some((ticket) => ticket.status === status) && <div className="empty-column">Trống</div>}</div>)}</div>
-  </section>
+  </CollapsiblePanel>
 }
 
-function AppointmentArrivals({ items, refresh }: { items: CheckInCandidate[]; refresh: () => void }) {
+export function AppointmentArrivals({ items, refresh, focusedAppointmentId, onCheckedIn }: {
+  items: CheckInCandidate[]; refresh: () => void; focusedAppointmentId: string;
+  onCheckedIn: (encounterId: string) => void
+}) {
   const [busy, setBusy] = useState(''); const [error, setError] = useState<unknown>(null)
   const [notice, setNotice] = useState('')
   const checkIn = async (item: CheckInCandidate) => { const entered = window.prompt('Mức ưu tiên 0–9:', '0')
@@ -137,11 +231,14 @@ function AppointmentArrivals({ items, refresh }: { items: CheckInCandidate[]; re
     if (!Number.isInteger(priority) || priority < 0 || priority > 9) { setError(new Error('priority')); return }
     setBusy(item.publicId); setError(null); setNotice(''); try {
       const response = await apiClient.reception.checkIn(item.publicId, { priorityLevel: priority }, idempotencyKey())
-      setNotice(`Đã cấp số ${response.data.displayNumber}. Dùng “In phiếu” tại hàng đợi để giao bệnh nhân.`); refresh()
+      setNotice(`Đã cấp số ${response.data.displayNumber}. Dùng “In phiếu” tại hàng đợi để giao bệnh nhân.`)
+      onCheckedIn(response.data.encounterPublicId); refresh()
     }
     catch (cause) { setError(cause) } finally { setBusy('') } }
   return <section className="panel arrival-list"><h2>Lịch chờ check-in</h2><p>{items.length} lịch CONFIRMED trong ngày nghiệp vụ.</p>
-    {items.map((item) => <article key={item.publicId} className="arrival-card"><div><strong>{item.startTimeLocal} · {item.patient.fullName}</strong>
+    {items.map((item) => <article key={item.publicId}
+      className={`arrival-card${item.publicId === focusedAppointmentId ? ' workflow-focused' : ''}`}>
+      <div><strong>{item.startTimeLocal} · {item.patient.fullName}</strong>
       <span>{item.code} · {item.service.name}</span><small>{item.doctor.fullName} · {item.room.name}</small></div>
       <button type="button" disabled={Boolean(busy)} onClick={() => void checkIn(item)}>{busy === item.publicId ? 'Đang cấp số…' : 'Check-in'}</button></article>)}
     {!items.length && <div className="empty-column">Không có lịch chờ check-in.</div>}
@@ -150,9 +247,11 @@ function AppointmentArrivals({ items, refresh }: { items: CheckInCandidate[]; re
   </section>
 }
 
-function WalkInPanel({ branchId, data, refresh }: { branchId: string; data: ReceptionWorkspace; refresh: () => void }) {
+export function WalkInPanel({ branchId, data, refresh }: { branchId: string; data: ReceptionWorkspace; refresh: () => void }) {
   const [patientQuery, setPatientQuery] = useState(''); const [patients, setPatients] = useState<ReceptionPatient[]>([])
-  const [patient, setPatient] = useState<ReceptionPatient | null>(null); const [serviceId, setServiceId] = useState(data.services[0]?.publicId ?? '')
+  const [patient, setPatient] = useState<ReceptionPatient | null>(null)
+  const [serviceId, setServiceId] = useState(() => data.services.find((service) => data.walkInSlots.some((slot) =>
+    slot.servicePublicId === service.publicId))?.publicId ?? data.services[0]?.publicId ?? '')
   const selectedServiceId = scopedSelection(serviceId, data.services)
   const eligibleDoctors = useMemo(() => data.doctors.filter((doctor) => data.walkInSlots.some((item) =>
     item.doctorPublicId === doctor.publicId && item.servicePublicId === selectedServiceId)), [data, selectedServiceId])
@@ -187,12 +286,16 @@ function WalkInPanel({ branchId, data, refresh }: { branchId: string; data: Rece
       className={patient?.publicId === item.publicId ? 'selected-choice' : 'secondary'} onClick={() => setPatient(item)}>{item.fullName} · {item.code}</button>)}</div>}
     {patient && <div className="walk-in-fields"><label>Dịch vụ<select value={selectedServiceId} onChange={(event) => { setServiceId(event.target.value); setDoctorId('') }}>
       {data.services.map((item) => <option value={item.publicId} key={item.publicId}>{item.name} · {Number(item.priceAmount).toLocaleString('vi-VN')} ₫</option>)}</select></label>
-      <label>Bác sĩ<select value={selectedDoctorId} onChange={(event) => setDoctorId(event.target.value)}>{eligibleDoctors.map((item) =>
+      <label>Bác sĩ<select value={selectedDoctorId} onChange={(event) => setDoctorId(event.target.value)}>
+        {!eligibleDoctors.length && <option value="">Chưa có bác sĩ có ô giờ trống</option>}{eligibleDoctors.map((item) =>
         <option value={item.publicId} key={item.publicId}>{item.fullName}</option>)}</select></label>
-      <label>Phòng<select value={selectedRoomId} onChange={(event) => setRoomId(event.target.value)}>{eligibleRooms.map((item) =>
+      <label>Phòng<select value={selectedRoomId} onChange={(event) => setRoomId(event.target.value)}>
+        {!eligibleRooms.length && <option value="">Chưa có phòng có ô giờ trống</option>}{eligibleRooms.map((item) =>
         <option value={item.publicId} key={item.publicId}>{item.name}</option>)}</select></label>
       {nextSlot ? <p className="wide policy-note">Giờ khám gần nhất: {nextSlot.startTimeLocal}. Slot có thể thay đổi trước khi xác nhận.</p>
-        : <p className="wide policy-note">Dịch vụ, bác sĩ và phòng này chưa có ô giờ trống trong giới hạn chờ.</p>}
+        : <p className="wide policy-note">{eligibleDoctors.length
+          ? 'Bác sĩ và phòng này chưa có ô giờ trống trong giới hạn chờ.'
+          : `Dịch vụ này chưa có bác sĩ với ô giờ trống trong ${data.branch.walkInMaxWaitMinutes} phút tới. Hãy chọn dịch vụ khác.`}</p>}
       <label>Ưu tiên<select value={priority} onChange={(event) => setPriority(Number(event.target.value))}>{Array.from({ length: 10 }, (_, value) =>
         <option value={value} key={value}>{value === 0 ? '0 · Thường' : value}</option>)}</select></label>
       <label className="wide">Lý do khám<input maxLength={1000} value={complaint} onChange={(event) => setComplaint(event.target.value)} /></label>

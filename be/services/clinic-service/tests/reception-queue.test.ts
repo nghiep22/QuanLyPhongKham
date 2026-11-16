@@ -5,7 +5,7 @@ import { createApp } from '../src/app.js';
 import type { ClinicPrincipal, PrincipalAuthenticator } from '../src/modules/identity/index.js';
 import { ReceptionService } from '../src/modules/reception-queue/reception.service.js';
 import type {
-  QueueCommandResult, ReceptionRepository, ReceptionWorkspace, WalkInInput,
+  PublicQueueBoard, QueueCommandResult, QueueSessionResult, ReceptionRepository, ReceptionWorkspace, WalkInInput,
 } from '../src/modules/reception-queue/reception.types.js';
 
 const branchId = randomUUID(); const appointmentId = randomUUID(); const patientId = randomUUID();
@@ -22,7 +22,9 @@ const workspace: ReceptionWorkspace = {
   branch: { publicId: branchId, code: 'MAIN', name: 'Chi nhánh chính', timezoneName: 'SE Asia Standard Time',
     medicalLicenseNo: 'GPHĐ-001', phone: '02812345678', email: 'main@clinic.test', addressLine: '1 Nguyễn Huệ',
     ward: 'Bến Nghé', district: 'Quận 1', province: 'TP.HCM',
-    businessDate: '2026-09-13', checkInEarlyMinutes: 120, checkInLateMinutes: 180,
+    businessDate: '2026-09-13', queueSessionStatus: 'OPEN', queueLastNumber: 3,
+    openTicketCount: 1, activeAppointmentCount: 1,
+    checkInEarlyMinutes: 120, checkInLateMinutes: 180,
     walkInMaxWaitMinutes: 45 },
   queue: [{ publicId: randomUUID(), encounterPublicId: randomUUID(), displayNumber: 'A0001',
     priorityLevel: 0, status: 'WAITING',
@@ -48,10 +50,29 @@ const workspace: ReceptionWorkspace = {
 };
 
 class MemoryReception implements ReceptionRepository {
-  denied = false; checkInError?: number; walkInError?: number; cancelError?: number; calls = [result('A0002'), result('A0003')];
+  denied = false; publicQueueError?: number; checkInError?: number; walkInError?: number; cancelError?: number;
+  calls = [result('A0002'), result('A0003')];
   ticketStatus: 'CALLED' | 'SKIPPED' = 'CALLED'; queueActionError?: number;
   cancelled: { encounterId: string; reason: string } | null = null;
   idempotency = new Map<string, { payload: string; result: QueueCommandResult }>();
+  publicQueueBoard(): Promise<PublicQueueBoard> {
+    if (this.publicQueueError) return Promise.reject({ number: this.publicQueueError });
+    return Promise.resolve({ branch: { publicId: branchId, name: 'Chi nhánh chính', businessDate: '2026-09-13' },
+      tickets: [{ displayNumber: 'A0001', status: 'CALLED', roomName: 'Phòng 1',
+        calledAtUtc: '2026-09-13T02:00:00.000Z', stage: 'EXAM' },
+      { displayNumber: 'A0002', status: 'WAITING', roomName: 'Phòng 2', calledAtUtc: null, stage: 'EXAM' }] });
+  }
+  sessionError?: number;
+  sessionStatus: QueueSessionResult['status'] = 'OPEN';
+  sessionChanges = 0;
+  changeQueueSessionStatus(_actor: ClinicPrincipal, _branchId: string, action: 'CLOSE' | 'REOPEN') {
+    if (this.sessionError) return Promise.reject({ number: this.sessionError });
+    const next = action === 'CLOSE' ? 'CLOSED' : 'OPEN';
+    if (next !== this.sessionStatus) this.sessionChanges++;
+    this.sessionStatus = next;
+    return Promise.resolve({ publicId: randomUUID(), businessDate: '2026-09-13',
+      status: this.sessionStatus, lastNumber: 3 });
+  }
   branches() { return Promise.resolve([{ publicId: branchId, code: 'MAIN', name: 'Chi nhánh chính',
     timezoneName: 'SE Asia Standard Time', medicalLicenseNo: 'GPHĐ-001', phone: '02812345678',
     email: 'main@clinic.test', addressLine: '1 Nguyễn Huệ', ward: 'Bến Nghé', district: 'Quận 1',
@@ -108,6 +129,8 @@ describe('reception and queue vertical slice', () => {
   it('returns the live workspace with branch policy and public identifiers', async () => {
     const response = await request(app(repository)).get('/api/v1/reception').set(auth).query({ branchPublicId: branchId });
     expect(response.status).toBe(200); expect(response.body.data.branch.checkInEarlyMinutes).toBe(120);
+    expect(response.body.data.branch).toMatchObject({ queueSessionStatus: 'OPEN', queueLastNumber: 3,
+      openTicketCount: 1, activeAppointmentCount: 1 });
     expect(response.body.data.branch).toMatchObject({ medicalLicenseNo: 'GPHĐ-001', addressLine: '1 Nguyễn Huệ' });
     expect(response.body.data.queue[0].displayNumber).toBe('A0001');
     expect(response.body.data.queue[0].bookingChannel).toBe('ONLINE');
@@ -165,6 +188,25 @@ describe('reception and queue vertical slice', () => {
     expect(new Set([first.body.data.queueTicketPublicId, second.body.data.queueTicketPublicId]).size).toBe(2);
   });
 
+  it('serves a public queue board without authentication or patient details', async () => {
+    const response = await request(app(repository)).get('/api/v1/public/queue-board').query({ branchPublicId: branchId });
+    expect(response.status).toBe(200);
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.body.data).toEqual({ branch: { publicId: branchId, name: 'Chi nhánh chính',
+      businessDate: '2026-09-13' }, tickets: [{ displayNumber: 'A0001', status: 'CALLED',
+        roomName: 'Phòng 1', calledAtUtc: '2026-09-13T02:00:00.000Z', stage: 'EXAM' },
+      { displayNumber: 'A0002', status: 'WAITING', roomName: 'Phòng 2', calledAtUtc: null, stage: 'EXAM' }] });
+    expect(JSON.stringify(response.body)).not.toMatch(/Nguyễn An|0900000000|BN-1|patientPublicId|encounterPublicId/);
+  });
+
+  it('validates the public board branch and hides inactive branches', async () => {
+    const invalid = await request(app(repository)).get('/api/v1/public/queue-board').query({ branchPublicId: 'bad' });
+    repository.publicQueueError = 53750;
+    const missing = await request(app(repository)).get('/api/v1/public/queue-board').query({ branchPublicId: branchId });
+    expect(invalid.status).toBe(400);
+    expect(missing.status).toBe(404);
+  });
+
   it('explains when walk-in capacity is full', async () => {
     repository.walkInError = 53268;
     const response = await request(app(repository)).post('/api/v1/check-ins/walk-ins').set(auth)
@@ -187,6 +229,32 @@ describe('reception and queue vertical slice', () => {
     expect(skipped.body.data.status).toBe('SKIPPED');
     expect(stale.status).toBe(409); expect(stale.body.error.code).toBe('QUEUE_STATE_CONFLICT');
     expect(recalled.body.data.status).toBe('CALLED');
+  });
+
+  it('requires a reason and authentication for an idempotent session action', async () => {
+    const repository = new MemoryReception();
+    const path = '/api/v1/queues/session';
+    const body = { branchPublicId: branchId, action: 'CLOSE', reason: 'Kết thúc ca chiều.' };
+    const noAuth = await request(app(repository)).post(path).send(body);
+    const invalid = await request(app(repository)).post(path).set(auth).send({ ...body, reason: 'Ngắn' });
+    const first = await request(app(repository)).post(path).set(auth).send(body);
+    const retry = await request(app(repository)).post(path).set(auth).send(body);
+    const reopened = await request(app(repository)).post(path).set(auth)
+      .send({ ...body, action: 'REOPEN', reason: 'Tiếp tục tiếp nhận bệnh nhân.' });
+    expect(noAuth.status).toBe(401); expect(invalid.status).toBe(400);
+    expect(first.body.data.status).toBe('CLOSED'); expect(retry.body.data.status).toBe('CLOSED');
+    expect(reopened.body.data.status).toBe('OPEN'); expect(repository.sessionChanges).toBe(2);
+  });
+
+  it('reports pending work and permission denial when changing a queue session', async () => {
+    const repository = new MemoryReception();
+    const body = { branchPublicId: branchId, action: 'CLOSE', reason: 'Kết thúc ca chiều.' };
+    repository.sessionError = 53771;
+    const pending = await request(app(repository)).post('/api/v1/queues/session').set(auth).send(body);
+    repository.sessionError = 51002;
+    const denied = await request(app(repository)).post('/api/v1/queues/session').set(auth).send(body);
+    expect(pending.status).toBe(409); expect(pending.body.error.code).toBe('QUEUE_SESSION_HAS_PENDING_WORK');
+    expect(denied.status).toBe(403);
   });
 
   it('rejects queue actions outside the staff branch scope', async () => {

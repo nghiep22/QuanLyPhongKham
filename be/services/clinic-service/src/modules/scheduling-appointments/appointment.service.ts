@@ -27,9 +27,10 @@ function mapError(error: unknown): never {
   if (code === 53753) throw new HttpError(409, 'TIME_OFF_OVERLAP', 'Đã có yêu cầu nghỉ trùng thời gian.');
   if ([53113, 53123, 53131, 53733].includes(code ?? 0)) throw new HttpError(409, 'BOOKING_POLICY_CONFLICT', 'Đã ngoài thời hạn cho phép đặt, đổi hoặc hủy lịch.');
   if ([53115, 53116, 53132, 53734].includes(code ?? 0)) throw new HttpError(409, 'AVAILABILITY_CHANGED', 'Bác sĩ hoặc dịch vụ không còn nhận đặt lịch này.');
-  if ([53114, 53118, 53119, 53120, 53122, 53125, 53126, 53134, 53135].includes(code ?? 0)) {
+  if ([53114, 53118, 53119, 53120, 53122, 53125, 53126, 53134, 53135, 53136].includes(code ?? 0)) {
     throw new HttpError(409, 'APPOINTMENT_STATE_CONFLICT', 'Trạng thái lịch hẹn không cho phép thao tác này.');
   }
+  if (code === 52005) throw new HttpError(409, 'SCHEDULE_HAS_SLOTS', 'Ca đã sinh slot; không thể sửa hoặc xóa.');
   if ([52002, 52003, 53103, 53105, 53107, 53121, 53124, 53700, 53701, 53702, 53703, 53705, 53706, 53730, 53751, 53752].includes(code ?? 0)) {
     throw new HttpError(400, 'SCHEDULE_VALIDATION_ERROR', 'Thông tin ca làm việc không hợp lệ.');
   }
@@ -60,11 +61,24 @@ export class AppointmentService {
   async scheduling(actor: ClinicPrincipal, branchPublicId: string, requestId: string) {
     try { return await this.repository.scheduling(actor, branchPublicId, requestId); } catch (error) { mapError(error); }
   }
+  async listScheduleSlots(actor: ClinicPrincipal, branchPublicId: string, serviceDate: string, requestId: string) {
+    try { return await this.repository.listScheduleSlots(actor, branchPublicId, serviceDate, requestId); }
+    catch (error) { mapError(error); }
+  }
   async createSchedule(actor: ClinicPrincipal, input: CreateScheduleInput, requestId: string) {
     try {
       const publicId = await this.repository.createSchedule(actor, input, requestId);
       return { publicId };
     } catch (error) { mapError(error); }
+  }
+  async updateSchedule(actor: ClinicPrincipal, publicId: string, rowVersion: string,
+    input: Omit<CreateScheduleInput, 'branchPublicId'>, requestId: string) {
+    try { await this.repository.updateSchedule(actor, publicId, rowVersion, input, requestId); return { publicId }; }
+    catch (error) { mapError(error); }
+  }
+  async deleteSchedule(actor: ClinicPrincipal, publicId: string, rowVersion: string, requestId: string) {
+    try { await this.repository.deleteSchedule(actor, publicId, rowVersion, requestId); return { publicId }; }
+    catch (error) { mapError(error); }
   }
   async listMySchedules(actor: ClinicPrincipal, requestId: string) {
     try { return await this.repository.listMySchedules(actor, requestId); } catch (error) { mapError(error); }

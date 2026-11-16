@@ -1316,6 +1316,24 @@ export type CreateWorkingScheduleRequest = {
     breaks: Array<ScheduleBreak>;
 };
 
+export type UpdateWorkingScheduleRequest = {
+    rowVersion: string;
+    doctorPublicId: string;
+    roomPublicId: string;
+    weekdayIso: number;
+    localStartTime: string;
+    localEndTime: string;
+    slotDurationMinutes: number;
+    effectiveFrom: string;
+    effectiveTo?: string | null;
+    bookingHorizonDays?: number | null;
+    breaks: Array<ScheduleBreak>;
+};
+
+export type DeleteWorkingScheduleRequest = {
+    rowVersion: string;
+};
+
 export type SchedulingData = {
     branch: {
         publicId: string;
@@ -1360,6 +1378,26 @@ export type SchedulingData = {
 
 export type SchedulingResponse = {
     data: SchedulingData;
+    meta: ResponseMeta;
+    requestId: RequestId;
+};
+
+export type ScheduleSlot = {
+    publicId: string;
+    schedulePublicId: string;
+    doctorPublicId: string;
+    doctorName: string;
+    roomPublicId: string;
+    roomName: string;
+    serviceDateLocal: string;
+    startTimeLocal: string;
+    endTimeLocal: string;
+    status: 'OPEN' | 'BOOKED' | 'BLOCKED' | 'CANCELLED';
+    blockedReason: string | null;
+};
+
+export type ScheduleSlotListResponse = {
+    data: Array<ScheduleSlot>;
     meta: ResponseMeta;
     requestId: RequestId;
 };
@@ -1493,6 +1531,162 @@ export type ReceptionPatientListResponse = {
     requestId: RequestId;
 };
 
+export type ReceptionCallNextRequest = {
+    branchPublicId: string;
+    arrivalChannel: 'DIRECT' | 'ONLINE';
+};
+
+export type IssueArrivalRequest = {
+    branchPublicId: string;
+    appointmentPublicId?: string | null;
+    displayName?: string | null;
+    identityLast4?: string | null;
+};
+
+export type Arrival = {
+    publicId: string;
+    displayNumber: string;
+    arrivalChannel: 'DIRECT' | 'ONLINE';
+    callCount: number;
+    displayName: string;
+    identityLast4: string | null;
+    status: 'WAITING' | 'CALLED' | 'REGISTERED';
+    arrivedAtUtc: string;
+    calledAtUtc: string | null;
+    registeredAtUtc: string | null;
+    appointmentPublicId: string | null;
+    appointmentCode: string | null;
+    patientPublicId: string | null;
+    encounterPublicId: string | null;
+    scheduledStartUtc: string | null;
+    doctorName: string | null;
+    roomName: string | null;
+    paymentNumber: string | null;
+    paymentAmount: string | null;
+};
+
+export type ArrivalListResponse = {
+    data: Array<Arrival>;
+    meta: ResponseMeta;
+    requestId: RequestId;
+};
+
+export type ServicePrepaymentOrder = {
+    publicId: string;
+    encounterPublicId: string;
+    encounterCode: string;
+    patientName: string;
+    patientCode: string;
+    serviceName: string;
+    serviceCode: string;
+    amount: string;
+    status: 'ORDERED' | 'IN_PROGRESS';
+    displayNumber: string | null;
+    doctorName: string;
+    paymentNumber: string | null;
+    paidAtUtc: string | null;
+};
+
+export type ServicePrepaymentListResponse = {
+    data: Array<ServicePrepaymentOrder>;
+    meta: ResponseMeta;
+    requestId: RequestId;
+};
+
+export type ServicePrepaymentRequest = {
+    method: 'CASH' | 'CARD' | 'BANK_TRANSFER' | 'EWALLET' | 'OTHER';
+    externalTransactionId?: string | null;
+};
+
+export type ServicePrepaymentReceiptResponse = {
+    data: {
+        publicId: string;
+    };
+    meta: ResponseMeta;
+    requestId: RequestId;
+};
+
+export type ArrivalReceipt = {
+    publicId: string;
+    displayNumber: string;
+};
+
+export type ArrivalReceiptResponse = {
+    data: ArrivalReceipt;
+    meta: ResponseMeta;
+    requestId: RequestId;
+};
+
+export type NullableArrivalReceiptResponse = {
+    data: ArrivalReceipt | null;
+    meta: ResponseMeta;
+    requestId: RequestId;
+};
+
+export type RegisterArrivalRequest = {
+    patientPublicId: string;
+    doctorPublicId?: string | null;
+    roomPublicId?: string | null;
+    servicePublicId?: string | null;
+    chiefComplaint?: string | null;
+    priorityLevel?: number;
+    paymentMethod: 'CASH' | 'CARD' | 'BANK_TRANSFER' | 'EWALLET' | 'OTHER';
+    externalTransactionId?: string | null;
+};
+
+export type RegistrationReceipt = {
+    encounterPublicId: string;
+    queueTicketPublicId: string;
+    paymentPublicId: string | null;
+    displayNumber: string;
+    paymentAmount: string;
+};
+
+export type RegistrationReceiptResponse = {
+    data: RegistrationReceipt;
+    meta: ResponseMeta;
+    requestId: RequestId;
+};
+
+export type ArrivalCancelResponse = {
+    data: {
+        status: 'CANCELLED';
+    };
+    meta: ResponseMeta;
+    requestId: RequestId;
+};
+
+export type ArrivalCalledResponse = {
+    data: {
+        status: 'CALLED';
+    };
+    meta: ResponseMeta;
+    requestId: RequestId;
+};
+
+export type ArrivalWaitingResponse = {
+    data: {
+        status: 'WAITING';
+    };
+    meta: ResponseMeta;
+    requestId: RequestId;
+};
+
+export type RegistrationRefundRequest = {
+    amount: number;
+    method: 'CASH' | 'CARD' | 'BANK_TRANSFER' | 'EWALLET' | 'OTHER';
+    externalTransactionId?: string | null;
+    reason: string;
+};
+
+export type ArrivalRefundResponse = {
+    data: {
+        publicId: string;
+    };
+    meta: ResponseMeta;
+    requestId: RequestId;
+};
+
 export type ReceptionWorkspace = {
     branch: {
         publicId: string;
@@ -1507,6 +1701,10 @@ export type ReceptionWorkspace = {
         district: string | null;
         province: string | null;
         businessDate: string;
+        queueSessionStatus: 'NONE' | 'OPEN' | 'CLOSED';
+        queueLastNumber: number;
+        openTicketCount: number;
+        activeAppointmentCount: number;
         checkInEarlyMinutes: number;
         checkInLateMinutes: number;
         walkInMaxWaitMinutes: number;
@@ -1548,6 +1746,132 @@ export type ReceptionWorkspaceResponse = {
     requestId: RequestId;
 };
 
+export type PublicQueueBoard = {
+    branch: {
+        publicId: string;
+        name: string;
+        businessDate: string;
+    };
+    tickets: Array<{
+        displayNumber: string;
+        status: 'WAITING' | 'CALLED' | 'SERVING';
+        stage: 'RECEPTION' | 'EXAM';
+        roomName: string | null;
+        calledAtUtc: string | null;
+    }>;
+};
+
+export type PublicQueueBoardResponse = {
+    data: PublicQueueBoard;
+    meta: ResponseMeta;
+    requestId: RequestId;
+};
+
+export type DeliveryCounts = {
+    outboxPending: number;
+    outboxRetrying: number;
+    outboxDead: number;
+    notificationPending: number;
+    notificationRetrying: number;
+    notificationDead: number;
+};
+
+export type DeliveryItem = {
+    id: string;
+    category: string;
+    createdAtUtc: string;
+    nextAttemptAtUtc: string;
+    attemptCount: number;
+    deadLetteredAtUtc: string | null;
+};
+
+export type DeliveryActionHistoryItem = {
+    id: string;
+    actionCode: 'OUTBOX_EVENT_RETRIED' | 'NOTIFICATION_RETRIED' | 'NOTIFICATION_RESOLVED';
+    targetId: string;
+    occurredAtUtc: string;
+    actorName: string | null;
+};
+
+export type DeliveryWorkspace = {
+    kind: 'OUTBOX' | 'NOTIFICATION';
+    state: 'DEAD' | 'RETRYING';
+    page: number;
+    pageSize: number;
+    counts: DeliveryCounts;
+    total: number;
+    items: Array<DeliveryItem>;
+    recentActions: Array<DeliveryActionHistoryItem>;
+};
+
+export type DeliveryWorkspaceResponse = {
+    data: DeliveryWorkspace;
+    meta: ResponseMeta;
+    requestId: RequestId;
+};
+
+export type DeliveryRetryRequest = {
+    reason: string;
+};
+
+export type DeliveryRetryResult = {
+    id: string;
+    status: 'QUEUED';
+};
+
+export type DeliveryRetryResponse = {
+    data: DeliveryRetryResult;
+    meta: ResponseMeta;
+    requestId: RequestId;
+};
+
+export type DeliveryResolveResult = {
+    id: string;
+    status: 'RESOLVED';
+};
+
+export type DeliveryResolveResponse = {
+    data: DeliveryResolveResult;
+    meta: ResponseMeta;
+    requestId: RequestId;
+};
+
+export type AuditBranch = {
+    publicId: string;
+    name: string;
+    timezoneName: string;
+    isActive: boolean;
+};
+
+export type AuditBranchListResponse = {
+    data: Array<AuditBranch>;
+    meta: ResponseMeta;
+    requestId: RequestId;
+};
+
+export type AuditEvent = {
+    id: string;
+    occurredAtUtc: string;
+    actionCode: string;
+    entityType: string;
+    entityId: string;
+    actorName: string | null;
+    requestId: string | null;
+};
+
+export type AuditEventList = {
+    total: number;
+    page: number;
+    pageSize: number;
+    items: Array<AuditEvent>;
+};
+
+export type AuditEventListResponse = {
+    data: AuditEventList;
+    meta: ResponseMeta;
+    requestId: RequestId;
+};
+
 export type AppointmentCheckInRequest = {
     priorityLevel?: number;
 };
@@ -1579,6 +1903,25 @@ export type QueueActionResult = {
 
 export type QueueActionResponse = {
     data: QueueActionResult;
+    meta: ResponseMeta;
+    requestId: RequestId;
+};
+
+export type QueueSessionActionRequest = {
+    branchPublicId: string;
+    action: 'CLOSE' | 'REOPEN';
+    reason: string;
+};
+
+export type QueueSessionResult = {
+    publicId: string;
+    businessDate: string;
+    status: 'OPEN' | 'CLOSED';
+    lastNumber: number;
+};
+
+export type QueueSessionResponse = {
+    data: QueueSessionResult;
     meta: ResponseMeta;
     requestId: RequestId;
 };
@@ -1623,6 +1966,20 @@ export type ClinicalBranchListResponse = {
 };
 
 export type ClinicalEncounterStatus = 'WAITING' | 'IN_PROGRESS' | 'COMPLETED' | 'SIGNED' | 'CANCELLED';
+
+export type DoctorNextQueueTicket = {
+    encounterPublicId: string;
+    displayNumber: string;
+    patientName: string;
+    patientCode: string;
+    roomName: string | null;
+};
+
+export type DoctorNextQueueTicketResponse = {
+    data: DoctorNextQueueTicket | null;
+    meta: ResponseMeta;
+    requestId: RequestId;
+};
 
 export type ClinicalEncounterSummary = {
     publicId: string;
@@ -1702,6 +2059,7 @@ export type ClinicalOrderServiceRequest = {
     servicePublicId: string;
     quantity?: number;
     notes?: string | null;
+    requiresPrepayment?: boolean;
 };
 
 export type ClinicalFinalizeResultRequest = {
@@ -1757,6 +2115,9 @@ export type ClinicalEncounterDetail = ClinicalEncounterSummary & {
         unitPrice: string;
         status: 'ORDERED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
         notes: string | null;
+        requiresPrepayment: boolean;
+        prepaymentNumber: string | null;
+        prepaidAtUtc: string | null;
         resultSchema: ClinicalResultSchema | null;
         result: {
             publicId: string;
@@ -2543,6 +2904,8 @@ export type CatalogIfMatch = string;
 export type ClinicalIfMatch = string;
 
 export type BranchPublicIdQuery = string;
+
+export type ArrivalId = string;
 
 export type ReportFromDate = string;
 
@@ -5624,6 +5987,128 @@ export type ListMyWorkingSchedulesResponses = {
 
 export type ListMyWorkingSchedulesResponse = ListMyWorkingSchedulesResponses[keyof ListMyWorkingSchedulesResponses];
 
+export type ListScheduleSlotsByDateData = {
+    body?: never;
+    path?: never;
+    query: {
+        branchPublicId: string;
+        serviceDate: string;
+    };
+    url: '/api/v1/schedules/slots';
+};
+
+export type ListScheduleSlotsByDateErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+};
+
+export type ListScheduleSlotsByDateError = ListScheduleSlotsByDateErrors[keyof ListScheduleSlotsByDateErrors];
+
+export type ListScheduleSlotsByDateResponses = {
+    /**
+     * Generated slots for the selected day.
+     */
+    200: ScheduleSlotListResponse;
+};
+
+export type ListScheduleSlotsByDateResponse = ListScheduleSlotsByDateResponses[keyof ListScheduleSlotsByDateResponses];
+
+export type DeleteWorkingScheduleData = {
+    body: DeleteWorkingScheduleRequest;
+    path: {
+        scheduleId: string;
+    };
+    query?: never;
+    url: '/api/v1/schedules/{scheduleId}';
+};
+
+export type DeleteWorkingScheduleErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The requested resource does not exist in the caller's scope.
+     */
+    404: ApiErrorResponse;
+    /**
+     * The operation conflicts with uniqueness, concurrency, or account safety rules.
+     */
+    409: ApiErrorResponse;
+};
+
+export type DeleteWorkingScheduleError = DeleteWorkingScheduleErrors[keyof DeleteWorkingScheduleErrors];
+
+export type DeleteWorkingScheduleResponses = {
+    /**
+     * Working schedule deleted.
+     */
+    200: CreatedScheduleResponse;
+};
+
+export type DeleteWorkingScheduleResponse = DeleteWorkingScheduleResponses[keyof DeleteWorkingScheduleResponses];
+
+export type UpdateWorkingScheduleData = {
+    body: UpdateWorkingScheduleRequest;
+    path: {
+        scheduleId: string;
+    };
+    query?: never;
+    url: '/api/v1/schedules/{scheduleId}';
+};
+
+export type UpdateWorkingScheduleErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The requested resource does not exist in the caller's scope.
+     */
+    404: ApiErrorResponse;
+    /**
+     * The operation conflicts with uniqueness, concurrency, or account safety rules.
+     */
+    409: ApiErrorResponse;
+};
+
+export type UpdateWorkingScheduleError = UpdateWorkingScheduleErrors[keyof UpdateWorkingScheduleErrors];
+
+export type UpdateWorkingScheduleResponses = {
+    /**
+     * Working schedule updated and returned to doctor confirmation.
+     */
+    200: CreatedScheduleResponse;
+};
+
+export type UpdateWorkingScheduleResponse = UpdateWorkingScheduleResponses[keyof UpdateWorkingScheduleResponses];
+
 export type ListDoctorTimeOffData = {
     body?: never;
     path?: never;
@@ -6041,6 +6526,673 @@ export type GetReceptionWorkspaceResponses = {
 
 export type GetReceptionWorkspaceResponse = GetReceptionWorkspaceResponses[keyof GetReceptionWorkspaceResponses];
 
+export type ListAuditBranchesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/audit/branches';
+};
+
+export type ListAuditBranchesErrors = {
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+};
+
+export type ListAuditBranchesError = ListAuditBranchesErrors[keyof ListAuditBranchesErrors];
+
+export type ListAuditBranchesResponses = {
+    /**
+     * Branches accessible with AUDIT_VIEW.
+     */
+    200: AuditBranchListResponse;
+};
+
+export type ListAuditBranchesResponse = ListAuditBranchesResponses[keyof ListAuditBranchesResponses];
+
+export type GetDeliveryWorkspaceData = {
+    body?: never;
+    path?: never;
+    query?: {
+        kind?: 'OUTBOX' | 'NOTIFICATION';
+        state?: 'DEAD' | 'RETRYING';
+        page?: number;
+        pageSize?: number;
+    };
+    url: '/api/v1/delivery/workspace';
+};
+
+export type GetDeliveryWorkspaceErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+};
+
+export type GetDeliveryWorkspaceError = GetDeliveryWorkspaceErrors[keyof GetDeliveryWorkspaceErrors];
+
+export type GetDeliveryWorkspaceResponses = {
+    /**
+     * Delivery counts and a bounded failure page; requires global DELIVERY_VIEW.
+     */
+    200: DeliveryWorkspaceResponse;
+};
+
+export type GetDeliveryWorkspaceResponse = GetDeliveryWorkspaceResponses[keyof GetDeliveryWorkspaceResponses];
+
+export type RetryDeadOutboxEventData = {
+    body: DeliveryRetryRequest;
+    path: {
+        eventId: string;
+    };
+    query?: never;
+    url: '/api/v1/delivery/outbox/{eventId}/retry';
+};
+
+export type RetryDeadOutboxEventErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The requested resource does not exist in the caller's scope.
+     */
+    404: ApiErrorResponse;
+    /**
+     * The operation conflicts with uniqueness, concurrency, or account safety rules.
+     */
+    409: ApiErrorResponse;
+};
+
+export type RetryDeadOutboxEventError = RetryDeadOutboxEventErrors[keyof RetryDeadOutboxEventErrors];
+
+export type RetryDeadOutboxEventResponses = {
+    /**
+     * Event is queued for the worker; requires global DELIVERY_RETRY.
+     */
+    200: DeliveryRetryResponse;
+};
+
+export type RetryDeadOutboxEventResponse = RetryDeadOutboxEventResponses[keyof RetryDeadOutboxEventResponses];
+
+export type RetryDeadNotificationData = {
+    body: DeliveryRetryRequest;
+    path: {
+        notificationId: string;
+    };
+    query?: never;
+    url: '/api/v1/delivery/notifications/{notificationId}/retry';
+};
+
+export type RetryDeadNotificationErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The requested resource does not exist in the caller's scope.
+     */
+    404: ApiErrorResponse;
+    /**
+     * The operation conflicts with uniqueness, concurrency, or account safety rules.
+     */
+    409: ApiErrorResponse;
+};
+
+export type RetryDeadNotificationError = RetryDeadNotificationErrors[keyof RetryDeadNotificationErrors];
+
+export type RetryDeadNotificationResponses = {
+    /**
+     * Notification is queued for the worker; requires global DELIVERY_RETRY.
+     */
+    200: DeliveryRetryResponse;
+};
+
+export type RetryDeadNotificationResponse = RetryDeadNotificationResponses[keyof RetryDeadNotificationResponses];
+
+export type ResolveDeadNotificationData = {
+    body: DeliveryRetryRequest;
+    path: {
+        notificationId: string;
+    };
+    query?: never;
+    url: '/api/v1/delivery/notifications/{notificationId}/resolve';
+};
+
+export type ResolveDeadNotificationErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The requested resource does not exist in the caller's scope.
+     */
+    404: ApiErrorResponse;
+    /**
+     * The operation conflicts with uniqueness, concurrency, or account safety rules.
+     */
+    409: ApiErrorResponse;
+};
+
+export type ResolveDeadNotificationError = ResolveDeadNotificationErrors[keyof ResolveDeadNotificationErrors];
+
+export type ResolveDeadNotificationResponses = {
+    /**
+     * Notification is closed with audit reason; requires global DELIVERY_RESOLVE.
+     */
+    200: DeliveryResolveResponse;
+};
+
+export type ResolveDeadNotificationResponse = ResolveDeadNotificationResponses[keyof ResolveDeadNotificationResponses];
+
+export type ListAuditEventsData = {
+    body?: never;
+    path?: never;
+    query: {
+        branchPublicId: string;
+        /**
+         * First date in the branch's local timezone.
+         */
+        from: string;
+        /**
+         * Last date in the branch's local timezone; range is at most 31 days.
+         */
+        to: string;
+        actionCode?: string;
+        page?: number;
+        pageSize?: number;
+    };
+    url: '/api/v1/audit/events';
+};
+
+export type ListAuditEventsErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The requested resource does not exist in the caller's scope.
+     */
+    404: ApiErrorResponse;
+};
+
+export type ListAuditEventsError = ListAuditEventsErrors[keyof ListAuditEventsErrors];
+
+export type ListAuditEventsResponses = {
+    /**
+     * Newest audit events first, with a bounded result page.
+     */
+    200: AuditEventListResponse;
+};
+
+export type ListAuditEventsResponse = ListAuditEventsResponses[keyof ListAuditEventsResponses];
+
+export type GetPublicQueueBoardData = {
+    body?: never;
+    path?: never;
+    query: {
+        branchPublicId: string;
+    };
+    url: '/api/v1/public/queue-board';
+};
+
+export type GetPublicQueueBoardErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * The requested resource does not exist in the caller's scope.
+     */
+    404: ApiErrorResponse;
+};
+
+export type GetPublicQueueBoardError = GetPublicQueueBoardErrors[keyof GetPublicQueueBoardErrors];
+
+export type GetPublicQueueBoardResponses = {
+    /**
+     * Today's public queue display for an active branch.
+     */
+    200: PublicQueueBoardResponse;
+};
+
+export type GetPublicQueueBoardResponse = GetPublicQueueBoardResponses[keyof GetPublicQueueBoardResponses];
+
+export type ListReceptionArrivalsData = {
+    body?: never;
+    path?: never;
+    query: {
+        branchPublicId: string;
+    };
+    url: '/api/v1/reception/arrivals';
+};
+
+export type ListReceptionArrivalsErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+};
+
+export type ListReceptionArrivalsError = ListReceptionArrivalsErrors[keyof ListReceptionArrivalsErrors];
+
+export type ListReceptionArrivalsResponses = {
+    /**
+     * Arrival tickets in issue order.
+     */
+    200: ArrivalListResponse;
+};
+
+export type ListReceptionArrivalsResponse = ListReceptionArrivalsResponses[keyof ListReceptionArrivalsResponses];
+
+export type IssueReceptionArrivalData = {
+    body: IssueArrivalRequest;
+    headers: {
+        /**
+         * UUID that makes retries with the same operation payload return the original result.
+         */
+        'Idempotency-Key': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/reception/arrivals';
+};
+
+export type IssueReceptionArrivalErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The operation conflicts with uniqueness, concurrency, or account safety rules.
+     */
+    409: ApiErrorResponse;
+};
+
+export type IssueReceptionArrivalError = IssueReceptionArrivalErrors[keyof IssueReceptionArrivalErrors];
+
+export type IssueReceptionArrivalResponses = {
+    /**
+     * Ticket issued or the same ticket returned for an idempotent retry.
+     */
+    201: ArrivalReceiptResponse;
+};
+
+export type IssueReceptionArrivalResponse = IssueReceptionArrivalResponses[keyof IssueReceptionArrivalResponses];
+
+export type ListReceptionServicePrepaymentsData = {
+    body?: never;
+    path?: never;
+    query: {
+        branchPublicId: string;
+    };
+    url: '/api/v1/reception/service-prepayments';
+};
+
+export type ListReceptionServicePrepaymentsErrors = {
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+};
+
+export type ListReceptionServicePrepaymentsError = ListReceptionServicePrepaymentsErrors[keyof ListReceptionServicePrepaymentsErrors];
+
+export type ListReceptionServicePrepaymentsResponses = {
+    /**
+     * Service orders and payment confirmation status.
+     */
+    200: ServicePrepaymentListResponse;
+};
+
+export type ListReceptionServicePrepaymentsResponse = ListReceptionServicePrepaymentsResponses[keyof ListReceptionServicePrepaymentsResponses];
+
+export type RecordReceptionServicePrepaymentData = {
+    body: ServicePrepaymentRequest;
+    headers: {
+        /**
+         * UUID that makes retries with the same operation payload return the original result.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        serviceId: string;
+    };
+    query?: never;
+    url: '/api/v1/reception/service-prepayments/{serviceId}/pay';
+};
+
+export type RecordReceptionServicePrepaymentErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The operation conflicts with uniqueness, concurrency, or account safety rules.
+     */
+    409: ApiErrorResponse;
+};
+
+export type RecordReceptionServicePrepaymentError = RecordReceptionServicePrepaymentErrors[keyof RecordReceptionServicePrepaymentErrors];
+
+export type RecordReceptionServicePrepaymentResponses = {
+    /**
+     * Payment recorded or replayed idempotently.
+     */
+    200: ServicePrepaymentReceiptResponse;
+};
+
+export type RecordReceptionServicePrepaymentResponse = RecordReceptionServicePrepaymentResponses[keyof RecordReceptionServicePrepaymentResponses];
+
+export type CallNextReceptionArrivalData = {
+    body: ReceptionCallNextRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/reception/arrivals/call-next';
+};
+
+export type CallNextReceptionArrivalErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+};
+
+export type CallNextReceptionArrivalError = CallNextReceptionArrivalErrors[keyof CallNextReceptionArrivalErrors];
+
+export type CallNextReceptionArrivalResponses = {
+    /**
+     * Called ticket, or null when none is waiting.
+     */
+    200: NullableArrivalReceiptResponse;
+};
+
+export type CallNextReceptionArrivalResponse = CallNextReceptionArrivalResponses[keyof CallNextReceptionArrivalResponses];
+
+export type RecallReceptionArrivalData = {
+    body?: never;
+    path: {
+        arrivalId: string;
+    };
+    query?: never;
+    url: '/api/v1/reception/arrivals/{arrivalId}/recall';
+};
+
+export type RecallReceptionArrivalErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The operation conflicts with uniqueness, concurrency, or account safety rules.
+     */
+    409: ApiErrorResponse;
+};
+
+export type RecallReceptionArrivalError = RecallReceptionArrivalErrors[keyof RecallReceptionArrivalErrors];
+
+export type RecallReceptionArrivalResponses = {
+    /**
+     * The call time and count were updated.
+     */
+    200: ArrivalCalledResponse;
+};
+
+export type RecallReceptionArrivalResponse = RecallReceptionArrivalResponses[keyof RecallReceptionArrivalResponses];
+
+export type DeferReceptionArrivalData = {
+    body?: never;
+    path: {
+        arrivalId: string;
+    };
+    query?: never;
+    url: '/api/v1/reception/arrivals/{arrivalId}/defer';
+};
+
+export type DeferReceptionArrivalErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The operation conflicts with uniqueness, concurrency, or account safety rules.
+     */
+    409: ApiErrorResponse;
+};
+
+export type DeferReceptionArrivalError = DeferReceptionArrivalErrors[keyof DeferReceptionArrivalErrors];
+
+export type DeferReceptionArrivalResponses = {
+    /**
+     * The arrival is waiting at the end of its lane.
+     */
+    200: ArrivalWaitingResponse;
+};
+
+export type DeferReceptionArrivalResponse = DeferReceptionArrivalResponses[keyof DeferReceptionArrivalResponses];
+
+export type RegisterReceptionArrivalData = {
+    body: RegisterArrivalRequest;
+    headers: {
+        /**
+         * UUID that makes retries with the same operation payload return the original result.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        arrivalId: string;
+    };
+    query?: never;
+    url: '/api/v1/reception/arrivals/{arrivalId}/register';
+};
+
+export type RegisterReceptionArrivalErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The operation conflicts with uniqueness, concurrency, or account safety rules.
+     */
+    409: ApiErrorResponse;
+};
+
+export type RegisterReceptionArrivalError = RegisterReceptionArrivalErrors[keyof RegisterReceptionArrivalErrors];
+
+export type RegisterReceptionArrivalResponses = {
+    /**
+     * Registration and payment committed together.
+     */
+    200: RegistrationReceiptResponse;
+};
+
+export type RegisterReceptionArrivalResponse = RegisterReceptionArrivalResponses[keyof RegisterReceptionArrivalResponses];
+
+export type CancelReceptionArrivalData = {
+    body: QueueActionRequest;
+    path: {
+        arrivalId: string;
+    };
+    query?: never;
+    url: '/api/v1/reception/arrivals/{arrivalId}/cancel';
+};
+
+export type CancelReceptionArrivalErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The operation conflicts with uniqueness, concurrency, or account safety rules.
+     */
+    409: ApiErrorResponse;
+};
+
+export type CancelReceptionArrivalError = CancelReceptionArrivalErrors[keyof CancelReceptionArrivalErrors];
+
+export type CancelReceptionArrivalResponses = {
+    /**
+     * Ticket cancelled.
+     */
+    200: ArrivalCancelResponse;
+};
+
+export type CancelReceptionArrivalResponse = CancelReceptionArrivalResponses[keyof CancelReceptionArrivalResponses];
+
+export type RefundReceptionRegistrationData = {
+    body: RegistrationRefundRequest;
+    headers: {
+        /**
+         * UUID that makes retries with the same operation payload return the original result.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        arrivalId: string;
+    };
+    query?: never;
+    url: '/api/v1/reception/arrivals/{arrivalId}/refund';
+};
+
+export type RefundReceptionRegistrationErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The operation conflicts with uniqueness, concurrency, or account safety rules.
+     */
+    409: ApiErrorResponse;
+};
+
+export type RefundReceptionRegistrationError = RefundReceptionRegistrationErrors[keyof RefundReceptionRegistrationErrors];
+
+export type RefundReceptionRegistrationResponses = {
+    /**
+     * Refund recorded.
+     */
+    200: ArrivalRefundResponse;
+};
+
+export type RefundReceptionRegistrationResponse = RefundReceptionRegistrationResponses[keyof RefundReceptionRegistrationResponses];
+
 export type SearchReceptionPatientsData = {
     body?: never;
     path?: never;
@@ -6292,6 +7444,47 @@ export type RecallQueueTicketResponses = {
 
 export type RecallQueueTicketResponse = RecallQueueTicketResponses[keyof RecallQueueTicketResponses];
 
+export type ChangeQueueSessionStatusData = {
+    body: QueueSessionActionRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/queues/session';
+};
+
+export type ChangeQueueSessionStatusErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The requested resource does not exist in the caller's scope.
+     */
+    404: ApiErrorResponse;
+    /**
+     * The operation conflicts with uniqueness, concurrency, or account safety rules.
+     */
+    409: ApiErrorResponse;
+};
+
+export type ChangeQueueSessionStatusError = ChangeQueueSessionStatusErrors[keyof ChangeQueueSessionStatusErrors];
+
+export type ChangeQueueSessionStatusResponses = {
+    /**
+     * Current session status; repeating an action against the same status does not create another audit event.
+     */
+    200: QueueSessionResponse;
+};
+
+export type ChangeQueueSessionStatusResponse = ChangeQueueSessionStatusResponses[keyof ChangeQueueSessionStatusResponses];
+
 export type CancelEncounterData = {
     body: EncounterCancellationRequest;
     path: {
@@ -6359,6 +7552,41 @@ export type ListClinicalBranchesResponses = {
 };
 
 export type ListClinicalBranchesResponse = ListClinicalBranchesResponses[keyof ListClinicalBranchesResponses];
+
+export type PreviewDoctorNextQueueTicketData = {
+    body?: never;
+    path?: never;
+    query: {
+        branchPublicId: string;
+    };
+    url: '/api/v1/clinical/queues/next';
+};
+
+export type PreviewDoctorNextQueueTicketErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+};
+
+export type PreviewDoctorNextQueueTicketError = PreviewDoctorNextQueueTicketErrors[keyof PreviewDoctorNextQueueTicketErrors];
+
+export type PreviewDoctorNextQueueTicketResponses = {
+    /**
+     * The next ticket under current priority rules, or null if none is callable.
+     */
+    200: DoctorNextQueueTicketResponse;
+};
+
+export type PreviewDoctorNextQueueTicketResponse = PreviewDoctorNextQueueTicketResponses[keyof PreviewDoctorNextQueueTicketResponses];
 
 export type ListClinicalEncountersData = {
     body?: never;
@@ -6472,6 +7700,52 @@ export type StartClinicalEncounterResponses = {
 };
 
 export type StartClinicalEncounterResponse = StartClinicalEncounterResponses[keyof StartClinicalEncounterResponses];
+
+export type ChangeDoctorQueueTicketStatusData = {
+    body: {
+        action: 'SKIP' | 'RECALL';
+        reason: string;
+    };
+    path: {
+        encounterId: string;
+    };
+    query?: never;
+    url: '/api/v1/encounters/{encounterId}/queue-action';
+};
+
+export type ChangeDoctorQueueTicketStatusErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The requested resource does not exist in the caller's scope.
+     */
+    404: ApiErrorResponse;
+    /**
+     * The operation conflicts with uniqueness, concurrency, or account safety rules.
+     */
+    409: ApiErrorResponse;
+};
+
+export type ChangeDoctorQueueTicketStatusError = ChangeDoctorQueueTicketStatusErrors[keyof ChangeDoctorQueueTicketStatusErrors];
+
+export type ChangeDoctorQueueTicketStatusResponses = {
+    /**
+     * Updated queue ticket.
+     */
+    200: QueueActionResponse;
+};
+
+export type ChangeDoctorQueueTicketStatusResponse = ChangeDoctorQueueTicketStatusResponses[keyof ChangeDoctorQueueTicketStatusResponses];
 
 export type UpdateClinicalNotesData = {
     body: ClinicalNotesRequest;

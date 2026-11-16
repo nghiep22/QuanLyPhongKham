@@ -23,6 +23,9 @@ sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -i .\tests\patient-regis
 sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -i .\tests\patient-merge.test.sql
 sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -i .\tests\scheduling-appointments.test.sql
 sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -i .\tests\reception-queue.test.sql
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -f 65001 -i .\tests\registration-workflow.test.sql
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -i .\tests\audit-view.test.sql
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -i .\tests\delivery-operations.test.sql
 sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -i .\tests\clinical-core.test.sql
 sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -i .\tests\pharmacy-core.test.sql
 sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -i .\tests\pharmacy-fefo.test.sql
@@ -34,6 +37,72 @@ sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -i .\tests\notifications
 .\tests\billing-issuance.concurrent.ps1
 .\tests\billing-payment.concurrent.ps1
 .\tests\pharmacy-dispense.concurrent.ps1
+```
+
+Với database đã cài baseline trước đó, áp dụng thủ tục đọc slot theo ngày:
+
+```powershell
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -f 65001 -i .\migrations\20261012_schedule_slots_by_date.sql
+```
+
+Để bảng gọi số công khai hiển thị cả số đang chờ, áp dụng migration sau:
+
+```powershell
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -f 65001 -i .\migrations\20261013_public_queue_board_waiting.sql
+```
+
+Để gọi ngay số khám của bệnh nhân đã check-in, kể cả trước giờ hẹn:
+
+```powershell
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -f 65001 -i .\migrations\20261013_call_checked_in_early.sql
+```
+
+Để bác sĩ phụ trách xem trước số kế tiếp, bỏ qua hoặc gọi lại số khám ngay trên màn Khám bệnh:
+
+```powershell
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -f 65001 -i .\migrations\20261019_doctor_queue_actions.sql
+```
+
+Để tách số và thứ tự gọi tại quầy trực tiếp (`D`) và quầy đặt online (`H`),
+áp dụng migration sau trên database đã có luồng đăng ký khám:
+
+```powershell
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -f 65001 -i .\migrations\20261106_reception_lanes.sql
+```
+
+Rollback chỉ thực hiện được trước khi phát số `D` hoặc `H` đầu tiên, vì sau đó
+đổi lại số trên phiếu của bệnh nhân sẽ gây nhầm lẫn:
+
+```powershell
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -f 65001 -i .\migrations\20261106_reception_lanes.rollback.sql
+```
+
+Để chỉ hiển thị và đặt lịch vào phòng phù hợp với loại dịch vụ (khám, xét nghiệm,
+chẩn đoán hình ảnh, thủ thuật; tiêm chủng dùng phòng thủ thuật), áp dụng:
+
+```powershell
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -f 65001 -i .\migrations\20261106_service_room_routing.sql
+```
+
+Migration này cũng kiểm tra lại loại phòng khi đặt hoặc đổi lịch và khi tiếp nhận
+trực tiếp. Dịch vụ `OTHER` tiếp tục dùng phòng theo lịch đã cấu hình. Rollback:
+
+```powershell
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -f 65001 -i .\migrations\20261106_service_room_routing.rollback.sql
+```
+
+Để bác sĩ tạo chỉ định cần thu trước, lễ tân xác nhận thu tiền và khoản thu được
+đối trừ khi phát hành hóa đơn, áp dụng:
+
+```powershell
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -f 65001 -i .\migrations\20261106_clinical_service_prepayment.sql
+```
+
+Kiểm thử giao dịch chỉ định, thu tiền idempotent và đối trừ hóa đơn:
+
+```powershell
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -f 65001 -i .\tests\clinical-service-prepayment.test.sql
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -f 65001 -i .\tests\clinical-service-prepayment-gate.test.sql
 ```
 
 Seed ba bộ dữ liệu development xuyên suốt mọi bảng nghiệp vụ (script idempotent,

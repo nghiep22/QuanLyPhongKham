@@ -1958,6 +1958,69 @@ paths:
               schema: { $ref: '#/components/schemas/DoctorWorkingSchedulesResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/schedules/slots:
+    get:
+      operationId: listScheduleSlotsByDate
+      summary: List all generated slots and their status for one branch and date
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/BranchPublicIdQuery'
+        - name: serviceDate
+          in: query
+          required: true
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: Generated slots for the selected day.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ScheduleSlotListResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/schedules/{scheduleId}:
+    put:
+      operationId: updateWorkingSchedule
+      summary: Update a working schedule before slots are generated
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WorkingScheduleId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateWorkingScheduleRequest' }
+      responses:
+        '200':
+          description: Working schedule updated and returned to doctor confirmation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreatedScheduleResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      operationId: deleteWorkingSchedule
+      summary: Delete a working schedule before slots are generated
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WorkingScheduleId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeleteWorkingScheduleRequest' }
+      responses:
+        '200':
+          description: Working schedule deleted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreatedScheduleResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v1/schedules/time-off:
     get:
       operationId: listDoctorTimeOff
@@ -2156,6 +2219,366 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/audit/branches:
+    get:
+      operationId: listAuditBranches
+      summary: List branches in the staff member's audit scope, including inactive branches
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Branches accessible with AUDIT_VIEW.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditBranchListResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/v1/delivery/workspace:
+    get:
+      operationId: getDeliveryWorkspace
+      summary: Monitor failed background deliveries without recipient, payload or provider error details
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: kind
+          in: query
+          schema: { type: string, enum: [OUTBOX, NOTIFICATION], default: OUTBOX }
+        - name: state
+          in: query
+          schema: { type: string, enum: [DEAD, RETRYING], default: DEAD }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 1 }
+        - name: pageSize
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        '200':
+          description: Delivery counts and a bounded failure page; requires global DELIVERY_VIEW.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeliveryWorkspaceResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/delivery/outbox/{eventId}/retry:
+    post:
+      operationId: retryDeadOutboxEvent
+      summary: Queue a dead-lettered outbox event for another attempt with audit reason
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: eventId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeliveryRetryRequest' }
+      responses:
+        '200':
+          description: Event is queued for the worker; requires global DELIVERY_RETRY.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeliveryRetryResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/delivery/notifications/{notificationId}/retry:
+    post:
+      operationId: retryDeadNotification
+      summary: Requeue a dead-lettered appointment notification after current-state validation
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: notificationId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeliveryRetryRequest' }
+      responses:
+        '200':
+          description: Notification is queued for the worker; requires global DELIVERY_RETRY.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeliveryRetryResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/delivery/notifications/{notificationId}/resolve:
+    post:
+      operationId: resolveDeadNotification
+      summary: Close a dead-lettered notification after investigation without sending it
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: notificationId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeliveryRetryRequest' }
+      responses:
+        '200':
+          description: Notification is closed with audit reason; requires global DELIVERY_RESOLVE.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeliveryResolveResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/audit/events:
+    get:
+      operationId: listAuditEvents
+      summary: Read branch scoped operational audit events without raw before or after values
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/BranchPublicIdQuery'
+        - name: from
+          in: query
+          required: true
+          description: First date in the branch's local timezone.
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          required: true
+          description: Last date in the branch's local timezone; range is at most 31 days.
+          schema: { type: string, format: date }
+        - name: actionCode
+          in: query
+          schema: { type: string, pattern: '^[A-Z0-9_]{3,100}$' }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 1 }
+        - name: pageSize
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: Newest audit events first, with a bounded result page.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditEventListResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/public/queue-board:
+    get:
+      operationId: getPublicQueueBoard
+      summary: Show waiting, called and serving queue numbers without patient details
+      security: []
+      parameters: [{ $ref: '#/components/parameters/BranchPublicIdQuery' }]
+      responses:
+        '200':
+          description: Today's public queue display for an active branch.
+          headers:
+            Cache-Control:
+              schema: { type: string, enum: [no-store] }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicQueueBoardResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/reception/arrivals:
+    get:
+      operationId: listReceptionArrivals
+      summary: List today's physical arrival tickets at the branch
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/BranchPublicIdQuery' }]
+      responses:
+        '200':
+          description: Arrival tickets in issue order.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ArrivalListResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: issueReceptionArrival
+      summary: Issue a physical arrival number after checking identity at reception
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IssueArrivalRequest' }
+      responses:
+        '201':
+          description: Ticket issued or the same ticket returned for an idempotent retry.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ArrivalReceiptResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/reception/service-prepayments:
+    get:
+      operationId: listReceptionServicePrepayments
+      summary: List follow-on service orders awaiting or confirming payment at reception
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/BranchPublicIdQuery' }]
+      responses:
+        '200':
+          description: Service orders and payment confirmation status.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServicePrepaymentListResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/reception/service-prepayments/{serviceId}/pay:
+    post:
+      operationId: recordReceptionServicePrepayment
+      summary: Record collected money against an ordered follow-on service
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+        - { name: serviceId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ServicePrepaymentRequest' }
+      responses:
+        '200':
+          description: Payment recorded or replayed idempotently.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServicePrepaymentReceiptResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/reception/arrivals/call-next:
+    post:
+      operationId: callNextReceptionArrival
+      summary: Call the first waiting arrival in the selected reception lane
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReceptionCallNextRequest' }
+      responses:
+        '200':
+          description: Called ticket, or null when none is waiting.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NullableArrivalReceiptResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/reception/arrivals/{arrivalId}/recall:
+    post:
+      operationId: recallReceptionArrival
+      summary: Call the same arrival again at the registration desk
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/ArrivalId' }]
+      responses:
+        '200':
+          description: The call time and count were updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ArrivalCalledResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/reception/arrivals/{arrivalId}/defer:
+    post:
+      operationId: deferReceptionArrival
+      summary: Put an absent called arrival at the end of its own lane
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/ArrivalId' }]
+      responses:
+        '200':
+          description: The arrival is waiting at the end of its lane.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ArrivalWaitingResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/reception/arrivals/{arrivalId}/register:
+    post:
+      operationId: registerReceptionArrival
+      summary: Create encounter and exam queue ticket, collect consultation fee
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ArrivalId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterArrivalRequest' }
+      responses:
+        '200':
+          description: Registration and payment committed together.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RegistrationReceiptResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/reception/arrivals/{arrivalId}/cancel:
+    post:
+      operationId: cancelReceptionArrival
+      summary: Cancel an unregistered arrival ticket with a reason
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/ArrivalId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QueueActionRequest' }
+      responses:
+        '200':
+          description: Ticket cancelled.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ArrivalCancelResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/reception/arrivals/{arrivalId}/refund:
+    post:
+      operationId: refundReceptionRegistration
+      summary: Refund an unapplied consultation prepayment
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ArrivalId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegistrationRefundRequest' }
+      responses:
+        '200':
+          description: Refund recorded.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ArrivalRefundResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v1/reception/patients:
     get:
       operationId: searchReceptionPatients
@@ -2225,7 +2648,7 @@ paths:
     post:
       operationId: callNextQueueTicket
       summary: Atomically call the highest-priority then oldest waiting patient
-      description: Concurrent desks lock and claim different WAITING tickets. Data is null when no patient is waiting.
+      description: Checked-in patients may be called before their appointment time. Concurrent desks lock and claim different WAITING tickets. Data is null when no waiting ticket can be called.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -2293,6 +2716,28 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/queues/session:
+    post:
+      operationId: changeQueueSessionStatus
+      summary: Close or reopen today's general queue session with a reason
+      description: Closing requires no active appointments or tickets. A valid new arrival automatically reopens a closed session before a number is issued.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QueueSessionActionRequest' }
+      responses:
+        '200':
+          description: Current session status; repeating an action against the same status does not create another audit event.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QueueSessionResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v1/encounters/{encounterId}/cancel:
     post:
       operationId: cancelEncounter
@@ -2328,6 +2773,21 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ClinicalBranchListResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/v1/clinical/queues/next:
+    get:
+      operationId: previewDoctorNextQueueTicket
+      summary: Preview the next callable ticket for the signed-in doctor
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/BranchPublicIdQuery' }]
+      responses:
+        '200':
+          description: The next ticket under current priority rules, or null if none is callable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DoctorNextQueueTicketResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/v1/encounters:
     get:
       operationId: listClinicalEncounters
@@ -2383,6 +2843,33 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/encounters/{encounterId}/queue-action:
+    post:
+      operationId: changeDoctorQueueTicketStatus
+      summary: Skip or recall the signed-in doctor's own waiting encounter ticket
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/EncounterId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, reason]
+              properties:
+                action: { type: string, enum: [SKIP, RECALL] }
+                reason: { type: string, minLength: 10, maxLength: 500 }
+      responses:
+        '200':
+          description: Updated queue ticket.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QueueActionResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
   /api/v1/encounters/{encounterId}/clinical-notes:
     patch:
@@ -3253,6 +3740,11 @@ components:
       schema:
         type: string
         pattern: '^[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}$'
+    ArrivalId:
+      name: arrivalId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     ReportFromDate:
       name: from
       in: query
@@ -5850,6 +6342,29 @@ components:
         effectiveTo: { type: [string, 'null'], format: date }
         bookingHorizonDays: { type: [integer, 'null'], minimum: 1, maximum: 365 }
         breaks: { type: array, maxItems: 10, items: { $ref: '#/components/schemas/ScheduleBreak' } }
+    UpdateWorkingScheduleRequest:
+      type: object
+      additionalProperties: false
+      required: [rowVersion, doctorPublicId, roomPublicId, weekdayIso, localStartTime, localEndTime,
+        slotDurationMinutes, effectiveFrom, breaks]
+      properties:
+        rowVersion: { type: string, pattern: '^[A-Za-z0-9+/]{11}=$' }
+        doctorPublicId: { type: string, format: uuid }
+        roomPublicId: { type: string, format: uuid }
+        weekdayIso: { type: integer, minimum: 1, maximum: 7 }
+        localStartTime: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }
+        localEndTime: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }
+        slotDurationMinutes: { type: integer, minimum: 5, maximum: 480 }
+        effectiveFrom: { type: string, format: date }
+        effectiveTo: { type: [string, 'null'], format: date }
+        bookingHorizonDays: { type: [integer, 'null'], minimum: 1, maximum: 365 }
+        breaks: { type: array, maxItems: 10, items: { $ref: '#/components/schemas/ScheduleBreak' } }
+    DeleteWorkingScheduleRequest:
+      type: object
+      additionalProperties: false
+      required: [rowVersion]
+      properties:
+        rowVersion: { type: string, pattern: '^[A-Za-z0-9+/]{11}=$' }
     SchedulingData:
       type: object
       additionalProperties: false
@@ -5920,6 +6435,31 @@ components:
       required: [data, meta, requestId]
       properties:
         data: { $ref: '#/components/schemas/SchedulingData' }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+        requestId: { $ref: '#/components/schemas/RequestId' }
+    ScheduleSlot:
+      type: object
+      additionalProperties: false
+      required: [publicId, schedulePublicId, doctorPublicId, doctorName, roomPublicId, roomName,
+        serviceDateLocal, startTimeLocal, endTimeLocal, status, blockedReason]
+      properties:
+        publicId: { type: string, format: uuid }
+        schedulePublicId: { type: string, format: uuid }
+        doctorPublicId: { type: string, format: uuid }
+        doctorName: { type: string }
+        roomPublicId: { type: string, format: uuid }
+        roomName: { type: string }
+        serviceDateLocal: { type: string, format: date }
+        startTimeLocal: { type: string }
+        endTimeLocal: { type: string }
+        status: { type: string, enum: [OPEN, BOOKED, BLOCKED, CANCELLED] }
+        blockedReason: { type: [string, 'null'] }
+    ScheduleSlotListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta, requestId]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/ScheduleSlot' } }
         meta: { $ref: '#/components/schemas/ResponseMeta' }
         requestId: { $ref: '#/components/schemas/RequestId' }
     CreatedScheduleResponse:
@@ -6104,6 +6644,218 @@ components:
         data: { type: array, items: { $ref: '#/components/schemas/ReceptionPatient' } }
         meta: { $ref: '#/components/schemas/ResponseMeta' }
         requestId: { $ref: '#/components/schemas/RequestId' }
+    ReceptionCallNextRequest:
+      type: object
+      additionalProperties: false
+      required: [branchPublicId, arrivalChannel]
+      properties:
+        branchPublicId: { type: string, format: uuid }
+        arrivalChannel: { type: string, enum: [DIRECT, ONLINE] }
+    IssueArrivalRequest:
+      type: object
+      additionalProperties: false
+      required: [branchPublicId]
+      properties:
+        branchPublicId: { type: string, format: uuid }
+        appointmentPublicId: { type: [string, 'null'], format: uuid }
+        displayName: { type: [string, 'null'], minLength: 2, maxLength: 200 }
+        identityLast4: { type: [string, 'null'], pattern: '^[0-9]{4}$' }
+    Arrival:
+      type: object
+      additionalProperties: false
+      required: [publicId, displayNumber, arrivalChannel, callCount, displayName, identityLast4, status, arrivedAtUtc, calledAtUtc,
+        registeredAtUtc, appointmentPublicId, appointmentCode, patientPublicId, encounterPublicId,
+        scheduledStartUtc, doctorName, roomName, paymentNumber, paymentAmount]
+      properties:
+        publicId: { type: string, format: uuid }
+        displayNumber: { type: string }
+        arrivalChannel: { type: string, enum: [DIRECT, ONLINE] }
+        callCount: { type: integer, minimum: 0 }
+        displayName: { type: string }
+        identityLast4: { type: [string, 'null'] }
+        status: { type: string, enum: [WAITING, CALLED, REGISTERED] }
+        arrivedAtUtc: { type: string, format: date-time }
+        calledAtUtc: { type: [string, 'null'], format: date-time }
+        registeredAtUtc: { type: [string, 'null'], format: date-time }
+        appointmentPublicId: { type: [string, 'null'], format: uuid }
+        appointmentCode: { type: [string, 'null'] }
+        patientPublicId: { type: [string, 'null'], format: uuid }
+        encounterPublicId: { type: [string, 'null'], format: uuid }
+        scheduledStartUtc: { type: [string, 'null'], format: date-time }
+        doctorName: { type: [string, 'null'] }
+        roomName: { type: [string, 'null'] }
+        paymentNumber: { type: [string, 'null'] }
+        paymentAmount: { type: [string, 'null'] }
+    ArrivalListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta, requestId]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Arrival' } }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+        requestId: { $ref: '#/components/schemas/RequestId' }
+    ServicePrepaymentOrder:
+      type: object
+      additionalProperties: false
+      required: [publicId, encounterPublicId, encounterCode, patientName, patientCode,
+        serviceName, serviceCode, amount, status, displayNumber, doctorName, paymentNumber, paidAtUtc]
+      properties:
+        publicId: { type: string, format: uuid }
+        encounterPublicId: { type: string, format: uuid }
+        encounterCode: { type: string }
+        patientName: { type: string }
+        patientCode: { type: string }
+        serviceName: { type: string }
+        serviceCode: { type: string }
+        amount: { type: string }
+        status: { type: string, enum: [ORDERED, IN_PROGRESS] }
+        displayNumber: { type: [string, 'null'] }
+        doctorName: { type: string }
+        paymentNumber: { type: [string, 'null'] }
+        paidAtUtc: { type: [string, 'null'], format: date-time }
+    ServicePrepaymentListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta, requestId]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/ServicePrepaymentOrder' } }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+        requestId: { $ref: '#/components/schemas/RequestId' }
+    ServicePrepaymentRequest:
+      type: object
+      additionalProperties: false
+      required: [method]
+      properties:
+        method: { type: string, enum: [CASH, CARD, BANK_TRANSFER, EWALLET, OTHER] }
+        externalTransactionId: { type: [string, 'null'], maxLength: 150 }
+    ServicePrepaymentReceiptResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta, requestId]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [publicId]
+          properties:
+            publicId: { type: string, format: uuid }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+        requestId: { $ref: '#/components/schemas/RequestId' }
+    ArrivalReceipt:
+      type: object
+      additionalProperties: false
+      required: [publicId, displayNumber]
+      properties:
+        publicId: { type: string, format: uuid }
+        displayNumber: { type: string }
+    ArrivalReceiptResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta, requestId]
+      properties:
+        data: { $ref: '#/components/schemas/ArrivalReceipt' }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+        requestId: { $ref: '#/components/schemas/RequestId' }
+    NullableArrivalReceiptResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta, requestId]
+      properties:
+        data: { anyOf: [{ $ref: '#/components/schemas/ArrivalReceipt' }, { type: 'null' }] }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+        requestId: { $ref: '#/components/schemas/RequestId' }
+    RegisterArrivalRequest:
+      type: object
+      additionalProperties: false
+      required: [patientPublicId, paymentMethod]
+      properties:
+        patientPublicId: { type: string, format: uuid }
+        doctorPublicId: { type: [string, 'null'], format: uuid }
+        roomPublicId: { type: [string, 'null'], format: uuid }
+        servicePublicId: { type: [string, 'null'], format: uuid }
+        chiefComplaint: { type: [string, 'null'], maxLength: 1000 }
+        priorityLevel: { type: integer, minimum: 0, maximum: 9, default: 0 }
+        paymentMethod: { type: string, enum: [CASH, CARD, BANK_TRANSFER, EWALLET, OTHER] }
+        externalTransactionId: { type: [string, 'null'], maxLength: 150 }
+    RegistrationReceipt:
+      type: object
+      additionalProperties: false
+      required: [encounterPublicId, queueTicketPublicId, paymentPublicId, displayNumber, paymentAmount]
+      properties:
+        encounterPublicId: { type: string, format: uuid }
+        queueTicketPublicId: { type: string, format: uuid }
+        paymentPublicId: { type: [string, 'null'], format: uuid }
+        displayNumber: { type: string }
+        paymentAmount: { type: string }
+    RegistrationReceiptResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta, requestId]
+      properties:
+        data: { $ref: '#/components/schemas/RegistrationReceipt' }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+        requestId: { $ref: '#/components/schemas/RequestId' }
+    ArrivalCancelResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta, requestId]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [status]
+          properties:
+            status: { type: string, enum: [CANCELLED] }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+        requestId: { $ref: '#/components/schemas/RequestId' }
+    ArrivalCalledResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta, requestId]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [status]
+          properties:
+            status: { type: string, enum: [CALLED] }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+        requestId: { $ref: '#/components/schemas/RequestId' }
+    ArrivalWaitingResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta, requestId]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [status]
+          properties:
+            status: { type: string, enum: [WAITING] }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+        requestId: { $ref: '#/components/schemas/RequestId' }
+    RegistrationRefundRequest:
+      type: object
+      additionalProperties: false
+      required: [amount, method, reason]
+      properties:
+        amount: { type: number, exclusiveMinimum: 0 }
+        method: { type: string, enum: [CASH, CARD, BANK_TRANSFER, EWALLET, OTHER] }
+        externalTransactionId: { type: [string, 'null'], maxLength: 150 }
+        reason: { type: string, minLength: 10, maxLength: 500 }
+    ArrivalRefundResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta, requestId]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [publicId]
+          properties:
+            publicId: { type: string, format: uuid }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+        requestId: { $ref: '#/components/schemas/RequestId' }
     ReceptionWorkspace:
       type: object
       additionalProperties: false
@@ -6113,7 +6865,8 @@ components:
           type: object
           additionalProperties: false
           required: [publicId, code, name, timezoneName, medicalLicenseNo, phone, email, addressLine, ward, district,
-            province, businessDate, checkInEarlyMinutes, checkInLateMinutes, walkInMaxWaitMinutes]
+            province, businessDate, queueSessionStatus, queueLastNumber, openTicketCount, activeAppointmentCount,
+            checkInEarlyMinutes, checkInLateMinutes, walkInMaxWaitMinutes]
           properties:
             publicId: { type: string, format: uuid }
             code: { type: string }
@@ -6127,6 +6880,10 @@ components:
             district: { type: [string, 'null'] }
             province: { type: [string, 'null'] }
             businessDate: { type: string, format: date }
+            queueSessionStatus: { type: string, enum: [NONE, OPEN, CLOSED] }
+            queueLastNumber: { type: integer, minimum: 0 }
+            openTicketCount: { type: integer, minimum: 0 }
+            activeAppointmentCount: { type: integer, minimum: 0 }
             checkInEarlyMinutes: { type: integer, minimum: 0, maximum: 720 }
             checkInLateMinutes: { type: integer, minimum: 0, maximum: 1440 }
             walkInMaxWaitMinutes: { type: integer, minimum: 15, maximum: 180 }
@@ -6192,6 +6949,174 @@ components:
         data: { $ref: '#/components/schemas/ReceptionWorkspace' }
         meta: { $ref: '#/components/schemas/ResponseMeta' }
         requestId: { $ref: '#/components/schemas/RequestId' }
+    PublicQueueBoard:
+      type: object
+      additionalProperties: false
+      required: [branch, tickets]
+      properties:
+        branch:
+          type: object
+          additionalProperties: false
+          required: [publicId, name, businessDate]
+          properties:
+            publicId: { type: string, format: uuid }
+            name: { type: string }
+            businessDate: { type: string, format: date }
+        tickets:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [displayNumber, status, stage, roomName, calledAtUtc]
+            properties:
+              displayNumber: { type: string }
+              status: { type: string, enum: [WAITING, CALLED, SERVING] }
+              stage: { type: string, enum: [RECEPTION, EXAM] }
+              roomName: { type: [string, 'null'] }
+              calledAtUtc: { type: [string, 'null'], format: date-time }
+    PublicQueueBoardResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta, requestId]
+      properties:
+        data: { $ref: '#/components/schemas/PublicQueueBoard' }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+        requestId: { $ref: '#/components/schemas/RequestId' }
+    DeliveryCounts:
+      type: object
+      additionalProperties: false
+      required: [outboxPending, outboxRetrying, outboxDead, notificationPending, notificationRetrying, notificationDead]
+      properties:
+        outboxPending: { type: integer, minimum: 0 }
+        outboxRetrying: { type: integer, minimum: 0 }
+        outboxDead: { type: integer, minimum: 0 }
+        notificationPending: { type: integer, minimum: 0 }
+        notificationRetrying: { type: integer, minimum: 0 }
+        notificationDead: { type: integer, minimum: 0 }
+    DeliveryItem:
+      type: object
+      additionalProperties: false
+      required: [id, category, createdAtUtc, nextAttemptAtUtc, attemptCount, deadLetteredAtUtc]
+      properties:
+        id: { type: string, format: uuid }
+        category: { type: string }
+        createdAtUtc: { type: string, format: date-time }
+        nextAttemptAtUtc: { type: string, format: date-time }
+        attemptCount: { type: integer, minimum: 0 }
+        deadLetteredAtUtc: { type: [string, 'null'], format: date-time }
+    DeliveryActionHistoryItem:
+      type: object
+      additionalProperties: false
+      required: [id, actionCode, targetId, occurredAtUtc, actorName]
+      properties:
+        id: { type: string, pattern: '^[1-9][0-9]*$' }
+        actionCode: { type: string, enum: [OUTBOX_EVENT_RETRIED, NOTIFICATION_RETRIED, NOTIFICATION_RESOLVED] }
+        targetId: { type: string, format: uuid }
+        occurredAtUtc: { type: string, format: date-time }
+        actorName: { type: [string, 'null'] }
+    DeliveryWorkspace:
+      type: object
+      additionalProperties: false
+      required: [kind, state, page, pageSize, counts, total, items, recentActions]
+      properties:
+        kind: { type: string, enum: [OUTBOX, NOTIFICATION] }
+        state: { type: string, enum: [DEAD, RETRYING] }
+        page: { type: integer, minimum: 1 }
+        pageSize: { type: integer, minimum: 1 }
+        counts: { $ref: '#/components/schemas/DeliveryCounts' }
+        total: { type: integer, minimum: 0 }
+        items: { type: array, items: { $ref: '#/components/schemas/DeliveryItem' } }
+        recentActions: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/DeliveryActionHistoryItem' } }
+    DeliveryWorkspaceResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta, requestId]
+      properties:
+        data: { $ref: '#/components/schemas/DeliveryWorkspace' }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+        requestId: { $ref: '#/components/schemas/RequestId' }
+    DeliveryRetryRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 10, maxLength: 500 }
+    DeliveryRetryResult:
+      type: object
+      additionalProperties: false
+      required: [id, status]
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [QUEUED] }
+    DeliveryRetryResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta, requestId]
+      properties:
+        data: { $ref: '#/components/schemas/DeliveryRetryResult' }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+        requestId: { $ref: '#/components/schemas/RequestId' }
+    DeliveryResolveResult:
+      type: object
+      additionalProperties: false
+      required: [id, status]
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [RESOLVED] }
+    DeliveryResolveResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta, requestId]
+      properties:
+        data: { $ref: '#/components/schemas/DeliveryResolveResult' }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+        requestId: { $ref: '#/components/schemas/RequestId' }
+    AuditBranch:
+      type: object
+      additionalProperties: false
+      required: [publicId, name, timezoneName, isActive]
+      properties:
+        publicId: { type: string, format: uuid }
+        name: { type: string }
+        timezoneName: { type: string }
+        isActive: { type: boolean }
+    AuditBranchListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta, requestId]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/AuditBranch' } }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+        requestId: { $ref: '#/components/schemas/RequestId' }
+    AuditEvent:
+      type: object
+      additionalProperties: false
+      required: [id, occurredAtUtc, actionCode, entityType, entityId, actorName, requestId]
+      properties:
+        id: { type: string, pattern: '^[1-9][0-9]*$' }
+        occurredAtUtc: { type: string, format: date-time }
+        actionCode: { type: string }
+        entityType: { type: string }
+        entityId: { type: string }
+        actorName: { type: [string, 'null'] }
+        requestId: { type: [string, 'null'], format: uuid }
+    AuditEventList:
+      type: object
+      additionalProperties: false
+      required: [total, page, pageSize, items]
+      properties:
+        total: { type: integer, minimum: 0 }
+        page: { type: integer, minimum: 1 }
+        pageSize: { type: integer, minimum: 1 }
+        items: { type: array, items: { $ref: '#/components/schemas/AuditEvent' } }
+    AuditEventListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta, requestId]
+      properties:
+        data: { $ref: '#/components/schemas/AuditEventList' }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+        requestId: { $ref: '#/components/schemas/RequestId' }
     AppointmentCheckInRequest:
       type: object
       additionalProperties: false
@@ -6236,6 +7161,31 @@ components:
       required: [data, meta, requestId]
       properties:
         data: { $ref: '#/components/schemas/QueueActionResult' }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+        requestId: { $ref: '#/components/schemas/RequestId' }
+    QueueSessionActionRequest:
+      type: object
+      additionalProperties: false
+      required: [branchPublicId, action, reason]
+      properties:
+        branchPublicId: { type: string, format: uuid }
+        action: { type: string, enum: [CLOSE, REOPEN] }
+        reason: { type: string, minLength: 10, maxLength: 500 }
+    QueueSessionResult:
+      type: object
+      additionalProperties: false
+      required: [publicId, businessDate, status, lastNumber]
+      properties:
+        publicId: { type: string, format: uuid }
+        businessDate: { type: string, format: date }
+        status: { type: string, enum: [OPEN, CLOSED] }
+        lastNumber: { type: integer, minimum: 0 }
+    QueueSessionResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta, requestId]
+      properties:
+        data: { $ref: '#/components/schemas/QueueSessionResult' }
         meta: { $ref: '#/components/schemas/ResponseMeta' }
         requestId: { $ref: '#/components/schemas/RequestId' }
     QueueCommandResult:
@@ -6298,6 +7248,25 @@ components:
     ClinicalEncounterStatus:
       type: string
       enum: [WAITING, IN_PROGRESS, COMPLETED, SIGNED, CANCELLED]
+    DoctorNextQueueTicket:
+      type: object
+      required: [encounterPublicId, displayNumber, patientName, patientCode, roomName]
+      properties:
+        encounterPublicId: { type: string, format: uuid }
+        displayNumber: { type: string }
+        patientName: { type: string }
+        patientCode: { type: string }
+        roomName: { type: [string, 'null'] }
+    DoctorNextQueueTicketResponse:
+      type: object
+      required: [data, meta, requestId]
+      properties:
+        data:
+          oneOf:
+            - $ref: '#/components/schemas/DoctorNextQueueTicket'
+            - type: 'null'
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+        requestId: { $ref: '#/components/schemas/RequestId' }
     ClinicalEncounterSummary:
       type: object
       required: [publicId, code, source, status, arrivedAtUtc, startedAtUtc, completedAtUtc,
@@ -6396,6 +7365,7 @@ components:
         servicePublicId: { type: string, format: uuid }
         quantity: { type: number, exclusiveMinimum: 0, maximum: 1000, default: 1 }
         notes: { type: [string, 'null'], maxLength: 1000 }
+        requiresPrepayment: { type: boolean, default: false }
     ClinicalFinalizeResultRequest:
       type: object
       properties:
@@ -6473,7 +7443,8 @@ components:
               type: array
               items:
                 type: object
-                required: [publicId, catalogPublicId, code, name, type, quantity, unitPrice, status, notes, resultSchema, result]
+                required: [publicId, catalogPublicId, code, name, type, quantity, unitPrice, status, notes,
+                  requiresPrepayment, prepaymentNumber, prepaidAtUtc, resultSchema, result]
                 properties:
                   publicId: { type: string, format: uuid }
                   catalogPublicId: { type: string, format: uuid }
@@ -6484,6 +7455,9 @@ components:
                   unitPrice: { type: string }
                   status: { type: string, enum: [ORDERED, IN_PROGRESS, COMPLETED, CANCELLED] }
                   notes: { type: [string, 'null'] }
+                  requiresPrepayment: { type: boolean }
+                  prepaymentNumber: { type: [string, 'null'] }
+                  prepaidAtUtc: { type: [string, 'null'], format: date-time }
                   resultSchema:
                     oneOf:
                       - $ref: '#/components/schemas/ClinicalResultSchema'

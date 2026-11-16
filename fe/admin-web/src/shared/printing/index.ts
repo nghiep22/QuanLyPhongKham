@@ -27,11 +27,16 @@ export type { CsvColumn, CsvOptions, CsvValue } from './csv'
 
 export {
   appointmentPrintDocument,
+  arrivalTicketPrintDocument,
   clinicalReportPrintDocument,
+  followUpReferralPrintDocument,
   invoicePrintDocument,
   patientProfilePrintDocument,
   paymentReceiptPrintDocument,
   prescriptionPrintDocument,
   receptionSlipPrintDocument,
+  registrationSlipPrintDocument,
   refundReceiptPrintDocument,
+  serviceOrderPrintDocument,
+  servicePrepaymentReceiptPrintDocument,
 } from './documents'

@@ -3,7 +3,7 @@ import type { ClinicPrincipal } from '../identity/index.js';
 import type {
   Appointment, AppointmentRepository, AppointmentStatus, AvailabilitySlot, BookAppointmentInput,
   CreateScheduleInput, DoctorTimeOff, DoctorWorkingSchedule, RequestTimeOffInput,
-  ScheduleBreakInput, ScheduleWorkflowStatus, SchedulingData,
+  ScheduleBreakInput, ScheduleSlot, ScheduleWorkflowStatus, SchedulingData,
 } from './appointment.types.js';
 
 type Row = Record<string, unknown>;
@@ -108,6 +108,22 @@ export class SqlAppointmentRepository implements AppointmentRepository {
     } satisfies SchedulingData;
   }
 
+  async listScheduleSlots(actor: ClinicPrincipal, branchPublicId: string, serviceDate: string, requestId: string): Promise<ScheduleSlot[]> {
+    const result = await executeCommand<Row>('dbo.sp_clinic_list_schedule_slots_by_date', [
+      { name: 'actor_user_id', type: sql.BigInt, value: actor.userId },
+      { name: 'branch_public_id', type: sql.UniqueIdentifier, value: branchPublicId },
+      { name: 'service_date_local', type: sql.Date, value: serviceDate },
+    ], { requestId, actorUserId: actor.userId });
+    return result.recordset.map((row) => ({
+      publicId: String(row.publicId), schedulePublicId: String(row.schedulePublicId),
+      doctorPublicId: String(row.doctorPublicId), doctorName: String(row.doctorName),
+      roomPublicId: String(row.roomPublicId), roomName: String(row.roomName),
+      serviceDateLocal: dateOnly(row.serviceDateLocal), startTimeLocal: timeOnly(row.startTimeLocal),
+      endTimeLocal: timeOnly(row.endTimeLocal), status: row.status as ScheduleSlot['status'],
+      blockedReason: row.blockedReason == null ? null : String(row.blockedReason),
+    }));
+  }
+
   async createSchedule(actor: ClinicPrincipal, input: CreateScheduleInput, requestId: string) {
     const result = await executeCommand('dbo.sp_clinic_create_working_schedule', [
       { name: 'actor_user_id', type: sql.BigInt, value: actor.userId },
@@ -125,6 +141,33 @@ export class SqlAppointmentRepository implements AppointmentRepository {
       { name: 'working_schedule_public_id', type: sql.UniqueIdentifier, value: null, direction: 'output' },
     ], { requestId, actorUserId: actor.userId });
     return String(result.output.working_schedule_public_id);
+  }
+
+  async updateSchedule(actor: ClinicPrincipal, publicId: string, rowVersion: string,
+    input: Omit<CreateScheduleInput, 'branchPublicId'>, requestId: string) {
+    await executeCommand('dbo.sp_clinic_update_working_schedule', [
+      { name: 'actor_user_id', type: sql.BigInt, value: actor.userId },
+      { name: 'working_schedule_public_id', type: sql.UniqueIdentifier, value: publicId },
+      { name: 'expected_row_version', type: sql.VarBinary(8), value: Buffer.from(rowVersion, 'base64') },
+      { name: 'doctor_public_id', type: sql.UniqueIdentifier, value: input.doctorPublicId },
+      { name: 'room_public_id', type: sql.UniqueIdentifier, value: input.roomPublicId },
+      { name: 'weekday_iso', type: sql.TinyInt, value: input.weekdayIso },
+      { name: 'local_start_time', type: sql.Time(0), value: input.localStartTime },
+      { name: 'local_end_time', type: sql.Time(0), value: input.localEndTime },
+      { name: 'slot_duration_min', type: sql.SmallInt, value: input.slotDurationMinutes },
+      { name: 'effective_from', type: sql.Date, value: input.effectiveFrom },
+      { name: 'effective_to', type: sql.Date, value: input.effectiveTo ?? null },
+      { name: 'booking_horizon_days', type: sql.SmallInt, value: input.bookingHorizonDays ?? null },
+      { name: 'breaks_json', type: sql.NVarChar(sql.MAX), value: JSON.stringify(input.breaks ?? []) },
+    ], { requestId, actorUserId: actor.userId });
+  }
+
+  async deleteSchedule(actor: ClinicPrincipal, publicId: string, rowVersion: string, requestId: string) {
+    await executeCommand('dbo.sp_clinic_delete_working_schedule', [
+      { name: 'actor_user_id', type: sql.BigInt, value: actor.userId },
+      { name: 'working_schedule_public_id', type: sql.UniqueIdentifier, value: publicId },
+      { name: 'expected_row_version', type: sql.VarBinary(8), value: Buffer.from(rowVersion, 'base64') },
+    ], { requestId, actorUserId: actor.userId });
   }
 
   async listMySchedules(actor: ClinicPrincipal, requestId: string): Promise<DoctorWorkingSchedule[]> {

@@ -32,6 +32,14 @@ export type ClinicalEncounterSummary = {
   chiefComplaint: string | null;
 };
 
+export type DoctorNextQueueTicket = {
+  encounterPublicId: string;
+  displayNumber: string;
+  patientName: string;
+  patientCode: string;
+  roomName: string | null;
+};
+
 export type VitalSignsInput = {
   temperatureC?: number | null;
   pulseBpm?: number | null;
@@ -66,6 +74,7 @@ export type OrderServiceInput = {
   servicePublicId: string;
   quantity: number;
   notes?: string | null;
+  requiresPrepayment?: boolean;
 };
 
 export type FinalizeResultInput = {
@@ -93,6 +102,9 @@ export type ClinicalEncounterDetail = ClinicalEncounterSummary & ClinicalNotesIn
     unitPrice: string;
     status: 'ORDERED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
     notes: string | null;
+    requiresPrepayment: boolean;
+    prepaymentNumber: string | null;
+    prepaidAtUtc: string | null;
     resultSchema: ClinicalResultSchema | null;
     result: null | { publicId: string; version: number; status: string; summary: string | null;
       conclusion: string | null; result: unknown; finalizedAtUtc: string };
@@ -147,7 +159,11 @@ export type ClinicalCommandResult = { publicId: string; sha256?: string };
 export interface ClinicalRepository {
   branches(actor: ClinicPrincipal, requestId: string): Promise<ClinicalBranch[]>;
   list(actor: ClinicPrincipal, branchPublicId: string, statuses: EncounterStatus[], requestId: string): Promise<ClinicalEncounterSummary[]>;
+  nextQueueTicket(actor: ClinicPrincipal, branchPublicId: string, requestId: string): Promise<DoctorNextQueueTicket | null>;
   get(actor: ClinicPrincipal, encounterPublicId: string, requestId: string): Promise<ClinicalEncounterDetail>;
+  queueAction(actor: ClinicPrincipal, encounterPublicId: string, action: 'SKIP' | 'RECALL',
+    reason: string, requestId: string): Promise<{ queueTicketPublicId: string; encounterPublicId: string;
+      displayNumber: string; status: 'SKIPPED' | 'CALLED' }>;
   start(actor: ClinicPrincipal, encounterPublicId: string, roomPublicId: string | null,
     queueBypassReason: string | null, requestId: string): Promise<void>;
   updateNotes(actor: ClinicPrincipal, encounterPublicId: string, input: ClinicalNotesInput,

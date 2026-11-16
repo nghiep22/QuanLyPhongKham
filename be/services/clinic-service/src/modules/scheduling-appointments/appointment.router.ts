@@ -32,6 +32,9 @@ const createSchedule = z.object({ branchPublicId: uuid, doctorPublicId: uuid, ro
   effectiveTo: dateOnly.nullable().optional(), bookingHorizonDays: z.number().int().min(1).max(365).nullable().optional(),
   breaks: z.array(z.object({ localStartTime: timeOnly, localEndTime: timeOnly,
     breakName: z.string().trim().max(100).nullable().optional() }).strict()).max(10).default([]) }).strict();
+const rowVersion = z.string().regex(/^[A-Za-z0-9+/]{11}=$/);
+const updateSchedule = createSchedule.omit({ branchPublicId: true }).extend({ rowVersion }).strict();
+const deleteSchedule = z.object({ rowVersion }).strict();
 const generate = z.object({ fromDate: dateOnly, toDate: dateOnly }).strict();
 const timeOffRequest = z.object({ branchPublicId: uuid, serviceDate: dateOnly,
   localStartTime: timeOnly, localEndTime: timeOnly, reason: z.string().trim().min(3).max(500) }).strict()
@@ -134,6 +137,11 @@ export function createAdminAppointmentRouter(auth: PrincipalAuthenticator, servi
 
 export function createSchedulingRouter(auth: PrincipalAuthenticator, service: AppointmentService) {
   const router = Router();
+  router.get('/slots', asyncRoute(async (request, response) => {
+    const query = validate(z.object({ branchPublicId: uuid, serviceDate: dateOnly }).strict(), request.query);
+    success(response, await service.listScheduleSlots(await actor(request, auth), query.branchPublicId,
+      query.serviceDate, response.locals.requestId));
+  }));
   router.get('/time-off', asyncRoute(async (request, response) => {
     const query = validate(z.object({ branchPublicId: uuid.optional() }).strict(), request.query);
     success(response, await service.listTimeOff(await actor(request, auth), query.branchPublicId ?? null,
@@ -143,6 +151,16 @@ export function createSchedulingRouter(auth: PrincipalAuthenticator, service: Ap
     const input = validate(timeOffRequest, request.body);
     const created = await service.requestTimeOff(await actor(request, auth), input, response.locals.requestId);
     response.status(201); success(response, created);
+  }));
+  router.put('/:scheduleId', asyncRoute(async (request, response) => {
+    const { rowVersion: expectedVersion, ...input } = validate(updateSchedule, request.body);
+    success(response, await service.updateSchedule(await actor(request, auth),
+      validate(uuid, request.params.scheduleId), expectedVersion, input, response.locals.requestId));
+  }));
+  router.delete('/:scheduleId', asyncRoute(async (request, response) => {
+    const input = validate(deleteSchedule, request.body);
+    success(response, await service.deleteSchedule(await actor(request, auth),
+      validate(uuid, request.params.scheduleId), input.rowVersion, response.locals.requestId));
   }));
   router.post('/time-off/:timeOffId/approve', asyncRoute(async (request, response) => {
     success(response, await service.decideTimeOff(await actor(request, auth),

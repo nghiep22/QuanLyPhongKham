@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { apiClient } from '../../shared/api/client'
 import { downloadExcelCsv, type CsvColumn } from '../../shared/printing'
+import { CollapsiblePanel } from '../../shared/ui/collapsible-panel'
 
 type ExportMetadata = {
   rowType: string
@@ -260,7 +261,7 @@ export function ReportsPage() {
     </section>
     {!validRange && <div className="form-error" role="alert">Ngày kết thúc phải từ ngày bắt đầu trở đi.</div>}
 
-    {branch?.canViewOperations && <section className="panel report-section"><h2>Vận hành lịch hẹn & lượt khám</h2>
+    {branch?.canViewOperations && <CollapsiblePanel title="Vận hành lịch hẹn & lượt khám" className="report-section">
       <State loading={operations.isLoading} error={operations.error} />
       {ops && branch && <><button type="button" className="secondary" aria-label="Xuất báo cáo vận hành ra CSV"
         onClick={() => exportOperationsReport(ops, branch, from, to)}>Xuất Excel (.csv)</button>
@@ -278,9 +279,9 @@ export function ReportsPage() {
           <td>{dateName(row.date)}</td><td>{row.appointmentCount}</td><td>{row.arrivedCount}</td><td>{row.completedCount}</td>
           <td>{row.noShowCount}</td><td>{row.cancelledCount}</td></tr>)}</tbody></table></div>
         {!ops.daily.length && <p>Không có hoạt động trong khoảng đã chọn.</p>}</>}
-    </section>}
+    </CollapsiblePanel>}
 
-    {branch?.canViewRevenue && <section className="panel report-section"><h2>Doanh thu thu tiền ròng</h2>
+    {branch?.canViewRevenue && <CollapsiblePanel title="Doanh thu thu tiền ròng" className="report-section" defaultOpen={!branch.canViewOperations}>
       <State loading={revenue.isLoading} error={revenue.error} />
       {cash && branch && <><button type="button" className="secondary" aria-label="Xuất báo cáo doanh thu ra CSV"
         onClick={() => exportRevenueReport(cash, branch, from, to)}>Xuất Excel (.csv)</button>
@@ -294,9 +295,9 @@ export function ReportsPage() {
           <td>{methods[row.method] ?? row.method}</td><td>{money(row.collectedAmount)}</td><td>{money(row.refundedAmount)}</td>
           <td>{money(row.netCollectedAmount)}</td></tr>)}</tbody></table></div>
         {!cash.daily.length && <p>Không có giao dịch trong khoảng đã chọn.</p>}</>}
-    </section>}
+    </CollapsiblePanel>}
 
-    {branch?.canViewInventory && <section className="panel report-section"><h2>Sử dụng dịch vụ, thuốc & cảnh báo tồn</h2>
+    {branch?.canViewInventory && <CollapsiblePanel title="Sử dụng dịch vụ, thuốc & cảnh báo tồn" className="report-section" defaultOpen={!branch.canViewOperations && !branch.canViewRevenue}>
       <State loading={inventory.isLoading} error={inventory.error} />
       {stock && branch && <><button type="button" className="secondary" aria-label="Xuất báo cáo kho ra CSV"
         onClick={() => exportInventoryReport(stock, branch, from, to)}>Xuất Excel (.csv)</button>
@@ -317,6 +318,6 @@ export function ReportsPage() {
             <span><strong>{item.medicineName}</strong><small>Lô {item.batchNumber} · {dateName(item.expiryDate)}</small></span>
             <span>{quantity(item.availableQuantity)} · còn {item.daysToExpiry} ngày</span></article>)}
           {!stock.expiringBatches.length && <p>Không có lô sắp hết hạn.</p>}</div></div></>}
-    </section>}
+    </CollapsiblePanel>}
   </>
 }

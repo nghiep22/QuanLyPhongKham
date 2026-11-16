@@ -2,7 +2,7 @@ import { executeCommand, sql } from '../../infrastructure/database/sql-database.
 import type { ClinicPrincipal } from '../identity/index.js';
 import type {
   AmendmentInput, ClinicalEncounterDetail, ClinicalEncounterSummary,
-  ClinicalRepository, ClinicalNotesInput, DiagnosisInput, EncounterStatus, FinalizeResultInput,
+  ClinicalRepository, ClinicalNotesInput, DiagnosisInput, DoctorNextQueueTicket, EncounterStatus, FinalizeResultInput,
   OrderServiceInput, PatientClinicalRecord, PatientClinicalRecordSummary, VitalSignsInput,
 } from './clinical.types.js';
 
@@ -55,7 +55,8 @@ function detail(result: Awaited<ReturnType<typeof executeCommand<Row>>>): Clinic
     services: (sets[3] ?? []).map((row) => ({ publicId: String(row.publicId), catalogPublicId: String(row.catalogPublicId),
       code: String(row.code), name: String(row.name), type: String(row.type), quantity: String(row.quantity),
       unitPrice: String(row.unitPrice), status: row.status as ClinicalEncounterDetail['services'][number]['status'],
-      notes: nullable(row.notes),
+      notes: nullable(row.notes), requiresPrepayment: Boolean(row.requiresPrepayment),
+      prepaymentNumber: nullable(row.prepaymentNumber), prepaidAtUtc: nullableUtc(row.prepaidAtUtc),
       resultSchema: row.resultSchemaJson == null ? null
         : JSON.parse(String(row.resultSchemaJson)) as ClinicalEncounterDetail['services'][number]['resultSchema'],
       result: row.resultPublicId == null ? null : { publicId: String(row.resultPublicId),
@@ -139,9 +140,27 @@ export class SqlClinicalRepository implements ClinicalRepository {
       { name: 'statuses', type: sql.VarChar(200), value: statuses.join(',') }], context(actor, requestId));
     return result.recordset.map(summary);
   }
+  async nextQueueTicket(actor: ClinicPrincipal, branchPublicId: string, requestId: string): Promise<DoctorNextQueueTicket | null> {
+    const result = await executeCommand<Row>('dbo.sp_clinic_preview_doctor_next_queue_ticket', [actorParam(actor),
+      { name: 'branch_public_id', type: sql.UniqueIdentifier, value: branchPublicId }], context(actor, requestId));
+    const row = result.recordset[0];
+    return row ? { encounterPublicId: String(row.encounterPublicId), displayNumber: String(row.displayNumber),
+      patientName: String(row.patientName), patientCode: String(row.patientCode), roomName: nullable(row.roomName) } : null;
+  }
   async get(actor: ClinicPrincipal, encounterPublicId: string, requestId: string) {
     return detail(await executeCommand<Row>('dbo.sp_clinic_get_encounter', [actorParam(actor), encounterParam(encounterPublicId)],
       context(actor, requestId)));
+  }
+  async queueAction(actor: ClinicPrincipal, encounterPublicId: string, action: 'SKIP' | 'RECALL',
+    reason: string, requestId: string) {
+    const result = await executeCommand<Row>('dbo.sp_clinic_doctor_queue_action', [actorParam(actor),
+      encounterParam(encounterPublicId), { name: 'action', type: sql.VarChar(10), value: action },
+      { name: 'reason', type: sql.NVarChar(500), value: reason }], context(actor, requestId));
+    const row = result.recordset[0];
+    if (!row) throw new Error('Doctor queue action returned no ticket.');
+    return { queueTicketPublicId: String(row.queueTicketPublicId),
+      encounterPublicId: String(row.encounterPublicId), displayNumber: String(row.displayNumber),
+      status: row.status as 'SKIPPED' | 'CALLED' };
   }
   async start(actor: ClinicPrincipal, encounterPublicId: string, roomPublicId: string | null,
     queueBypassReason: string | null, requestId: string) {
@@ -187,7 +206,9 @@ export class SqlClinicalRepository implements ClinicalRepository {
     const result = await executeCommand('dbo.sp_clinic_order_encounter_service', [actorParam(actor), encounterParam(encounterPublicId),
       { name: 'service_public_id', type: sql.UniqueIdentifier, value: input.servicePublicId },
       { name: 'quantity', type: sql.Decimal(12, 3), value: input.quantity },
-      { name: 'notes', type: sql.NVarChar(1000), value: input.notes ?? null }, outId('encounter_service_public_id')], context(actor, requestId));
+      { name: 'notes', type: sql.NVarChar(1000), value: input.notes ?? null },
+      { name: 'requires_prepayment', type: sql.Bit, value: input.requiresPrepayment ?? false },
+      outId('encounter_service_public_id')], context(actor, requestId));
     return { publicId: String(result.output.encounter_service_public_id) };
   }
   async finalizeResult(actor: ClinicPrincipal, encounterServicePublicId: string, input: FinalizeResultInput, requestId: string) {

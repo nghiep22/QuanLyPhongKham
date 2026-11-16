@@ -14,6 +14,8 @@ const walkIn = z.object({ branchPublicId: uuid, patientPublicId: uuid, doctorPub
   priorityLevel: z.number().int().min(0).max(9).default(0) }).strict();
 const cancelEncounter = z.object({ reason: z.string().trim().min(10).max(500) }).strict();
 const queueReason = cancelEncounter;
+const queueSessionAction = z.object({ branchPublicId: uuid, action: z.enum(['CLOSE', 'REOPEN']),
+  reason: z.string().trim().min(10).max(500) }).strict();
 
 function validate<T>(schema: z.ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value);
@@ -41,6 +43,11 @@ function success(response: Response, data: unknown) {
 
 export function createReceptionRouter(auth: PrincipalAuthenticator, service: ReceptionService) {
   const router = Router();
+  router.get('/public/queue-board', asyncRoute(async (request, response) => {
+    const input = validate(branchQuery, request.query);
+    response.set('X-Robots-Tag', 'noindex');
+    success(response, await service.publicQueueBoard(input.branchPublicId, response.locals.requestId));
+  }));
   router.get('/reception/branches', asyncRoute(async (request, response) => success(response,
     await service.branches(await actor(request, auth), response.locals.requestId))));
   router.get('/reception', asyncRoute(async (request, response) => {
@@ -76,6 +83,11 @@ export function createReceptionRouter(auth: PrincipalAuthenticator, service: Rec
     const input = validate(queueReason, request.body);
     success(response, await service.changeTicketStatus(await actor(request, auth),
       validate(uuid, request.params.ticketId), 'RECALL', input.reason, response.locals.requestId));
+  }));
+  router.post('/queues/session', asyncRoute(async (request, response) => {
+    const input = validate(queueSessionAction, request.body);
+    success(response, await service.changeQueueSessionStatus(await actor(request, auth), input.branchPublicId,
+      input.action, input.reason, response.locals.requestId));
   }));
   router.post('/encounters/:encounterId/cancel', asyncRoute(async (request, response) => {
     const input = validate(cancelEncounter, request.body);

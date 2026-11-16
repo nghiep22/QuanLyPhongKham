@@ -6,11 +6,12 @@ interface WebhookOptions {
   timeoutMs: number;
 }
 
-async function postJson(options: WebhookOptions, body: unknown): Promise<void> {
+async function postJson(options: WebhookOptions, body: unknown, idempotencyKey: string): Promise<void> {
   const response = await fetch(options.url, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
+      'idempotency-key': idempotencyKey,
       ...(options.bearerToken ? { authorization: `Bearer ${options.bearerToken}` } : {}),
     },
     body: JSON.stringify(body),
@@ -41,7 +42,7 @@ export function createWebhookOutboxPublisher(options: WebhookOptions): OutboxPub
       correlationId: event.correlationId ?? event.eventId,
       causationId: event.causationId,
       payload: event.payload,
-    }),
+    }, event.eventId),
   };
 }
 
@@ -66,6 +67,6 @@ export function createWebhookNotificationProvider(options: WebhookOptions): Noti
       body: notification.body,
       data: notification.payload,
       scheduledAtUtc: notification.scheduledAtUtc,
-    }),
+    }, notification.notificationId),
   };
 }

@@ -20,6 +20,11 @@ describe('getAdminAccess', () => {
     expect(access.canManageStaff).toBe(true)
     expect(access.canManageCatalog).toBe(true)
     expect(access.canViewReports).toBe(true)
+    expect(access.canViewAudit).toBe(true)
+    expect(access.canManageQueueSession).toBe(true)
+    expect(access.canViewDelivery).toBe(true)
+    expect(access.canRetryDelivery).toBe(true)
+    expect(access.canResolveDelivery).toBe(true)
   })
 
   it('keeps clinical and pharmacy modules permission-bound', () => {
@@ -50,6 +55,16 @@ describe('getAdminAccess', () => {
 
     expect(access.canManageReception).toBe(true)
     expect(access.canCancelEncounters).toBe(false)
+    expect(access.canManageQueueSession).toBe(false)
+  })
+
+  it('keeps a doctor in their own clinical workspace even with an older queue permission', () => {
+    const doctor = user(['APPOINTMENTS_MANAGE', 'QUEUE_MANAGE', 'ENCOUNTERS_CLINICAL'], ['DOCTOR'])
+    doctor.roles[0]!.branchId = '1'
+    expect(getAdminAccess(doctor).canManageAppointments).toBe(true)
+    expect(getAdminAccess(doctor).canManageReception).toBe(false)
+    expect(canOpenAdminPath(doctor, '/reception')).toBe(false)
+    expect(canOpenAdminPath(doctor, '/clinical')).toBe(true)
   })
 
   it('returns no access for a missing session', () => {
@@ -74,7 +89,22 @@ describe('canOpenAdminPath', () => {
     const receptionist = user(['QUEUE_MANAGE'], ['RECEPTIONIST'])
     expect(canOpenAdminPath(receptionist, '/reception')).toBe(true)
     expect(canOpenAdminPath(receptionist, '/reports')).toBe(false)
+    expect(canOpenAdminPath(receptionist, '/audit')).toBe(false)
+    expect(canOpenAdminPath(receptionist, '/delivery')).toBe(false)
     expect(canOpenAdminPath(receptionist, '/dashboard')).toBe(true)
+  })
+
+  it('opens the audit screen only with AUDIT_VIEW', () => {
+    expect(canOpenAdminPath(user(['AUDIT_VIEW'], ['MANAGER']), '/audit')).toBe(true)
+    expect(canOpenAdminPath(user(['REPORTS_VIEW'], ['MANAGER']), '/audit')).toBe(false)
+  })
+
+  it('separates delivery viewing and retry permissions', () => {
+    const viewer = user(['DELIVERY_VIEW'], ['MANAGER'])
+    expect(canOpenAdminPath(viewer, '/delivery')).toBe(true)
+    expect(getAdminAccess(viewer).canRetryDelivery).toBe(false)
+    expect(getAdminAccess(viewer).canResolveDelivery).toBe(false)
+    expect(canOpenAdminPath(user(['REPORTS_VIEW'], ['MANAGER']), '/delivery')).toBe(false)
   })
 
   it('does not expose the staff workspace to patient-only accounts', () => {

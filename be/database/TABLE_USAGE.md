@@ -20,20 +20,22 @@ Schema hiện có **74 bảng `dbo`**. Backend truy cập phần lớn bảng qu
 | Nhóm | Số bản ghi |
 | --- | ---: |
 | Chuyên khoa | 5 |
-| Phòng khám, bác sĩ, nhân viên bác sĩ | 10 mỗi bảng |
+| Phòng riêng theo dịch vụ | 20 phòng, mỗi dịch vụ một phòng và sức chứa 1 bác sĩ/phòng |
+| Bác sĩ, nhân viên bác sĩ | 40 mỗi bảng, hai bác sĩ cho mỗi dịch vụ |
 | Dịch vụ và giá theo chi nhánh | 20 mỗi bảng |
 | Bệnh nhân | 30 |
 | Thuốc gốc, lô, tồn tại quầy và phiếu nhập đầu kỳ | 40 mỗi bảng |
-| Slot đặt khám | 30 cho ngày thứ Hai trong tương lai |
-| Lịch hẹn đã xác nhận | 20 |
+| Ca làm việc | 280 ca, trong 7 ngày từ hôm nay |
+| Slot đặt khám | 1680 slot, 240 slot/ngày (08:00–20:00, mỗi giờ một slot cho từng dịch vụ) |
+| Lịch hẹn đã xác nhận | 14 lịch, 2 lịch/ngày |
 
 Các bảng liên kết như `doctor_specialties`, `doctor_services`, `medicine_allergens` và lịch sử trạng thái lịch hẹn được tạo cùng dữ liệu gốc. Tài khoản bác sĩ dùng tên hiển thị để thử giao diện nhưng không có mật khẩu được công bố. Bệnh nhân không có căn cước, số điện thoại hoặc email giả. Thuốc là tên hoạt chất thông dụng để thử danh mục; giá và tồn là số giả lập, không có số đăng ký hoặc nhà sản xuất giả.
 
-Seed dùng mã `D26-` và chạy trong một transaction. Khi chạy lại, script kiểm tra khóa tự nhiên để không nhân đôi. Script `tests/clinic-showcase-seed.test.sql` chạy hai lần trong transaction rồi rollback để kiểm tra ràng buộc và tính idempotent. Bộ `S3-` cũ phục vụ kiểm thử toàn bộ 74 bảng vẫn là dữ liệu giả lập riêng, bao gồm đơn thuốc, cấp phát, đảo cấp phát và hóa đơn; không dùng chúng làm hồ sơ người bệnh thực.
+Seed dùng mã `D26-` và chạy trong một transaction. Lịch mẫu nằm ở chi nhánh `MAIN` trong 7 ngày tính từ ngày chạy. Mỗi dịch vụ có một phòng riêng và hai bác sĩ riêng: một người trực 08:00–14:00, người còn lại trực 14:00–20:00. Không bác sĩ hoặc phòng nào phục vụ hai dịch vụ trong cùng ca. Dịch vụ X-quang ngực thẳng có giờ đặt cả sáng lẫn chiều/tối. Trang admin **Ca làm việc & slot khám** mặc định mở 7 ngày từ hôm nay; chọn từng ngày trong **Lịch hẹn** để xem hai lịch đã đặt. Chạy lại seed trong cùng ngày không tạo bản ghi trùng. Khi cần dịch cửa sổ 7 ngày hoặc thay dữ liệu cũ, chạy `refresh-clinic-showcase-week.sql`: script xóa ca `D26` ở `MAIN`, slot và lịch hẹn gắn với các ca đó rồi tạo lại từ hôm nay trong một transaction. Script dừng nếu còn lịch đặt hoặc giữ chỗ thực đang hiệu lực; ca đã gắn hồ sơ khám hoặc lượt đến trực tiếp được giữ làm lịch sử. Tại cơ sở local hiện có một ca ngày 06/10 thuộc trường hợp này. Script `tests/clinic-showcase-seed.test.sql` reset rồi chạy seed hai lần trong transaction và rollback để kiểm tra ràng buộc và tính idempotent. Bộ `S3-` cũ phục vụ kiểm thử toàn bộ 74 bảng vẫn là dữ liệu giả lập riêng, bao gồm đơn thuốc, cấp phát, đảo cấp phát và hóa đơn; không dùng chúng làm hồ sơ người bệnh thực.
 
 ```powershell
 sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -f 65001 -i .\be\database\tests\clinic-showcase-seed.test.sql
-sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -f 65001 -i .\be\database\seeds\clinic-showcase-data.sql
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -f 65001 -i .\be\database\seeds\refresh-clinic-showcase-week.sql
 ```
 
 Đối chiếu số dòng thực tế trên SQL Server:

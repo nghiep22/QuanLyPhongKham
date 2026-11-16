@@ -287,45 +287,73 @@ export function CatalogPage() {
       {references.data.branches.map((item) => <option key={item.publicId} value={item.publicId}>{item.name}</option>)}
     </select></label></section>}
 
-    {references.data.canManageOrganizationServices && <OrganizationCatalog />}
     {!branchPublicId && <div className="page-state">Chưa có chi nhánh hoạt động. Tạo hoặc kích hoạt chi nhánh trong danh mục tổ chức.</div>}
 
-    {branchPublicId && <div className="catalog-columns">
-      <section><RoomForm references={references.data} branchPublicId={branchPublicId} />
-        <div className="catalog-list">
-          <h2>Phòng tại chi nhánh</h2>
+    <div className="catalog-stack">
+      {branchPublicId && <details className="catalog-section panel">
+        <summary className="catalog-section-summary"><span><strong>Dịch vụ và giá</strong>
+          <small>Danh sách dịch vụ, giá tại chi nhánh và cấu hình kết quả</small></span>
+          <span className="catalog-count">{services.data?.length ?? 0} dịch vụ</span></summary>
+        <div className="catalog-section-body">
+          {references.data.canManageOrganizationServices && <details className="catalog-create">
+            <summary>+ Thêm dịch vụ</summary><ServiceForm references={references.data} branchPublicId={branchPublicId} />
+          </details>}
+          {services.isLoading && <div className="page-state">Đang tải dịch vụ…</div>}
+          {services.error && <div className="form-error">{message(services.error)}</div>}
+          {serviceStatus.error && <div className="form-error">{message(serviceStatus.error)}</div>}
+          {services.data?.length === 0 && <div className="page-state">Chưa có dịch vụ.</div>}
+          <div className="catalog-entry-list">
+            {services.data?.toSorted((a, b) => a.category.name.localeCompare(b.category.name, 'vi') || a.name.localeCompare(b.name, 'vi')).map((service) =>
+              <details key={service.publicId} className="catalog-entry catalog-expandable">
+                <summary><span className="catalog-entry-main"><strong>{service.name}</strong>
+                  <small>{service.category.name} · {serviceLabels[service.type]} · {service.code} · {service.durationMinutes} phút · {service.specialty?.name ?? 'Mọi chuyên khoa'}</small></span>
+                  <span className="catalog-entry-end"><strong>{service.branchPrices[0] ? formatMoney(service.branchPrices[0].amount) : 'Chưa có giá'}</strong>
+                    <span className={`status ${service.isActive ? 'status-active' : 'status-disabled'}`}>{service.isActive ? 'Hoạt động' : 'Tạm ngừng'}</span></span></summary>
+                <div className="catalog-entry-body">
+                  {references.data.canManageOrganizationServices && <div className="catalog-entry-actions">
+                    <button className="secondary" disabled={serviceStatus.isPending} onClick={() => serviceStatus.mutate(service)}>
+                      {service.isActive ? 'Tạm ngừng' : 'Kích hoạt'}</button>
+                    <ServiceEditForm key={`${service.publicId}:${service.rowVersion}:edit`} service={service}
+                      references={references.data} branchPublicId={branchPublicId} />
+                  </div>}
+                  <PriceForm key={`${service.publicId}:${branchPublicId}:${service.branchPrices[0]?.publicId ?? 'new'}`}
+                    service={service} branchPublicId={branchPublicId} />
+                  {references.data.canManageOrganizationServices && <ResultSchemaForm
+                    key={`${service.publicId}:${service.rowVersion}:schema`} service={service} branchPublicId={branchPublicId} />}
+                </div>
+              </details>)}
+          </div>
+        </div>
+      </details>}
+
+      {branchPublicId && <details className="catalog-section panel">
+        <summary className="catalog-section-summary"><span><strong>Phòng tại chi nhánh</strong>
+          <small>Phòng khám, xét nghiệm và thủ thuật</small></span>
+          <span className="catalog-count">{rooms.data?.length ?? 0} phòng</span></summary>
+        <div className="catalog-section-body">
+          <details className="catalog-create"><summary>+ Thêm phòng</summary>
+            <RoomForm references={references.data} branchPublicId={branchPublicId} /></details>
           {rooms.isLoading && <div className="page-state">Đang tải phòng…</div>}
           {rooms.error && <div className="form-error">{message(rooms.error)}</div>}
           {roomStatus.error && <div className="form-error">{message(roomStatus.error)}</div>}
           {rooms.data?.length === 0 && <div className="page-state">Chưa có phòng.</div>}
-          {rooms.data?.map((room) => <article key={room.publicId} className="catalog-card">
-            <div><span className={`status ${room.isActive ? 'status-active' : 'status-disabled'}`}>{room.isActive ? 'Hoạt động' : 'Tạm ngừng'}</span>
-              <h3>{room.name}</h3><p>{room.code} · {roomLabels[room.type]} · Tầng {room.floorNo ?? '—'} · {room.capacity} chỗ</p></div>
-            <button className="secondary" disabled={roomStatus.isPending} onClick={() => roomStatus.mutate(room)}>{room.isActive ? 'Tạm ngừng' : 'Kích hoạt'}</button>
-            <RoomEditForm key={`${room.publicId}:${room.rowVersion}`} room={room} branchPublicId={branchPublicId} />
-          </article>)}</div>
-      </section>
-      <section>
-        {references.data.canManageOrganizationServices && <ServiceForm references={references.data} branchPublicId={branchPublicId} />}
-        <div className="catalog-list"><h2>Dịch vụ và giá chi nhánh</h2>
-          {services.isLoading && <div className="page-state">Đang tải dịch vụ…</div>}
-          {services.error && <div className="form-error">{message(services.error)}</div>}
-          {serviceStatus.error && <div className="form-error">{message(serviceStatus.error)}</div>}
-          {services.data?.map((service) => <article key={service.publicId} className="catalog-card service-card">
-            <div className="catalog-card-heading"><div><span className={`status ${service.isActive ? 'status-active' : 'status-disabled'}`}>{service.isActive ? serviceLabels[service.type] : 'Tạm ngừng'}</span>
-              <h3>{service.name}</h3><p>{service.code} · {service.durationMinutes} phút · {service.specialty?.name ?? 'Mọi chuyên khoa'}</p>
-              <strong>{service.branchPrices[0] ? formatMoney(service.branchPrices[0].amount) : 'Chưa có giá tại chi nhánh'}</strong></div>
-              {references.data.canManageOrganizationServices && <button className="secondary" disabled={serviceStatus.isPending}
-                onClick={() => serviceStatus.mutate(service)}>{service.isActive ? 'Tạm ngừng' : 'Kích hoạt'}</button>}</div>
-            {references.data.canManageOrganizationServices && <ServiceEditForm
-              key={`${service.publicId}:${service.rowVersion}:edit`} service={service}
-              references={references.data} branchPublicId={branchPublicId} />}
-            <PriceForm key={`${service.publicId}:${branchPublicId}:${service.branchPrices[0]?.publicId ?? 'new'}`}
-              service={service} branchPublicId={branchPublicId} />
-            {references.data.canManageOrganizationServices && <ResultSchemaForm
-              key={`${service.publicId}:${service.rowVersion}:schema`} service={service} branchPublicId={branchPublicId} />}
-          </article>)}</div>
-      </section>
-    </div>}
+          <div className="catalog-entry-list">
+            {rooms.data?.toSorted((a, b) => a.code.localeCompare(b.code, 'vi') || a.name.localeCompare(b.name, 'vi')).map((room) =>
+              <details key={room.publicId} className="catalog-entry catalog-expandable">
+                <summary><span className="catalog-entry-main"><strong>{room.name}</strong>
+                  <small>{room.code} · {roomLabels[room.type]} · Tầng {room.floorNo ?? '—'} · {room.capacity} chỗ</small></span>
+                  <span className={`status ${room.isActive ? 'status-active' : 'status-disabled'}`}>{room.isActive ? 'Hoạt động' : 'Tạm ngừng'}</span></summary>
+                <div className="catalog-entry-body"><div className="catalog-entry-actions">
+                  <button className="secondary" disabled={roomStatus.isPending} onClick={() => roomStatus.mutate(room)}>
+                    {room.isActive ? 'Tạm ngừng' : 'Kích hoạt'}</button>
+                  <RoomEditForm key={`${room.publicId}:${room.rowVersion}`} room={room} branchPublicId={branchPublicId} />
+                </div></div>
+              </details>)}
+          </div>
+        </div>
+      </details>}
+
+      {references.data.canManageOrganizationServices && <OrganizationCatalog />}
+    </div>
   </>
 }

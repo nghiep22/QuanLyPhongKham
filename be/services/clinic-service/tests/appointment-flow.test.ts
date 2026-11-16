@@ -46,6 +46,9 @@ class MemoryAppointments implements AppointmentRepository {
   expireOnConfirm = false;
   scheduleStatus: ScheduleWorkflowStatus = 'PROPOSED';
   scheduleId = randomUUID();
+  scheduleHasSlots = false;
+  scheduleDeleted = false;
+  lastScheduleUpdate: Omit<CreateScheduleInput, 'branchPublicId'> | null = null;
   timeOffItem: DoctorTimeOff | null = null;
   timeOffConflicts = false;
   availability() { return Promise.resolve([slot]); }
@@ -61,6 +64,16 @@ class MemoryAppointments implements AppointmentRepository {
   }
   createSchedule(_actor: ClinicPrincipal, _input: CreateScheduleInput) {
     this.scheduleStatus = 'PROPOSED'; return Promise.resolve(this.scheduleId);
+  }
+  updateSchedule(_actor: ClinicPrincipal, _id: string, _version: string,
+    input: Omit<CreateScheduleInput, 'branchPublicId'>) {
+    if (this.scheduleHasSlots) return Promise.reject({ number: 52005 });
+    this.lastScheduleUpdate = input;
+    this.scheduleStatus = 'PROPOSED'; return Promise.resolve();
+  }
+  deleteSchedule() {
+    if (this.scheduleHasSlots) return Promise.reject({ number: 52005 });
+    this.scheduleDeleted = true; return Promise.resolve();
   }
   listMySchedules(actor: ClinicPrincipal): Promise<DoctorWorkingSchedule[]> {
     if (actor.userId !== principals.doctor.userId) return Promise.reject({ number: 51002 });
@@ -223,6 +236,30 @@ describe('scheduling and appointment vertical slice', () => {
     expect(published.status).toBe(200);
     expect(generated.body.data.createdCount).toBe(8);
     expect(daily.body.data).toHaveLength(1);
+  });
+
+  it('updates and deletes unslotted schedules with a row version, and protects slotted schedules', async () => {
+    const version = 'AAAAAAAAAAE=';
+    const body = { rowVersion: version, doctorPublicId: doctorId, roomPublicId: slot.room.publicId,
+      weekdayIso: 2, localStartTime: '09:00', localEndTime: '12:00', slotDurationMinutes: 30,
+      effectiveFrom: '2026-10-01', effectiveTo: null, bookingHorizonDays: null, breaks: [] };
+    const invalid = await request(app(repo)).put(`/api/v1/schedules/${repo.scheduleId}`)
+      .set(auth('manager')).send({ ...body, rowVersion: 'wrong' });
+    const updated = await request(app(repo)).put(`/api/v1/schedules/${repo.scheduleId}`)
+      .set(auth('manager')).send(body);
+    expect(invalid.status).toBe(400);
+    expect(updated.status).toBe(200);
+    expect(repo.lastScheduleUpdate?.weekdayIso).toBe(2);
+    repo.scheduleHasSlots = true;
+    const blocked = await request(app(repo)).delete(`/api/v1/schedules/${repo.scheduleId}`)
+      .set(auth('manager')).send({ rowVersion: version });
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.error.code).toBe('SCHEDULE_HAS_SLOTS');
+    repo.scheduleHasSlots = false;
+    const removed = await request(app(repo)).delete(`/api/v1/schedules/${repo.scheduleId}`)
+      .set(auth('manager')).send({ rowVersion: version });
+    expect(removed.status).toBe(200);
+    expect(repo.scheduleDeleted).toBe(true);
   });
 
   it('enforces doctor ownership, decision state, and a reason for rejection', async () => {

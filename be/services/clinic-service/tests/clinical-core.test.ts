@@ -44,6 +44,7 @@ class MemoryClinical implements ClinicalRepository {
   denied = false; linked = true;
   startError: number | null = null;
   finalizeError: number | null = null;
+  completeError: number | null = null;
   lastQueueBypassReason: string | null = null;
   branches() { return Promise.resolve([{ publicId: branchId, code: 'MAIN', name: 'Chi nhánh chính',
     timezoneName: 'SE Asia Standard Time', medicalLicenseNo: 'GPHĐ-001', phone: '02812345678',
@@ -53,7 +54,24 @@ class MemoryClinical implements ClinicalRepository {
     if (this.denied) return Promise.reject({ number: 51002 });
     return Promise.resolve(statuses.includes(this.item.status) ? [this.item] : []);
   }
+  nextQueueTicket() {
+    if (this.denied) return Promise.reject({ number: 51002 });
+    return Promise.resolve(this.item.status === 'WAITING' && this.item.queue?.status === 'WAITING'
+      ? { encounterPublicId: this.item.publicId, displayNumber: this.item.queue.displayNumber,
+        patientName: this.item.patient.fullName, patientCode: this.item.patient.code,
+        roomName: this.item.room?.name ?? null } : null);
+  }
   get() { return Promise.resolve(this.item); }
+  queueAction(_actor: ClinicPrincipal, _id: string, action: 'SKIP' | 'RECALL') {
+    if (this.denied) return Promise.reject({ number: 53261 });
+    if (this.item.status !== 'WAITING' || this.item.queue?.status !== (action === 'SKIP' ? 'CALLED' : 'SKIPPED')) {
+      return Promise.reject({ number: 53762 });
+    }
+    const status = action === 'SKIP' ? 'SKIPPED' as const : 'CALLED' as const;
+    this.item.queue.status = status;
+    return Promise.resolve({ queueTicketPublicId: randomUUID(), encounterPublicId: this.item.publicId,
+      displayNumber: this.item.queue.displayNumber, status });
+  }
   start(_actor: ClinicPrincipal, _id: string, _roomPublicId: string | null, queueBypassReason: string | null) {
     if (this.startError != null) return Promise.reject({ number: this.startError });
     if (this.item.status !== 'WAITING') return Promise.reject({ number: 53220 });
@@ -85,6 +103,7 @@ class MemoryClinical implements ClinicalRepository {
     return Promise.resolve({ publicId: randomUUID() });
   }
   complete() {
+    if (this.completeError != null) return Promise.reject({ number: this.completeError });
     if (!this.item.diagnoses.some((diagnosis) => diagnosis.isPrimary)) return Promise.reject({ number: 53238 });
     this.item.status = 'COMPLETED'; return Promise.resolve();
   }
@@ -166,6 +185,19 @@ describe('clinical core API', () => {
     expect(invalid.status).toBe(400); expect(denied.status).toBe(403);
   });
 
+  it('previews the next callable patient and hides tickets already called', async () => {
+    const endpoint = '/api/v1/clinical/queues/next'; const server = app(repository);
+    repository.item.queue = { displayNumber: 'A0001', status: 'WAITING' };
+    const next = await request(server).get(endpoint).set(auth).query({ branchPublicId: branchId });
+    repository.item.queue.status = 'CALLED';
+    const none = await request(server).get(endpoint).set(auth).query({ branchPublicId: branchId });
+    repository.denied = true;
+    const denied = await request(server).get(endpoint).set(auth).query({ branchPublicId: branchId });
+    expect(next.body.data).toMatchObject({ encounterPublicId: encounterId, displayNumber: 'A0001' });
+    expect(none.body.data).toBeNull();
+    expect(denied.status).toBe(403);
+  });
+
   it('starts, records notes and signs only after a primary diagnosis and completion', async () => {
     const server = app(repository); const base = `/api/v1/encounters/${encounterId}`;
     const started = await request(server).post(`${base}/start`).set(auth).send({});
@@ -208,6 +240,26 @@ describe('clinical core API', () => {
     expect(repository.lastQueueBypassReason).toBe('Cần xử lý ngay tại phòng khám');
   });
 
+  it('lets a doctor skip and recall only a valid called ticket with a reason', async () => {
+    const server = app(repository); const endpoint = `/api/v1/encounters/${encounterId}/queue-action`;
+    const invalid = await request(server).post(endpoint).set(auth).send({ action: 'SKIP', reason: 'ngắn' });
+    const skipped = await request(server).post(endpoint).set(auth)
+      .send({ action: 'SKIP', reason: 'Bệnh nhân chưa vào phòng khám' });
+    const duplicate = await request(server).post(endpoint).set(auth)
+      .send({ action: 'SKIP', reason: 'Bệnh nhân chưa vào phòng khám' });
+    const recalled = await request(server).post(endpoint).set(auth)
+      .send({ action: 'RECALL', reason: 'Bệnh nhân đã quay lại phòng khám' });
+    repository.denied = true;
+    const denied = await request(server).post(endpoint).set(auth)
+      .send({ action: 'SKIP', reason: 'Bệnh nhân chưa vào phòng khám' });
+    expect(invalid.status).toBe(400);
+    expect(skipped.body.data.status).toBe('SKIPPED');
+    expect(duplicate.status).toBe(409);
+    expect(duplicate.body.error.code).toBe('CLINICAL_QUEUE_STATE_CONFLICT');
+    expect(recalled.body.data.status).toBe('CALLED');
+    expect(denied.status).toBe(403);
+  });
+
   it('returns a safe conflict when a higher-priority or earlier ticket is still waiting', async () => {
     repository.startError = 53266;
     const response = await request(app(repository)).post(`/api/v1/encounters/${encounterId}/start`).set(auth)
@@ -233,6 +285,17 @@ describe('clinical core API', () => {
       .set(auth).send({ result: { value: 'not-a-number' } });
     expect(response.status).toBe(400);
     expect(response.body.error.code).toBe('CLINICAL_RESULT_SCHEMA_MISMATCH');
+  });
+
+  it.each([
+    [53238, 'CLINICAL_PRIMARY_DIAGNOSIS_REQUIRED'],
+    [53239, 'CLINICAL_SERVICES_INCOMPLETE'],
+    [53240, 'CLINICAL_DRAFT_PRESCRIPTION'],
+  ])('explains why completion is blocked for SQL error %s', async (number, code) => {
+    repository.completeError = number;
+    const response = await request(app(repository)).post(`/api/v1/encounters/${encounterId}/complete`).set(auth);
+    expect(response.status).toBe(409);
+    expect(response.body.error.code).toBe(code);
   });
 
   it('rejects updates after signing and allows an append-only amendment', async () => {

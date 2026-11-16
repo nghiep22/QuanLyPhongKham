@@ -38,8 +38,8 @@ const Tab = createBottomTabNavigator<PatientTabParamList>();
 
 const tabMeta: Record<keyof PatientTabParamList, { glyph: string; label: string }> = {
   Home: { glyph: '⌂', label: 'Trang chủ' },
-  Explore: { glyph: '✦', label: 'Khám phá' },
-  Booking: { glyph: '▦', label: 'Lịch khám' },
+  Explore: { glyph: '✦', label: 'Dịch vụ' },
+  Booking: { glyph: '▦', label: 'Đặt lịch' },
   Records: { glyph: '◇', label: 'Kết quả' },
   Profiles: { glyph: '♡', label: 'Hồ sơ' },
   Account: { glyph: '●', label: 'Tài khoản' },

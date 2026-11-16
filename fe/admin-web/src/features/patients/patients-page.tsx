@@ -2,8 +2,12 @@ import { ApiClientError } from '@clinic/generated-api-client'
 import type { PatientDetail, PatientSummary, PatientWriteRequest } from '@clinic/generated-api-types'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { apiClient } from '../../shared/api/client'
 import { downloadExcelCsv, openPrintDocument, patientProfilePrintDocument } from '../../shared/printing'
+import { CollapsiblePanel } from '../../shared/ui/collapsible-panel'
+import { workflowUrl } from '../../shared/workflow-url'
+import { getAdminAccess } from '../auth/admin-access'
 import { useAuth } from '../auth/auth-context'
 import { PatientMergePanel } from './patient-merge-panel'
 
@@ -110,7 +114,9 @@ function CreateForm({ branchPublicId, onCreated }: { branchPublicId: string; onC
   </section>
 }
 
-function EditForm({ branchPublicId, patient }: { branchPublicId: string; patient: PatientDetail }) {
+function EditForm({ branchPublicId, patient, canManageAppointments }: {
+  branchPublicId: string; patient: PatientDetail; canManageAppointments: boolean
+}) {
   const client = useQueryClient()
   const [values, setValues] = useState<FormValues>(() => fromPatient(patient))
   const [contacts, setContacts] = useState(() => patient.emergencyContacts.map((contact) => ({
@@ -156,7 +162,10 @@ function EditForm({ branchPublicId, patient }: { branchPublicId: string; patient
       <p>{patient.code} · Chi nhánh đăng ký: {patient.branch.name}</p></div>
       <div className="action-row"><button type="button" className="secondary"
         onClick={() => openPrintDocument(patientProfilePrintDocument(patient))}>In hồ sơ hành chính</button>
-        <button type="button" className="secondary" onClick={exportPatient}>Xuất Excel (.csv)</button></div></div>
+        <button type="button" className="secondary" onClick={exportPatient}>Xuất Excel (.csv)</button>
+        {canManageAppointments && <Link className="secondary workflow-link" to={workflowUrl('/appointments', {
+          branchId: branchPublicId, patientId: patient.publicId,
+        })}>Đặt lịch cho bệnh nhân</Link>}</div></div>
     <form onSubmit={(event) => { event.preventDefault(); update.mutate() }}>
       <PatientFields values={values} change={setValues} />
       {update.error && <div className="form-error" role="alert">{message(update.error)}</div>}
@@ -168,7 +177,7 @@ function EditForm({ branchPublicId, patient }: { branchPublicId: string; patient
       <button type="submit" disabled={update.isPending || saveContacts.isPending}>
         {update.isPending ? 'Đang lưu…' : 'Lưu thay đổi'}</button>
     </form>
-    <section className="patient-emergency-contacts"><h3>Liên hệ khẩn cấp</h3>
+    <CollapsiblePanel title="Liên hệ khẩn cấp" detail={`${contacts.length} người`} defaultOpen={false}>
       <p>Tối đa 5 người; chọn một người liên hệ chính. Thay đổi chỉ được lưu khi bấm nút bên dưới.</p>
       {contacts.map((contact, index) => <div className="form-grid" key={index}>
         <label>Họ tên<input required minLength={2} maxLength={200} value={contact.fullName}
@@ -196,12 +205,13 @@ function EditForm({ branchPublicId, patient }: { branchPublicId: string; patient
           onClick={() => saveContacts.mutate()}>{saveContacts.isPending ? 'Đang lưu…' : 'Lưu liên hệ khẩn cấp'}</button></div>
       {saveContacts.error && <div className="form-error" role="alert">{message(saveContacts.error)}</div>}
       {saveContacts.isSuccess && <div className="form-success" role="status">Đã lưu liên hệ khẩn cấp.</div>}
-    </section>
+    </CollapsiblePanel>
   </section>
 }
 
 export function PatientsPage() {
   const { user } = useAuth()
+  const { canManageAppointments } = getAdminAccess(user)
   const canMerge = Boolean(user?.roles.some((role) => role.code === 'ADMIN' && role.branchId === null))
   const client = useQueryClient()
   const references = useQuery({ queryKey: ['patient-references'], queryFn: () => apiClient.patients.references().then((result) => result.data) })
@@ -253,7 +263,8 @@ export function PatientsPage() {
         {selectedId ? (detail.isLoading ? <div className="page-state">Đang tải hồ sơ…</div>
           : detail.error ? <div className="page-state error-state">{message(detail.error)}</div>
             : detail.data && <><EditForm key={`${detail.data.publicId}:${detail.data.rowVersion}`}
-              branchPublicId={branchPublicId} patient={detail.data} />
+              branchPublicId={branchPublicId} patient={detail.data}
+              canManageAppointments={canManageAppointments} />
               {canMerge && <PatientMergePanel key={`merge-${detail.data.publicId}`} source={detail.data}
                 branches={references.data.branches} onMerged={(targetId, targetBranchId) => {
                   void client.invalidateQueries({ queryKey: ['patients-search'] })

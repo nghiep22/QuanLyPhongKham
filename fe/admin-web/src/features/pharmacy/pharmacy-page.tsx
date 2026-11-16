@@ -3,9 +3,12 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/auth-context'
+import { getAdminAccess } from '../auth/admin-access'
 import { apiClient } from '../../shared/api/client'
 import { clearPendingOperation, executeIdempotent, hasPendingOperation, verifyPendingOperation } from '../../shared/api/idempotent-operation'
 import { openPrintDocument, prescriptionPrintDocument } from '../../shared/printing'
+import { CollapsiblePanel } from '../../shared/ui/collapsible-panel'
+import { workflowUrl } from '../../shared/workflow-url'
 
 function message(error: unknown) {
   if (!(error instanceof ApiClientError)) return error instanceof Error ? error.message : 'Không thể kết nối hệ thống. Hãy thử lại.'
@@ -19,10 +22,13 @@ const amount = (value: string | number) => Number(value).toLocaleString('vi-VN')
 
 export function PharmacyPage() {
   const { user } = useAuth()
+  const { canUseBilling, canUseClinical } = getAdminAccess(user)
   const [params] = useSearchParams()
+  const requestedBranchId = params.get('branchId') ?? ''
+  const requestedEncounterId = params.get('encounterId') ?? ''
   const queryClient = useQueryClient()
-  const [branchId, setBranchId] = useState('')
-  const [selectedId, setSelectedId] = useState('')
+  const [branchId, setBranchId] = useState(requestedBranchId)
+  const [selectedOverrideId, setSelectedId] = useState('')
   const [busy, setBusy] = useState('')
   const [error, setError] = useState<unknown>(null)
   const [notice, setNotice] = useState('')
@@ -34,17 +40,22 @@ export function PharmacyPage() {
   const canInventory = Boolean(user?.permissions.includes('INVENTORY_MANAGE'))
   const canCatalog = Boolean(user?.roles.some((role) => role.code === 'ADMIN'))
   const branches = useQuery({ queryKey: ['pharmacy-branches'], queryFn: () => apiClient.pharmacy.branches() })
-  const selectedBranch = branchId || branches.data?.data[0]?.publicId || ''
+  const selectedBranch = branches.data?.data.some((branch) => branch.publicId === branchId)
+    ? branchId : branches.data?.data[0]?.publicId || ''
+  const workspace = useQuery({ queryKey: ['pharmacy-workspace', selectedBranch],
+    queryFn: () => apiClient.pharmacy.workspace(selectedBranch), enabled: Boolean(selectedBranch) })
+  const selectedId = selectedOverrideId || (requestedEncounterId
+    && (!requestedBranchId || requestedBranchId === selectedBranch)
+    ? workspace.data?.data.prescriptions.find((item) => item.encounterPublicId === requestedEncounterId)?.publicId ?? ''
+    : '')
   const currentContext = useRef({ branchId: selectedBranch, prescriptionId: selectedId })
   useLayoutEffect(() => { currentContext.current = { branchId: selectedBranch, prescriptionId: selectedId } },
     [selectedBranch, selectedId])
-  const workspace = useQuery({ queryKey: ['pharmacy-workspace', selectedBranch],
-    queryFn: () => apiClient.pharmacy.workspace(selectedBranch), enabled: Boolean(selectedBranch) })
   const prescription = useQuery({ queryKey: ['pharmacy-prescription', selectedId],
     queryFn: () => apiClient.pharmacy.getPrescription(selectedId), enabled: Boolean(selectedId) })
   const reconcile = useQuery({ queryKey: ['pharmacy-reconciliation', selectedBranch],
     queryFn: () => apiClient.pharmacy.reconcile(selectedBranch), enabled: Boolean(selectedBranch && canInventory) })
-  const [encounterId, setEncounterId] = useState(params.get('encounterId') ?? '')
+  const [encounterId, setEncounterId] = useState(requestedEncounterId)
   const [validDays, setValidDays] = useState('7')
   const [medicineId, setMedicineId] = useState('')
   const [prescribedQuantity, setPrescribedQuantity] = useState('1')
@@ -101,6 +112,7 @@ export function PharmacyPage() {
   }
   const selectBranch = (id: string) => {
     setBranchId(id); selectPrescription('')
+    setEncounterId('')
     setLocationId(''); setBatchId(''); setStockQuantity(''); setReason('')
     setNewBatchMedicine(''); setBatchNumber(''); setExpiryDate('')
     setLocationCode(''); setLocationName('')
@@ -239,6 +251,12 @@ export function PharmacyPage() {
     {workspace.isLoading ? <section className="panel page-state">Đang tải danh mục và đơn thuốc…</section>
       : workspace.error ? <section className="panel error-state page-state">{message(workspace.error)}</section>
         : data && <>
+          {requestedEncounterId && encounterId === requestedEncounterId
+            && (!requestedBranchId || requestedBranchId === selectedBranch)
+            && <div className="panel workflow-context">
+            <strong>Lượt khám đã được chuyển từ màn Khám bệnh</strong>
+            <span>Đơn hiện có của lượt khám sẽ được mở tự động; nếu chưa có, tạo đơn nháp bên dưới.</span>
+          </div>}
           {canPrescribe && <section className="panel"><h2>Tạo đơn từ lượt khám</h2>
             <form className="clinical-form-grid" onSubmit={(event) => void createPrescription(event)}>
               <label>Mã public ID lượt khám<input required value={encounterId}
@@ -260,24 +278,21 @@ export function PharmacyPage() {
                     <section className="panel"><div className="detail-heading"><div><h2>{rx.code}</h2>
                       <p>{rx.patientName} · {rx.patientCode} · Hạn {rx.validUntil ?? '—'}</p></div>
                       <div className="action-row"><span className="status">{rx.status}</span>
+                        {canUseBilling && <Link className="secondary workflow-link"
+                          to={workflowUrl('/billing', { branchId: selectedBranch, encounterId: rx.encounterPublicId })}>
+                          Mở tại thu ngân</Link>}
                         {['ISSUED', 'PARTIALLY_DISPENSED', 'DISPENSED'].includes(rx.status)
                           && <button type="button" className="secondary"
                             onClick={() => openPrintDocument(prescriptionPrintDocument(rx, user?.displayName ?? null))}>
                             In đơn thuốc</button>}</div></div>
                       {!!rx.drugAllergies.length && <div className="notice" role="alert">
                         Dị ứng thuốc: {rx.drugAllergies.map((allergy) => `${allergy.allergenName} (${allergy.severity})`).join(', ')}</div>}
-                      {!!rx.allergyAlerts.length && <div className="form-error" role="alert">
-                        Cảnh báo theo mapping hoạt chất: {rx.allergyAlerts.map((alert) =>
-                          `${alert.medicineName} ↔ ${alert.allergenName} (${alert.severity})`).join('; ')}
-                      </div>}
                       {rx.items.map((item) => <article className="clinical-record" key={item.publicId}>
                         <strong>{item.medicineName} · {item.strength}</strong>
-                        <p>{item.dose} · {item.frequency} · {item.usageInstruction}</p>
-                        <div className="prescription-item-details">
-                          <small>Dị nguyên liên quan: {item.allergenNames.join(', ') || 'chưa khai báo'}</small>
-                          {item.allergyOverrideReason && <small>Lý do bác sĩ ghi khi kê dù có cảnh báo dị ứng: {item.allergyOverrideReason}</small>}
-                          <small>Đã cấp còn hiệu lực: {amount(item.dispensedQuantity)} / {amount(item.prescribedQuantity)}</small>
-                        </div></article>)}
+                        <p>Liều: {item.dose} · Cách dùng: {item.frequency}, {item.usageInstruction}
+                          {' · '}Số lượng: {amount(item.prescribedQuantity)} {data.medicines.find((medicine) =>
+                            medicine.publicId === item.medicinePublicId)?.baseUnit ?? ''}</p>
+                      </article>)}
                       {!rx.items.length && <p>Đơn chưa có thuốc.</p>}
                       {canPrescribe && rx.status === 'DRAFT' && <div className="action-row">
                         <button type="button" disabled={Boolean(busy) || !rx.items.length}
@@ -330,7 +345,7 @@ export function PharmacyPage() {
                               onClick={() => { const why = window.prompt('Lý do hủy phiên');
                                 if (why) void run('Hủy phiên cấp', () => apiClient.pharmacy.cancelDispensation(openSession.publicId, why)) }}>Hủy phiên</button></div></>}
                     </section>}
-                    {!!rx.dispensedItems.length && <section className="panel"><h2>Lịch sử cấp thuốc</h2>
+                    {!!rx.dispensedItems.length && <CollapsiblePanel title="Lịch sử cấp thuốc" detail={`${rx.dispensedItems.length} dòng cấp`} defaultOpen={false}>
                       {rx.dispensedItems.map((line) => <article className="clinical-record" key={line.publicId}>
                         <strong>Lô {line.batchNumber} · {line.quantity} × {amount(line.unitPrice)} ₫</strong>
                         <p>{line.reversed ? 'Đã đảo' : 'Đang hiệu lực'}</p>
@@ -344,7 +359,7 @@ export function PharmacyPage() {
                                 { returnLocationPublicId: quarantineId, disposition: 'QUARANTINE', reason: why,
                                   sellableInspectionConfirmed: false })) }}>Đảo vào cách ly</button>}
                         </div>}
-                      </article>)}</section>}
+                      </article>)}</CollapsiblePanel>}
                   </>}</div></div>
           {canInventory && <><section className="panel"><h2>Nhập kho</h2>
             <form className="clinical-form-grid" onSubmit={(event) => void receive(event)}>
@@ -356,10 +371,11 @@ export function PharmacyPage() {
                 onChange={(event) => setStockQuantity(event.target.value)} /></label>
               <label>Ghi chú<input maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} /></label>
               <button type="submit" disabled={Boolean(busy)}>Ghi nhập kho</button></form>
-            <h3>Tồn tại chi nhánh</h3>{data.batches.map((lot) => <p className="clinical-record" key={`${lot.publicId}-${lot.locationPublicId}`}>
+            <CollapsiblePanel title="Tồn tại chi nhánh" detail={`${data.batches.length} lô tại vị trí`} defaultOpen={false}>
+            {data.batches.map((lot) => <p className="clinical-record" key={`${lot.publicId}-${lot.locationPublicId}`}>
               {data.medicines.find((med) => med.publicId === lot.medicinePublicId)?.genericName} · {lot.batchNumber} · hạn {lot.expiryDate}
               {' · '}{data.locations.find((loc) => loc.publicId === lot.locationPublicId)?.name}: {lot.availableQuantity}</p>)}
-            {!data.batches.length && <p>Chưa có lô nhập kho.</p>}
+            {!data.batches.length && <p>Chưa có lô nhập kho.</p>}</CollapsiblePanel>
             {!!data.lowStock.length && <div className="notice" role="status">Tồn thấp: {data.lowStock.map((item) => item.medicineName).join(', ')}</div>}
             <h3>Đối soát ledger</h3>{reconcile.isLoading ? <p>Đang đối soát…</p>
               : reconcile.error ? <div className="form-error">{message(reconcile.error)}</div>
@@ -367,22 +383,22 @@ export function PharmacyPage() {
                   Lô {diff.batchNumber}: balance {diff.balanceQuantity}, ledger {diff.ledgerQuantity}</p>)
                   : <p>Balance khớp ledger.</p>}
           </section>
-            <section className="panel"><h2>Vị trí kho và quầy</h2><form className="clinical-form-grid" onSubmit={(event) => void addLocation(event)}>
+            <CollapsiblePanel title="Vị trí kho và quầy" defaultOpen={false}><form className="clinical-form-grid" onSubmit={(event) => void addLocation(event)}>
               <label>Mã vị trí<input required maxLength={30} value={locationCode} onChange={(event) => setLocationCode(event.target.value)} /></label>
               <label>Tên vị trí<input required maxLength={150} value={locationName} onChange={(event) => setLocationName(event.target.value)} /></label>
               <label>Loại<select value={locationType} onChange={(event) => setLocationType(event.target.value as typeof locationType)}>
                 <option value="WAREHOUSE">Kho</option><option value="PHARMACY">Quầy cấp</option>
                 <option value="CABINET">Tủ thuốc</option><option value="QUARANTINE">Cách ly</option></select></label>
-              <button type="submit" disabled={Boolean(busy)}>Tạo vị trí</button></form></section>
-            <section className="panel"><h2>Đăng ký lô mới</h2><form className="clinical-form-grid" onSubmit={(event) => void addBatch(event)}>
+              <button type="submit" disabled={Boolean(busy)}>Tạo vị trí</button></form></CollapsiblePanel>
+            <CollapsiblePanel title="Đăng ký lô mới" defaultOpen={false}><form className="clinical-form-grid" onSubmit={(event) => void addBatch(event)}>
               <label>Thuốc<select required value={newBatchMedicine} onChange={(event) => setNewBatchMedicine(event.target.value)}>
                 <option value="">Chọn thuốc</option>{data.medicines.map((med) => <option key={med.publicId} value={med.publicId}>{med.genericName}</option>)}</select></label>
               <label>Số lô<input required maxLength={80} value={batchNumber} onChange={(event) => setBatchNumber(event.target.value)} /></label>
               <label>Hạn dùng<input required type="date" value={expiryDate} onChange={(event) => setExpiryDate(event.target.value)} /></label>
               <label>Giá nhập<input required type="number" min="0" step="0.01" value={purchasePrice} onChange={(event) => setPurchasePrice(event.target.value)} /></label>
               <label>Giá bán<input required type="number" min="0" step="0.01" value={batchSalePrice} onChange={(event) => setBatchSalePrice(event.target.value)} /></label>
-              <button type="submit" disabled={Boolean(busy)}>Tạo lô</button></form></section></>}
-          {canCatalog && <section className="panel"><h2>Danh mục thuốc cấp tổ chức</h2>
+              <button type="submit" disabled={Boolean(busy)}>Tạo lô</button></form></CollapsiblePanel></>}
+          {canCatalog && <CollapsiblePanel title="Danh mục thuốc cấp tổ chức" defaultOpen={false}>
             <form className="clinical-form-grid" onSubmit={(event) => void addMedicine(event)}>
               <label>Mã thuốc<input required maxLength={30} value={medicineCode} onChange={(event) => setMedicineCode(event.target.value)} /></label>
               <label>Tên thuốc<input required maxLength={250} value={genericName} onChange={(event) => setGenericName(event.target.value)} /></label>
@@ -395,8 +411,10 @@ export function PharmacyPage() {
               <label>Đường dùng<input required maxLength={100} value={route} onChange={(event) => setRoute(event.target.value)} /></label>
               <label>Đơn vị<input required maxLength={30} value={baseUnit} onChange={(event) => setBaseUnit(event.target.value)} /></label>
               <label>Giá bán tham chiếu<input required type="number" min="0" step="0.01" value={salePrice} onChange={(event) => setSalePrice(event.target.value)} /></label>
-              <button type="submit" disabled={Boolean(busy)}>Tạo thuốc</button></form></section>}
-          <p><Link to="/clinical">Quay lại màn Khám bệnh</Link></p>
+              <button type="submit" disabled={Boolean(busy)}>Tạo thuốc</button></form></CollapsiblePanel>}
+          {canUseClinical && <p><Link className="secondary workflow-link" to={workflowUrl('/clinical', {
+            branchId: selectedBranch, encounterId: rx?.encounterPublicId || encounterId, clinicalStep: 'FINISH',
+          })}>Quay lại lượt khám & hoàn tất</Link></p>}
         </>}
   </>
 }

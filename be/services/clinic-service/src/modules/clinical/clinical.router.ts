@@ -17,8 +17,10 @@ const listQuery = z.object({ branchPublicId: uuid,
     if (statuses.some((status) => !allowed.has(status))) { context.addIssue({ code: 'custom', message: 'Trạng thái không hợp lệ.' }); return z.NEVER; }
     return statuses as EncounterStatus[];
   }) }).strict();
+const branchQuery = z.object({ branchPublicId: uuid }).strict();
 const start = z.object({ roomPublicId: uuid.nullable().optional(),
   queueBypassReason: z.string().trim().min(10).max(500).nullable().optional() }).strict();
+const queueAction = z.object({ action: z.enum(['SKIP', 'RECALL']), reason: z.string().trim().min(10).max(500) }).strict();
 const notes = z.object({ historyOfPresentIllness: nullableText(10_000), physicalExamination: nullableText(10_000),
   clinicalAssessment: nullableText(10_000), treatmentPlan: nullableText(10_000),
   followUpInstructions: nullableText(10_000), followUpDate: z.iso.date().nullable().optional() }).strict();
@@ -33,7 +35,7 @@ const diagnosis = z.object({ code: z.string().trim().min(1).max(30), name: z.str
   type: z.enum(['PROVISIONAL', 'DIFFERENTIAL', 'FINAL']).default('FINAL'), isPrimary: z.boolean().default(false),
   notes: nullableText(1000) }).strict();
 const orderService = z.object({ servicePublicId: uuid, quantity: z.number().positive().max(1000).default(1),
-  notes: nullableText(1000) }).strict();
+  notes: nullableText(1000), requiresPrepayment: z.boolean().default(false) }).strict();
 function hasMeaningfulResult(value: unknown): boolean {
   if (typeof value === 'number' || typeof value === 'boolean') return true;
   if (typeof value === 'string') return value.trim().length > 0;
@@ -81,8 +83,18 @@ export function createClinicalRouter(auth: PrincipalAuthenticator, service: Clin
     const input = validate(listQuery, request.query);
     success(response, await service.list(await actor(request, auth), input.branchPublicId, input.status, response.locals.requestId));
   }));
+  router.get('/clinical/queues/next', asyncRoute(async (request, response) => {
+    const input = validate(branchQuery, request.query);
+    success(response, await service.nextQueueTicket(await actor(request, auth),
+      input.branchPublicId, response.locals.requestId));
+  }));
   router.get('/encounters/:encounterId', asyncRoute(async (request, response) => success(response,
     await service.get(await actor(request, auth), validate(uuid, request.params.encounterId), response.locals.requestId))));
+  router.post('/encounters/:encounterId/queue-action', asyncRoute(async (request, response) => {
+    const input = validate(queueAction, request.body);
+    success(response, await service.queueAction(await actor(request, auth),
+      validate(uuid, request.params.encounterId), input.action, input.reason, response.locals.requestId));
+  }));
   router.post('/encounters/:encounterId/start', asyncRoute(async (request, response) => {
     const input = validate(start, request.body ?? {}); const encounterId = validate(uuid, request.params.encounterId);
     const current = await actor(request, auth); await service.start(current, encounterId, input.roomPublicId ?? null,

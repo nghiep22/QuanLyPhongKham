@@ -21,6 +21,7 @@ BEGIN TRY
       THROW 55900,N'Clinic API còn quyền procedure bigint nội bộ.',1;
     IF EXISTS (SELECT 1 FROM (VALUES
         (N'sp_clinic_clinical_branches'),(N'sp_clinic_list_encounters'),(N'sp_clinic_get_encounter'),
+        (N'sp_clinic_doctor_queue_action'),(N'sp_clinic_preview_doctor_next_queue_ticket'),
         (N'sp_clinic_start_encounter'),(N'sp_clinic_update_encounter_clinical_notes'),
         (N'sp_clinic_add_vital_signs'),(N'sp_clinic_add_encounter_diagnosis'),
         (N'sp_clinic_order_encounter_service'),(N'sp_clinic_finalize_service_result'),
@@ -141,10 +142,27 @@ BEGIN TRY
     FROM dbo.services WHERE service_id=@consult_id;
     EXEC dbo.sp_allocate_queue_ticket_internal @actor_user_id=@admin_id,@encounter_id=@encounter_id,
       @queue_type='GENERAL',@priority_level=0,@queue_ticket_id=@ticket_id OUTPUT,@display_number=@display OUTPUT;
+    EXEC sys.sp_set_session_context @key=N'actor_user_id',@value=@doctor_user_id;
+    DECLARE @preview TABLE(encounterPublicId varchar(36),displayNumber varchar(20),
+      patientName nvarchar(200),patientCode varchar(30),roomName nvarchar(200));
+    INSERT @preview EXEC dbo.sp_clinic_preview_doctor_next_queue_ticket
+      @actor_user_id=@doctor_user_id,@branch_public_id=@branch_public_id;
+    IF NOT EXISTS (SELECT 1 FROM @preview WHERE encounterPublicId=CONVERT(varchar(36),@encounter_public_id))
+      THROW 55930,N'Bác sĩ không thấy số kế tiếp của mình.',1;
     UPDATE dbo.queue_tickets SET status='CALLED',called_at_utc=SYSUTCDATETIME(),called_by_user_id=@admin_id
     WHERE queue_ticket_id=@ticket_id;
 
     EXEC sys.sp_set_session_context @key=N'actor_user_id',@value=@doctor_user_id;
+    EXEC dbo.sp_clinic_doctor_queue_action @actor_user_id=@doctor_user_id,
+      @encounter_public_id=@encounter_public_id,@action='SKIP',
+      @reason=N'Bệnh nhân chưa vào phòng khám';
+    IF NOT EXISTS (SELECT 1 FROM dbo.queue_tickets WHERE queue_ticket_id=@ticket_id AND status='SKIPPED')
+      THROW 55931,N'Bác sĩ không bỏ qua được số của mình.',1;
+    EXEC dbo.sp_clinic_doctor_queue_action @actor_user_id=@doctor_user_id,
+      @encounter_public_id=@encounter_public_id,@action='RECALL',
+      @reason=N'Bệnh nhân đã trở lại phòng khám';
+    IF NOT EXISTS (SELECT 1 FROM dbo.queue_tickets WHERE queue_ticket_id=@ticket_id AND status='CALLED')
+      THROW 55932,N'Bác sĩ không gọi lại được số của mình.',1;
     EXEC dbo.sp_clinic_start_encounter @actor_user_id=@doctor_user_id,
       @encounter_public_id=@encounter_public_id,@room_public_id=@room_public_id;
     IF NOT EXISTS (SELECT 1 FROM dbo.encounters WHERE encounter_id=@encounter_id AND status='IN_PROGRESS')

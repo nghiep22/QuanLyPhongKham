@@ -11,6 +11,7 @@ import './App.css'
 import { useAuth } from './features/auth/auth-context'
 import { canOpenAdminPath, getAdminAccess, hasStaffRole } from './features/auth/admin-access'
 import { ChangePasswordPage, ForgotPasswordPage, ResetPasswordPage } from './features/auth/password-pages'
+import { PasswordInput } from './features/auth/password-input'
 import { DashboardPage } from './features/dashboard/dashboard-page'
 
 const StaffPage = lazy(() => import('./features/staff/staff-page').then(({ StaffPage }) => ({ default: StaffPage })))
@@ -21,24 +22,27 @@ const AppointmentsPage = lazy(() => import('./features/appointments/appointments
 const SchedulingPage = lazy(() => import('./features/appointments/scheduling-page').then(({ SchedulingPage }) => ({ default: SchedulingPage })))
 const DoctorSchedulesPage = lazy(() => import('./features/appointments/doctor-schedules-page').then(({ DoctorSchedulesPage }) => ({ default: DoctorSchedulesPage })))
 const ReceptionPage = lazy(() => import('./features/reception/reception-page').then(({ ReceptionPage }) => ({ default: ReceptionPage })))
+const QueueDisplayPage = lazy(() => import('./features/reception/queue-display-page').then(({ QueueDisplayPage }) => ({ default: QueueDisplayPage })))
 const ClinicalPage = lazy(() => import('./features/clinical/clinical-page').then(({ ClinicalPage }) => ({ default: ClinicalPage })))
 const PharmacyPage = lazy(() => import('./features/pharmacy/pharmacy-page').then(({ PharmacyPage }) => ({ default: PharmacyPage })))
 const BillingPage = lazy(() => import('./features/billing/billing-page').then(({ BillingPage }) => ({ default: BillingPage })))
 const ReportsPage = lazy(() => import('./features/reports/reports-page').then(({ ReportsPage }) => ({ default: ReportsPage })))
+const AuditPage = lazy(() => import('./features/audit/audit-page').then(({ AuditPage }) => ({ default: AuditPage })))
+const DeliveryPage = lazy(() => import('./features/delivery/delivery-page').then(({ DeliveryPage }) => ({ default: DeliveryPage })))
 
 const pageTitles: Record<string, string> = {
   '/dashboard': 'Tổng quan', '/staff': 'Nhân sự', '/patient-links': 'Liên kết hồ sơ',
   '/catalog': 'Danh mục', '/patients': 'Bệnh nhân', '/appointments': 'Lịch hẹn',
   '/schedules': 'Ca và khung giờ', '/my-schedules': 'Lịch của tôi', '/reception': 'Tiếp nhận',
   '/clinical': 'Khám bệnh', '/pharmacy': 'Nhà thuốc', '/billing': 'Thu ngân',
-  '/reports': 'Báo cáo', '/change-password': 'Đổi mật khẩu',
+  '/reports': 'Báo cáo', '/audit': 'Nhật ký vận hành', '/delivery': 'Xử lý nền', '/change-password': 'Đổi mật khẩu',
   '/login': 'Đăng nhập nhân viên', '/forgot-password': 'Quên mật khẩu', '/reset-password': 'Đặt lại mật khẩu',
 }
 
 function DocumentTitle() {
   const { pathname } = useLocation()
   useEffect(() => {
-    document.title = `${pageTitles[pathname] ?? 'Quản trị'} | Phòng khám AN TÂM`
+    document.title = `${pathname.startsWith('/queue-display/') ? 'Bảng gọi số' : pageTitles[pathname] ?? 'Quản trị'} | Phòng khám AN TÂM`
   }, [pathname])
   return null
 }
@@ -112,8 +116,8 @@ function LoginPage() {
           </label>
           <label>
             Mật khẩu
-            <input {...register('password')} aria-invalid={Boolean(errors.password)}
-              autoComplete="current-password" type="password" placeholder="Nhập mật khẩu" />
+            <PasswordInput {...register('password')} aria-invalid={Boolean(errors.password)}
+              autoComplete="current-password" placeholder="Nhập mật khẩu" />
             {errors.password && <span className="field-error">{errors.password.message}</span>}
           </label>
           {serverError && <div className="form-error" role="alert">{serverError}</div>}
@@ -171,7 +175,7 @@ function AdminLayout() {
   const {
     canManageStaff, canManagePatientLinks, canManageCatalog, canManagePatients,
     canManageAppointments, canManageSchedules, canManageReception, canUseClinical,
-    canUsePharmacy, canUseBilling, canViewReports,
+    canUsePharmacy, canUseBilling, canViewReports, canViewAudit, canViewDelivery,
   } = getAdminAccess(user)
 
   useEffect(() => {
@@ -209,6 +213,8 @@ function AdminLayout() {
       { to: '/staff', label: 'Nhân sự', code: 'NS', allowed: canManageStaff },
       { to: '/catalog', label: 'Danh mục', code: 'DM', allowed: canManageCatalog },
       { to: '/reports', label: 'Báo cáo', code: 'BC', allowed: canViewReports },
+      { to: '/audit', label: 'Nhật ký vận hành', code: 'NK', allowed: canViewAudit },
+      { to: '/delivery', label: 'Xử lý nền', code: 'XL', allowed: canViewDelivery },
     ] },
   ]
 
@@ -261,6 +267,7 @@ export default function App() {
       <Route path="/login" element={<LoginPage />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route path="/queue-display/:branchId" element={<Suspense fallback={<div className="page-state" role="status">Đang mở bảng gọi số…</div>}><QueueDisplayPage /></Suspense>} />
       <Route element={<ProtectedRoute><AdminLayout /></ProtectedRoute>}>
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/staff" element={<StaffPage />} />
@@ -275,6 +282,8 @@ export default function App() {
         <Route path="/pharmacy" element={<PharmacyPage />} />
         <Route path="/billing" element={<BillingPage />} />
         <Route path="/reports" element={<ReportsPage />} />
+        <Route path="/audit" element={<AuditPage />} />
+        <Route path="/delivery" element={<DeliveryPage />} />
         <Route path="/change-password" element={<ChangePasswordPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/dashboard" replace />} />

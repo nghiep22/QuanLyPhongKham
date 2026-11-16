@@ -1676,8 +1676,10 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.encou
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.encounters') AND name = N'UX_encounters_doctor_in_progress')
     CREATE UNIQUE INDEX UX_encounters_doctor_in_progress ON dbo.encounters(attending_doctor_id)
     WHERE is_in_progress = 1;
-IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.encounters') AND name = N'UX_encounters_room_in_progress')
-    CREATE UNIQUE INDEX UX_encounters_room_in_progress ON dbo.encounters(room_id)
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.encounters') AND name = N'UX_encounters_room_in_progress')
+    DROP INDEX UX_encounters_room_in_progress ON dbo.encounters;
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.encounters') AND name = N'IX_encounters_room_in_progress')
+    CREATE INDEX IX_encounters_room_in_progress ON dbo.encounters(room_id)
     WHERE is_in_progress = 1 AND room_id IS NOT NULL;
 GO
 
@@ -1768,6 +1770,61 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.queue
     CREATE INDEX IX_queue_tickets_next
     ON dbo.queue_tickets(queue_session_id, status, priority_level DESC, issued_at_utc, queue_number)
     INCLUDE (encounter_id, display_number);
+GO
+
+/* A printed arrival number exists before a patient record or encounter is selected. */
+IF OBJECT_ID(N'dbo.reception_arrivals', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.reception_arrivals
+    (
+        arrival_id           bigint IDENTITY(1,1) NOT NULL,
+        public_id            uniqueidentifier NOT NULL CONSTRAINT DF_reception_arrivals_public DEFAULT NEWSEQUENTIALID(),
+        queue_session_id     bigint NOT NULL,
+        queue_number         int NOT NULL,
+        arrival_channel      varchar(10) NOT NULL,
+        channel_number       int NOT NULL,
+        call_order           bigint NOT NULL,
+        call_count           int NOT NULL CONSTRAINT DF_reception_arrivals_call_count DEFAULT (0),
+        display_number       varchar(20) NOT NULL,
+        appointment_id       bigint NULL,
+        patient_id           bigint NULL,
+        encounter_id         bigint NULL,
+        display_name         nvarchar(200) NOT NULL,
+        identity_last4       varchar(4) NULL,
+        status               varchar(20) NOT NULL CONSTRAINT DF_reception_arrivals_status DEFAULT ('WAITING'),
+        idempotency_key      uniqueidentifier NOT NULL,
+        request_hash         binary(32) NOT NULL,
+        registration_key     uniqueidentifier NULL,
+        registration_hash    binary(32) NULL,
+        arrived_at_utc       datetime2(3) NOT NULL CONSTRAINT DF_reception_arrivals_arrived DEFAULT SYSUTCDATETIME(),
+        called_at_utc        datetime2(3) NULL,
+        registered_at_utc    datetime2(3) NULL,
+        created_by_user_id   bigint NOT NULL,
+        called_by_user_id    bigint NULL,
+        row_ver              rowversion NOT NULL,
+        CONSTRAINT PK_reception_arrivals PRIMARY KEY CLUSTERED (arrival_id),
+        CONSTRAINT UQ_reception_arrivals_public UNIQUE (public_id),
+        CONSTRAINT UQ_reception_arrivals_number UNIQUE (queue_session_id,queue_number),
+        CONSTRAINT UQ_reception_arrivals_channel_number UNIQUE (queue_session_id,arrival_channel,channel_number),
+        CONSTRAINT UQ_reception_arrivals_idempotency UNIQUE (idempotency_key),
+        CONSTRAINT FK_reception_arrivals_session FOREIGN KEY (queue_session_id) REFERENCES dbo.queue_sessions(queue_session_id),
+        CONSTRAINT FK_reception_arrivals_appointment FOREIGN KEY (appointment_id) REFERENCES dbo.appointments(appointment_id),
+        CONSTRAINT FK_reception_arrivals_patient FOREIGN KEY (patient_id) REFERENCES dbo.patients(patient_id),
+        CONSTRAINT FK_reception_arrivals_encounter FOREIGN KEY (encounter_id) REFERENCES dbo.encounters(encounter_id),
+        CONSTRAINT FK_reception_arrivals_creator FOREIGN KEY (created_by_user_id) REFERENCES dbo.users(user_id),
+        CONSTRAINT FK_reception_arrivals_caller FOREIGN KEY (called_by_user_id) REFERENCES dbo.users(user_id),
+        CONSTRAINT CK_reception_arrivals_status CHECK (status IN ('WAITING','CALLED','REGISTERED','CANCELLED')),
+        CONSTRAINT CK_reception_arrivals_channel CHECK (arrival_channel IN ('DIRECT','ONLINE')),
+        CONSTRAINT CK_reception_arrivals_registered CHECK
+            ((status='REGISTERED' AND encounter_id IS NOT NULL AND registered_at_utc IS NOT NULL)
+             OR (status<>'REGISTERED' AND encounter_id IS NULL AND registered_at_utc IS NULL))
+    );
+END;
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'dbo.reception_arrivals') AND name=N'UX_reception_arrivals_appointment_active')
+    CREATE UNIQUE INDEX UX_reception_arrivals_appointment_active ON dbo.reception_arrivals(appointment_id)
+    WHERE appointment_id IS NOT NULL AND status<>'CANCELLED';
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'dbo.reception_arrivals') AND name=N'IX_reception_arrivals_next')
+    CREATE INDEX IX_reception_arrivals_next ON dbo.reception_arrivals(queue_session_id,arrival_channel,status,call_order);
 GO
 
 /*=============================================================================
@@ -1903,6 +1960,7 @@ BEGIN
         service_code_snapshot varchar(30) NOT NULL,
         service_name_snapshot nvarchar(200) NOT NULL,
         service_type_snapshot varchar(30) NOT NULL,
+        requires_prepayment  bit NOT NULL CONSTRAINT DF_encounter_services_prepayment DEFAULT (0),
         result_schema_snapshot_json nvarchar(max) NULL,
         result_schema_snapshot_captured bit NOT NULL
             CONSTRAINT DF_encounter_services_result_schema_captured DEFAULT (0),
@@ -1946,6 +2004,11 @@ BEGIN
              OR status <> 'CANCELLED')
     );
 END;
+GO
+
+IF COL_LENGTH(N'dbo.encounter_services', N'requires_prepayment') IS NULL
+    ALTER TABLE dbo.encounter_services ADD requires_prepayment bit NOT NULL
+        CONSTRAINT DF_encounter_services_prepayment DEFAULT (0) WITH VALUES;
 GO
 
 IF COL_LENGTH(N'dbo.encounter_services',N'result_schema_snapshot_json') IS NULL
@@ -2925,6 +2988,62 @@ BEGIN
 END;
 GO
 
+IF OBJECT_ID(N'dbo.registration_prepayments', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.registration_prepayments
+    (
+        registration_prepayment_id bigint IDENTITY(1,1) NOT NULL,
+        arrival_id bigint NOT NULL,
+        encounter_id bigint NOT NULL,
+        payment_id bigint NOT NULL,
+        applied_invoice_id bigint NULL,
+        created_at_utc datetime2(3) NOT NULL CONSTRAINT DF_registration_prepayments_created DEFAULT SYSUTCDATETIME(),
+        CONSTRAINT PK_registration_prepayments PRIMARY KEY CLUSTERED (registration_prepayment_id),
+        CONSTRAINT UQ_registration_prepayments_arrival UNIQUE (arrival_id),
+        CONSTRAINT UQ_registration_prepayments_payment UNIQUE (payment_id),
+        CONSTRAINT FK_registration_prepayments_arrival FOREIGN KEY (arrival_id) REFERENCES dbo.reception_arrivals(arrival_id),
+        CONSTRAINT FK_registration_prepayments_encounter FOREIGN KEY (encounter_id) REFERENCES dbo.encounters(encounter_id),
+        CONSTRAINT FK_registration_prepayments_payment FOREIGN KEY (payment_id) REFERENCES dbo.payments(payment_id),
+        CONSTRAINT FK_registration_prepayments_invoice FOREIGN KEY (applied_invoice_id) REFERENCES dbo.invoices(invoice_id)
+    );
+END;
+IF OBJECT_ID(N'dbo.encounter_service_prepayments', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.encounter_service_prepayments
+    (
+        encounter_service_prepayment_id bigint IDENTITY(1,1) NOT NULL,
+        encounter_service_id bigint NOT NULL,
+        payment_id bigint NOT NULL,
+        applied_invoice_id bigint NULL,
+        created_at_utc datetime2(3) NOT NULL
+            CONSTRAINT DF_encounter_service_prepayments_created DEFAULT SYSUTCDATETIME(),
+        CONSTRAINT PK_encounter_service_prepayments PRIMARY KEY CLUSTERED (encounter_service_prepayment_id),
+        CONSTRAINT UQ_encounter_service_prepayments_service UNIQUE (encounter_service_id),
+        CONSTRAINT UQ_encounter_service_prepayments_payment UNIQUE (payment_id),
+        CONSTRAINT FK_encounter_service_prepayments_service FOREIGN KEY (encounter_service_id)
+            REFERENCES dbo.encounter_services(encounter_service_id),
+        CONSTRAINT FK_encounter_service_prepayments_payment FOREIGN KEY (payment_id)
+            REFERENCES dbo.payments(payment_id),
+        CONSTRAINT FK_encounter_service_prepayments_invoice FOREIGN KEY (applied_invoice_id)
+            REFERENCES dbo.invoices(invoice_id)
+    );
+END;
+IF OBJECT_ID(N'dbo.registration_refunds', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.registration_refunds
+    (
+        registration_refund_id bigint IDENTITY(1,1) NOT NULL,
+        registration_prepayment_id bigint NOT NULL,
+        payment_refund_id bigint NOT NULL,
+        CONSTRAINT PK_registration_refunds PRIMARY KEY CLUSTERED (registration_refund_id),
+        CONSTRAINT UQ_registration_refunds_payment_refund UNIQUE (payment_refund_id),
+        CONSTRAINT FK_registration_refunds_prepayment FOREIGN KEY (registration_prepayment_id)
+            REFERENCES dbo.registration_prepayments(registration_prepayment_id),
+        CONSTRAINT FK_registration_refunds_refund FOREIGN KEY (payment_refund_id) REFERENCES dbo.payment_refunds(payment_refund_id)
+    );
+END;
+GO
+
 /* Slice 13: stable identifiers for every billing resource exposed by the API. */
 DECLARE @billing_table sysname,@billing_sql nvarchar(max);
 DECLARE billing_public_ids CURSOR LOCAL FAST_FORWARD FOR
@@ -3180,6 +3299,9 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.audit
     CREATE INDEX IX_audit_entity ON dbo.audit_logs(entity_type, entity_id, occurred_at_utc DESC);
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.audit_logs') AND name = N'IX_audit_actor')
     CREATE INDEX IX_audit_actor ON dbo.audit_logs(actor_user_id, occurred_at_utc DESC);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.audit_logs') AND name = N'IX_audit_branch_time')
+    CREATE INDEX IX_audit_branch_time ON dbo.audit_logs(branch_id, occurred_at_utc DESC, audit_log_id DESC)
+    INCLUDE (action_code, entity_type, entity_id, actor_user_id, request_id);
 GO
 
 /*=============================================================================
@@ -3286,6 +3408,7 @@ FROM (VALUES
     ('APPOINTMENTS_EXPIRE',   N'Hết hạn giữ chỗ',                'SCHEDULE',   N'Tác vụ nền giải phóng lịch chờ'),
     ('SCHEDULES_MANAGE',      N'Quản lý ca và slot',             'SCHEDULE',   N'Quản lý lịch bác sĩ và sinh slot'),
     ('QUEUE_MANAGE',          N'Quản lý hàng đợi',               'QUEUE',      N'Phát số và gọi bệnh nhân'),
+    ('QUEUE_SESSION_MANAGE',  N'Kết ca hàng đợi',                 'QUEUE',      N'Đóng và mở lại phiên hàng đợi có audit'),
     ('ENCOUNTERS_CREATE',     N'Tạo lượt khám',                  'CLINICAL',   N'Check-in và tiếp nhận walk-in'),
     ('ENCOUNTERS_CLINICAL',   N'Ghi hồ sơ khám',                 'CLINICAL',   N'Sinh hiệu, chẩn đoán, dịch vụ, kết quả'),
     ('ENCOUNTERS_QUEUE_BYPASS',N'Bỏ qua bước gọi số',            'CLINICAL',   N'Bắt đầu lượt đứng đầu khi ticket còn WAITING, có lý do'),
@@ -3300,7 +3423,10 @@ FROM (VALUES
     ('PAYMENT_COLLECT',       N'Thu tiền',                       'BILLING',    N'Ghi nhận thanh toán'),
     ('PAYMENT_REFUND',        N'Hoàn tiền',                      'BILLING',    N'Hoàn tiền có đối soát'),
     ('REPORTS_VIEW',          N'Xem báo cáo',                    'REPORT',     N'Xem báo cáo vận hành và tài chính'),
-    ('AUDIT_VIEW',            N'Xem nhật ký kiểm toán',          'AUDIT',      N'Tra cứu audit log')
+    ('AUDIT_VIEW',            N'Xem nhật ký kiểm toán',          'AUDIT',      N'Tra cứu audit log'),
+    ('DELIVERY_VIEW',         N'Xem xử lý nền',                  'OPERATIONS', N'Theo dõi sự kiện và thông báo lỗi'),
+    ('DELIVERY_RETRY',        N'Gửi lại sự kiện lỗi',            'OPERATIONS', N'Đưa tác vụ lỗi trở lại hàng xử lý'),
+    ('DELIVERY_RESOLVE',      N'Đóng thông báo lỗi',             'OPERATIONS', N'Đóng dead-letter đã đối chiếu mà không gửi lại')
 ) v(permission_code, permission_name, module_code, description)
 WHERE NOT EXISTS
     (SELECT 1 FROM dbo.permissions p WHERE p.permission_code = v.permission_code);
@@ -3324,9 +3450,10 @@ WHERE r.role_code = 'ADMIN'
         ('MANAGER','PATIENT_PORTAL_LINK_MANAGE'),
         ('MANAGER','APPOINTMENTS_MANAGE'), ('MANAGER','SCHEDULES_MANAGE'),
         ('MANAGER','QUEUE_MANAGE'), ('MANAGER','ENCOUNTERS_CREATE'),
+        ('MANAGER','QUEUE_SESSION_MANAGE'),
         ('MANAGER','BILLING_MANAGE'), ('MANAGER','REPORTS_VIEW'),
         ('DOCTOR','PATIENTS_VIEW'), ('DOCTOR','APPOINTMENTS_MANAGE'),
-        ('DOCTOR','QUEUE_MANAGE'), ('DOCTOR','ENCOUNTERS_CLINICAL'),
+        ('DOCTOR','ENCOUNTERS_CLINICAL'),
         ('DOCTOR','ENCOUNTERS_QUEUE_BYPASS'),
         ('DOCTOR','ENCOUNTERS_SIGN'), ('DOCTOR','ENCOUNTERS_AMEND'),
         ('DOCTOR','PRESCRIPTIONS_WRITE'),('DOCTOR','PRESCRIPTIONS_ALLERGY_OVERRIDE'),
@@ -3353,6 +3480,11 @@ JOIN dbo.permissions p ON p.permission_code = s.permission_code
 WHERE NOT EXISTS
     (SELECT 1 FROM dbo.role_permissions rp
      WHERE rp.role_id = r.role_id AND rp.permission_id = p.permission_id);
+
+-- Calling the branch-wide queue belongs to reception staff, not to a doctor-only account.
+DELETE rp FROM dbo.role_permissions rp
+JOIN dbo.roles r ON r.role_id = rp.role_id AND r.role_code = 'DOCTOR'
+JOIN dbo.permissions p ON p.permission_id = rp.permission_id AND p.permission_code = 'QUEUE_MANAGE';
 GO
 
 /*=============================================================================
@@ -3421,6 +3553,8 @@ JOIN dbo.service_branch_prices bp ON bp.branch_id=s.branch_id AND bp.service_id=
  AND bp.is_available=1 AND bp.effective_from<=s.service_date_local
  AND (bp.effective_to IS NULL OR bp.effective_to>=s.service_date_local)
 WHERE s.status = 'OPEN'
+  AND (svc.service_type NOT IN ('CONSULTATION','LAB','IMAGING','PROCEDURE','VACCINATION')
+       OR r.room_type = CASE WHEN svc.service_type='VACCINATION' THEN 'PROCEDURE' ELSE svc.service_type END)
   AND d.accepts_online_booking = 1
   AND s.walk_in_encounter_id IS NULL
   AND COALESCE(ds.custom_duration_min,svc.default_duration_min) <= DATEDIFF(MINUTE,s.starts_at_utc,s.ends_at_utc)
@@ -3998,8 +4132,10 @@ BEGIN
         VALUES (@branch_id, @document_type, @sequence_date, @next_value);
     END;
 
-    SET @document_number = CONCAT(@prefix, '-', CONVERT(char(8), @sequence_date, 112), '-',
-                                  RIGHT(REPLICATE('0', 6) + CONVERT(varchar(10), @next_value), 6));
+    DECLARE @candidate_number varchar(100)=CONCAT(@prefix,'-',CONVERT(char(8),@sequence_date,112),'-',
+        RIGHT(REPLICATE('0',6)+CONVERT(varchar(10),@next_value),6),'-',CONVERT(varchar(20),@branch_id));
+    IF LEN(@candidate_number)>40 THROW 51007,N'Mã chứng từ vượt quá 40 ký tự.',1;
+    SET @document_number=@candidate_number;
 END;
 GO
 
@@ -4098,9 +4234,20 @@ BEGIN
          AND x.local_end_time > i.local_start_time
          AND x.effective_from <= COALESCE(i.effective_to, CONVERT(date,'99991231'))
          AND i.effective_from <= COALESCE(x.effective_to, CONVERT(date,'99991231'))
-         AND (x.doctor_id = i.doctor_id OR x.room_id = i.room_id)
+         AND x.doctor_id = i.doctor_id
     )
-        THROW 52004, N'Ca làm bị chồng lấn theo bác sĩ hoặc phòng.', 1;
+        THROW 52004, N'Ca làm bị chồng lấn theo bác sĩ.', 1;
+
+    IF EXISTS
+    (
+        SELECT 1 FROM inserted i JOIN dbo.rooms r ON r.room_id=i.room_id
+        WHERE i.is_active=1 AND r.capacity<
+            (SELECT COUNT(*) FROM dbo.doctor_working_schedules x
+             WHERE x.is_active=1 AND x.room_id=i.room_id AND x.weekday_iso=i.weekday_iso
+               AND x.local_start_time<i.local_end_time AND x.local_end_time>i.local_start_time
+               AND x.effective_from<=COALESCE(i.effective_to,CONVERT(date,'99991231'))
+               AND i.effective_from<=COALESCE(x.effective_to,CONVERT(date,'99991231')))
+    ) THROW 52004,N'Ca làm vượt sức chứa của phòng.',1;
 
     IF EXISTS
     (
@@ -4279,9 +4426,18 @@ BEGIN
           ON x.slot_id <> i.slot_id
          AND x.status <> 'CANCELLED' AND i.status <> 'CANCELLED'
          AND x.starts_at_utc < i.ends_at_utc AND x.ends_at_utc > i.starts_at_utc
-         AND (x.doctor_id = i.doctor_id OR x.room_id = i.room_id)
+         AND x.doctor_id = i.doctor_id
     )
-        THROW 52012, N'Slot bị chồng lấn theo bác sĩ hoặc phòng.', 1;
+        THROW 52012, N'Slot bị chồng lấn theo bác sĩ.', 1;
+
+    IF EXISTS
+    (
+        SELECT 1 FROM inserted i JOIN dbo.rooms r ON r.room_id=i.room_id
+        WHERE i.status<>'CANCELLED' AND r.capacity<
+            (SELECT COUNT(*) FROM dbo.appointment_slots x
+             WHERE x.status<>'CANCELLED' AND x.room_id=i.room_id
+               AND x.starts_at_utc<i.ends_at_utc AND x.ends_at_utc>i.starts_at_utc)
+    ) THROW 52012,N'Slot vượt sức chứa của phòng.',1;
 
     IF EXISTS
     (
@@ -4983,7 +5139,7 @@ BEGIN
         WHERE i.status <> d.status
           AND NOT
           (
-              (d.status = 'DRAFT' AND i.status IN ('ISSUED','VOID'))
+              (d.status = 'DRAFT' AND i.status IN ('ISSUED','PARTIALLY_PAID','PAID','VOID'))
               OR (d.status = 'ISSUED' AND i.status IN ('PARTIALLY_PAID','PAID','VOID'))
               OR (d.status = 'PARTIALLY_PAID' AND i.status IN ('PAID','ISSUED'))
               OR (d.status = 'PAID' AND i.status IN ('PARTIALLY_PAID','ISSUED'))
@@ -5335,6 +5491,27 @@ BEGIN
     EXEC dbo.sp_assert_permission @actor_user_id,'MASTER_DATA_MANAGE',@branch_id;
     BEGIN TRY
         BEGIN TRANSACTION;
+        IF @capacity<(SELECT COUNT(*) FROM dbo.encounters WITH (UPDLOCK,HOLDLOCK)
+                      WHERE room_id=@room_id AND is_in_progress=1)
+            THROW 53602,N'Sức chứa mới thấp hơn số lượt đang khám trong phòng.',1;
+        IF EXISTS (SELECT 1 FROM dbo.doctor_working_schedules w
+            WHERE w.room_id=@room_id AND w.is_active=1
+              AND (w.effective_to IS NULL OR w.effective_to>=CONVERT(date,SYSUTCDATETIME()))
+              AND @capacity<(SELECT COUNT(*) FROM dbo.doctor_working_schedules overlap_schedule
+                  WHERE overlap_schedule.room_id=@room_id AND overlap_schedule.is_active=1
+                    AND overlap_schedule.weekday_iso=w.weekday_iso
+                    AND overlap_schedule.local_start_time<w.local_end_time
+                    AND overlap_schedule.local_end_time>w.local_start_time
+                    AND overlap_schedule.effective_from<=COALESCE(w.effective_to,CONVERT(date,'99991231'))
+                    AND w.effective_from<=COALESCE(overlap_schedule.effective_to,CONVERT(date,'99991231'))))
+            THROW 53602,N'Sức chứa mới thấp hơn số bác sĩ đã xếp ca trong phòng.',1;
+        IF EXISTS (SELECT 1 FROM dbo.appointment_slots s
+            WHERE s.room_id=@room_id AND s.status<>'CANCELLED' AND s.ends_at_utc>SYSUTCDATETIME()
+              AND @capacity<(SELECT COUNT(*) FROM dbo.appointment_slots overlap_slot
+                  WHERE overlap_slot.room_id=@room_id AND overlap_slot.status<>'CANCELLED'
+                    AND overlap_slot.starts_at_utc<=s.starts_at_utc
+                    AND overlap_slot.ends_at_utc>s.starts_at_utc))
+            THROW 53602,N'Sức chứa mới thấp hơn số slot đã phân trong phòng.',1;
         UPDATE dbo.rooms
            SET room_name=@room_name, room_type=@room_type, floor_no=@floor_no,
                capacity=@capacity, is_active=@is_active, updated_at_utc=SYSUTCDATETIME()
@@ -8180,10 +8357,22 @@ BEGIN
     SET NOCOUNT ON;
     EXEC dbo.sp_assert_actor @actor_user_id;
 
-    DECLARE @branch_id bigint, @patient_id bigint;
+    DECLARE @branch_id bigint, @patient_id bigint, @doctor_only bit = 0;
     SELECT @branch_id = branch_id, @patient_id = patient_id
     FROM dbo.appointments WHERE appointment_id = @appointment_id;
     IF @branch_id IS NULL THROW 53100, N'Lịch hẹn không tồn tại.', 1;
+
+    IF EXISTS (SELECT 1 FROM dbo.user_roles ur JOIN dbo.roles r ON r.role_id = ur.role_id
+               WHERE ur.user_id = @actor_user_id AND r.role_code = 'DOCTOR' AND ur.is_active = 1
+                 AND ur.valid_from_utc <= SYSUTCDATETIME()
+                 AND (ur.valid_to_utc IS NULL OR ur.valid_to_utc > SYSUTCDATETIME())
+                 AND (ur.branch_id IS NULL OR ur.branch_id = @branch_id))
+       AND NOT EXISTS (SELECT 1 FROM dbo.user_roles ur JOIN dbo.roles r ON r.role_id = ur.role_id
+                       WHERE ur.user_id = @actor_user_id AND r.role_code IN ('ADMIN','MANAGER','RECEPTIONIST')
+                         AND ur.is_active = 1 AND ur.valid_from_utc <= SYSUTCDATETIME()
+                         AND (ur.valid_to_utc IS NULL OR ur.valid_to_utc > SYSUTCDATETIME())
+                         AND (ur.branch_id IS NULL OR ur.branch_id = @branch_id))
+        SET @doctor_only = 1;
 
     IF EXISTS
     (
@@ -8197,6 +8386,10 @@ BEGIN
           AND (ur.valid_to_utc IS NULL OR ur.valid_to_utc > SYSUTCDATETIME())
           AND (ur.branch_id IS NULL OR ur.branch_id = @branch_id)
           AND (r.role_code = 'ADMIN' OR p.permission_code = 'APPOINTMENTS_MANAGE')
+          AND (@doctor_only = 0 OR EXISTS
+              (SELECT 1 FROM dbo.appointments a JOIN dbo.doctors d ON d.doctor_id = a.doctor_id
+               JOIN dbo.employees emp ON emp.employee_id = d.employee_id
+               WHERE a.appointment_id = @appointment_id AND emp.user_id = @actor_user_id))
     )
         RETURN;
 
@@ -8279,11 +8472,18 @@ BEGIN
         IF EXISTS (
             SELECT 1 FROM dbo.doctor_working_schedules w WITH (UPDLOCK,HOLDLOCK)
             WHERE w.is_active=1 AND w.weekday_iso=@weekday_iso
-              AND (w.doctor_id=@doctor_id OR w.room_id=@room_id)
+              AND w.doctor_id=@doctor_id
               AND w.local_start_time<@local_end_time AND w.local_end_time>@local_start_time
               AND w.effective_from<=COALESCE(@effective_to,CONVERT(date,'99991231'))
               AND (w.effective_to IS NULL OR w.effective_to>=@effective_from)
-        ) THROW 53704, N'Ca làm việc chồng lịch bác sĩ hoặc phòng.', 1;
+        ) THROW 53704, N'Ca làm việc chồng lịch bác sĩ.', 1;
+        IF (SELECT COUNT(*) FROM dbo.doctor_working_schedules w WITH (UPDLOCK,HOLDLOCK)
+            WHERE w.is_active=1 AND w.weekday_iso=@weekday_iso AND w.room_id=@room_id
+              AND w.local_start_time<@local_end_time AND w.local_end_time>@local_start_time
+              AND w.effective_from<=COALESCE(@effective_to,CONVERT(date,'99991231'))
+              AND (w.effective_to IS NULL OR w.effective_to>=@effective_from))
+            >=(SELECT capacity FROM dbo.rooms WHERE room_id=@room_id)
+            THROW 53704,N'Phòng đã đủ số bác sĩ theo sức chứa.',1;
         IF EXISTS (
             SELECT 1 FROM OPENJSON(COALESCE(@breaks_json,N'[]')) WITH (
                 localStartTime time(0) '$.localStartTime', localEndTime time(0) '$.localEndTime'
@@ -8392,6 +8592,10 @@ BEGIN
         EXEC @lock_result = sys.sp_getapplock
             @Resource=@resource, @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=15000;
         IF @lock_result < 0 THROW 53106, N'Không thể khóa tác vụ sinh slot.', 1;
+        SET @resource=CONCAT(N'slot-room:',@room_id);
+        EXEC @lock_result=sys.sp_getapplock @Resource=@resource,@LockMode='Exclusive',
+            @LockOwner='Transaction',@LockTimeout=15000;
+        IF @lock_result<0 THROW 53106,N'Không thể khóa công suất phòng khi sinh slot.',1;
 
         DECLARE @work_date date = @from_date_local;
         WHILE @work_date <= @to_date_local
@@ -8437,9 +8641,13 @@ BEGIN
                     AND NOT EXISTS
                     (
                         SELECT 1 FROM dbo.appointment_slots s WITH (UPDLOCK,HOLDLOCK)
-                        WHERE (s.doctor_id = @doctor_id OR s.room_id=@room_id)
+                        WHERE s.doctor_id = @doctor_id
                           AND s.starts_at_utc < @ends_utc AND s.ends_at_utc > @starts_utc
                     )
+                    AND (SELECT COUNT(*) FROM dbo.appointment_slots s WITH (UPDLOCK,HOLDLOCK)
+                         WHERE s.room_id=@room_id AND s.status<>'CANCELLED'
+                           AND s.starts_at_utc<@ends_utc AND s.ends_at_utc>@starts_utc)
+                        <(SELECT capacity FROM dbo.rooms WHERE room_id=@room_id)
                     BEGIN
                         INSERT dbo.appointment_slots
                             (working_schedule_id, doctor_id, branch_id, room_id,
@@ -8597,6 +8805,10 @@ BEGIN
                             AND effective_from<=@service_date
                             AND (effective_to IS NULL OR effective_to>=@service_date))
            OR NOT EXISTS (SELECT 1 FROM dbo.rooms WHERE room_id=@room_id AND branch_id=@branch_id AND is_active=1)
+           OR EXISTS (SELECT 1 FROM dbo.services svc CROSS JOIN dbo.rooms r
+                      WHERE svc.service_id=@service_id AND r.room_id=@room_id
+                        AND svc.service_type IN ('CONSULTATION','LAB','IMAGING','PROCEDURE','VACCINATION')
+                        AND r.room_type <> CASE WHEN svc.service_type='VACCINATION' THEN 'PROCEDURE' ELSE svc.service_type END)
            OR NOT EXISTS (SELECT 1 FROM dbo.branches WHERE branch_id=@branch_id AND is_active=1)
             THROW 53116, N'Dịch vụ không hợp lệ hoặc bác sĩ không thực hiện dịch vụ.', 1;
         IF NOT EXISTS
@@ -8960,6 +9172,11 @@ BEGIN
                             AND (bp.effective_to IS NULL OR bp.effective_to>=sl.service_date_local))
            OR NOT EXISTS (SELECT 1 FROM dbo.appointment_slots sl JOIN dbo.rooms r ON r.room_id=sl.room_id
                           WHERE sl.slot_id=@new_slot_id AND r.branch_id=@branch_id AND r.is_active=1)
+           OR EXISTS (SELECT 1 FROM dbo.appointment_slots sl JOIN dbo.rooms r ON r.room_id=sl.room_id
+                      CROSS JOIN dbo.services svc
+                      WHERE sl.slot_id=@new_slot_id AND svc.service_id=@new_service_id
+                        AND svc.service_type IN ('CONSULTATION','LAB','IMAGING','PROCEDURE','VACCINATION')
+                        AND r.room_type <> CASE WHEN svc.service_type='VACCINATION' THEN 'PROCEDURE' ELSE svc.service_type END)
            OR NOT EXISTS (SELECT 1 FROM dbo.branches WHERE branch_id=@branch_id AND is_active=1)
             THROW 53132, N'Bác sĩ mới không thực hiện dịch vụ đã chọn.', 1;
         IF NOT EXISTS
@@ -9050,6 +9267,9 @@ BEGIN
         IF @status = 'NO_SHOW' BEGIN COMMIT TRANSACTION; RETURN; END;
         IF @status <> 'CONFIRMED' THROW 53134, N'Chỉ đánh dấu NO_SHOW cho lịch đã xác nhận.', 1;
         IF SYSUTCDATETIME() < @ends_at_utc THROW 53135, N'Chưa qua giờ kết thúc dự kiến của lịch.', 1;
+        IF EXISTS (SELECT 1 FROM dbo.reception_arrivals WITH (UPDLOCK,HOLDLOCK)
+                   WHERE appointment_id=@appointment_id AND status IN ('WAITING','CALLED','REGISTERED'))
+            THROW 53136,N'Bệnh nhân đã đến và nhận số; không thể đánh dấu vắng mặt.',1;
 
         UPDATE dbo.appointments
            SET status = 'NO_SHOW', occupies_slot = 0, internal_note = COALESCE(@reason, internal_note),
@@ -9116,6 +9336,38 @@ BEGIN
     JOIN dbo.rooms r ON r.room_id=w.room_id
     WHERE w.branch_id=@branch_id
     ORDER BY w.is_active DESC,w.weekday_iso,w.local_start_time,e.full_name;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_list_schedule_slots_by_date
+    @actor_user_id bigint,
+    @branch_public_id uniqueidentifier,
+    @service_date_local date
+AS
+BEGIN
+    SET NOCOUNT ON;
+    DECLARE @branch_id bigint = (SELECT branch_id FROM dbo.branches WHERE public_id=@branch_public_id AND is_active=1);
+    IF @branch_id IS NULL THROW 53740,N'Chi nhánh không tồn tại hoặc đã ngừng hoạt động.',1;
+    EXEC dbo.sp_assert_permission @actor_user_id,'SCHEDULES_MANAGE',@branch_id;
+
+    SELECT CONVERT(varchar(36),s.public_id) AS publicId,
+           CONVERT(varchar(36),w.public_id) AS schedulePublicId,
+           CONVERT(varchar(36),d.public_id) AS doctorPublicId,
+           e.full_name AS doctorName,
+           CONVERT(varchar(36),r.public_id) AS roomPublicId,
+           r.room_name AS roomName,
+           s.service_date_local AS serviceDateLocal,
+           CONVERT(char(5),s.start_time_local,108) AS startTimeLocal,
+           CONVERT(char(5),s.end_time_local,108) AS endTimeLocal,
+           s.status,
+           s.blocked_reason AS blockedReason
+    FROM dbo.appointment_slots s
+    JOIN dbo.doctor_working_schedules w ON w.working_schedule_id=s.working_schedule_id
+    JOIN dbo.doctors d ON d.doctor_id=s.doctor_id
+    JOIN dbo.employees e ON e.employee_id=d.employee_id
+    JOIN dbo.rooms r ON r.room_id=s.room_id
+    WHERE s.branch_id=@branch_id AND s.service_date_local=@service_date_local
+    ORDER BY s.start_time_local,e.full_name,r.room_name;
 END;
 GO
 
@@ -9301,6 +9553,118 @@ BEGIN
 END;
 GO
 
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_update_working_schedule
+    @actor_user_id bigint,
+    @working_schedule_public_id uniqueidentifier,
+    @expected_row_version binary(8),
+    @doctor_public_id uniqueidentifier,
+    @room_public_id uniqueidentifier,
+    @weekday_iso tinyint,
+    @local_start_time time(0),
+    @local_end_time time(0),
+    @slot_duration_min smallint,
+    @effective_from date,
+    @effective_to date=NULL,
+    @booking_horizon_days smallint=NULL,
+    @breaks_json nvarchar(max)=NULL
+AS
+BEGIN
+    SET NOCOUNT ON; SET XACT_ABORT ON;
+    IF @weekday_iso NOT BETWEEN 1 AND 7 OR @local_start_time>=@local_end_time
+       OR @slot_duration_min NOT BETWEEN 5 AND 480
+       OR (@effective_to IS NOT NULL AND @effective_to<@effective_from)
+       OR (@booking_horizon_days IS NOT NULL AND @booking_horizon_days NOT BETWEEN 1 AND 365)
+        THROW 53700,N'Ca làm việc có ngày, giờ hoặc thời lượng không hợp lệ.',1;
+    IF ISJSON(COALESCE(@breaks_json,N'[]'))<>1
+        THROW 53701,N'Danh sách giờ nghỉ không hợp lệ.',1;
+    IF EXISTS (SELECT 1 FROM OPENJSON(COALESCE(@breaks_json,N'[]')) WITH (
+        localStartTime time(0) '$.localStartTime',localEndTime time(0) '$.localEndTime') b
+        WHERE b.localStartTime IS NULL OR b.localEndTime IS NULL
+           OR b.localStartTime>=b.localEndTime OR b.localStartTime<@local_start_time
+           OR b.localEndTime>@local_end_time)
+        THROW 53705,N'Giờ nghỉ phải nằm trọn trong ca làm việc.',1;
+    IF EXISTS (SELECT 1 FROM OPENJSON(COALESCE(@breaks_json,N'[]')) a
+        CROSS APPLY OPENJSON(a.value) WITH (localStartTime time(0) '$.localStartTime',localEndTime time(0) '$.localEndTime') av
+        JOIN OPENJSON(COALESCE(@breaks_json,N'[]')) b ON TRY_CONVERT(int,a.[key])<TRY_CONVERT(int,b.[key])
+        CROSS APPLY OPENJSON(b.value) WITH (localStartTime time(0) '$.localStartTime',localEndTime time(0) '$.localEndTime') bv
+        WHERE av.localStartTime<bv.localEndTime AND av.localEndTime>bv.localStartTime)
+        THROW 53706,N'Các khoảng nghỉ trong ca không được chồng nhau.',1;
+    BEGIN TRY
+        BEGIN TRANSACTION;
+        DECLARE @schedule_id bigint,@branch_id bigint,@doctor_id bigint,@room_id bigint;
+        SELECT @schedule_id=working_schedule_id,@branch_id=branch_id
+        FROM dbo.doctor_working_schedules WITH (UPDLOCK,HOLDLOCK)
+        WHERE public_id=@working_schedule_public_id;
+        IF @schedule_id IS NULL THROW 53742,N'Ca làm việc không tồn tại.',1;
+        EXEC dbo.sp_assert_permission @actor_user_id,'SCHEDULES_MANAGE',@branch_id;
+        IF NOT EXISTS (SELECT 1 FROM dbo.doctor_working_schedules
+                       WHERE working_schedule_id=@schedule_id AND row_ver=@expected_row_version)
+            THROW 53750,N'Ca làm việc đã thay đổi.',1;
+        IF EXISTS (SELECT 1 FROM dbo.appointment_slots WHERE working_schedule_id=@schedule_id)
+            THROW 52005,N'Ca đã sinh slot; không thể sửa.',1;
+        SELECT @doctor_id=d.doctor_id FROM dbo.doctors d
+        JOIN dbo.employees e ON e.employee_id=d.employee_id AND e.employment_status='ACTIVE'
+        WHERE d.public_id=@doctor_public_id AND d.is_active=1
+          AND EXISTS (SELECT 1 FROM dbo.doctor_branch_assignments a
+              WHERE a.doctor_id=d.doctor_id AND a.branch_id=@branch_id AND a.is_active=1
+                AND a.effective_from<=@effective_from
+                AND (a.effective_to IS NULL OR a.effective_to>=COALESCE(@effective_to,@effective_from)));
+        SELECT @room_id=room_id FROM dbo.rooms
+        WHERE public_id=@room_public_id AND branch_id=@branch_id AND is_active=1;
+        IF @doctor_id IS NULL OR @room_id IS NULL
+            THROW 53741,N'Bác sĩ hoặc phòng không hợp lệ tại chi nhánh.',1;
+        DELETE FROM dbo.doctor_schedule_breaks WHERE working_schedule_id=@schedule_id;
+        UPDATE dbo.doctor_working_schedules SET doctor_id=@doctor_id,room_id=@room_id,
+            weekday_iso=@weekday_iso,local_start_time=@local_start_time,local_end_time=@local_end_time,
+            slot_duration_min=@slot_duration_min,effective_from=@effective_from,effective_to=@effective_to,
+            booking_horizon_days=@booking_horizon_days,is_active=0,workflow_status='PROPOSED',
+            decision_note=NULL,doctor_confirmed_at_utc=NULL,published_at_utc=NULL,updated_at_utc=SYSUTCDATETIME()
+        WHERE working_schedule_id=@schedule_id;
+        INSERT dbo.doctor_schedule_breaks(working_schedule_id,local_start_time,local_end_time,break_name)
+        SELECT @schedule_id,b.localStartTime,b.localEndTime,NULLIF(TRIM(b.breakName),N'')
+        FROM OPENJSON(COALESCE(@breaks_json,N'[]')) WITH (
+            localStartTime time(0) '$.localStartTime',localEndTime time(0) '$.localEndTime',
+            breakName nvarchar(100) '$.breakName') b;
+        DECLARE @updated_entity varchar(36)=CONVERT(varchar(36),@working_schedule_public_id);
+        EXEC dbo.sp_write_audit @actor_user_id,@branch_id,'WORKING_SCHEDULE_UPDATED',
+             'WORKING_SCHEDULE',@entity_id=@updated_entity;
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH IF XACT_STATE()<>0 ROLLBACK TRANSACTION; THROW; END CATCH;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_delete_working_schedule
+    @actor_user_id bigint,
+    @working_schedule_public_id uniqueidentifier,
+    @expected_row_version binary(8)
+AS
+BEGIN
+    SET NOCOUNT ON; SET XACT_ABORT ON;
+    BEGIN TRY
+        BEGIN TRANSACTION;
+        DECLARE @schedule_id bigint,@branch_id bigint;
+        SELECT @schedule_id=working_schedule_id,@branch_id=branch_id
+        FROM dbo.doctor_working_schedules WITH (UPDLOCK,HOLDLOCK)
+        WHERE public_id=@working_schedule_public_id;
+        IF @schedule_id IS NULL THROW 53742,N'Ca làm việc không tồn tại.',1;
+        EXEC dbo.sp_assert_permission @actor_user_id,'SCHEDULES_MANAGE',@branch_id;
+        IF NOT EXISTS (SELECT 1 FROM dbo.doctor_working_schedules
+                       WHERE working_schedule_id=@schedule_id AND row_ver=@expected_row_version)
+            THROW 53750,N'Ca làm việc đã thay đổi.',1;
+        IF EXISTS (SELECT 1 FROM dbo.appointment_slots WHERE working_schedule_id=@schedule_id)
+            THROW 52005,N'Ca đã sinh slot; không thể xóa.',1;
+        DELETE FROM dbo.doctor_schedule_breaks WHERE working_schedule_id=@schedule_id;
+        DELETE FROM dbo.doctor_working_schedules WHERE working_schedule_id=@schedule_id;
+        DECLARE @deleted_entity varchar(36)=CONVERT(varchar(36),@working_schedule_public_id);
+        EXEC dbo.sp_write_audit @actor_user_id,@branch_id,'WORKING_SCHEDULE_DELETED',
+             'WORKING_SCHEDULE',@entity_id=@deleted_entity;
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH IF XACT_STATE()<>0 ROLLBACK TRANSACTION; THROW; END CATCH;
+END;
+GO
+
 CREATE OR ALTER PROCEDURE dbo.sp_clinic_list_my_working_schedules
     @actor_user_id bigint
 AS
@@ -9410,11 +9774,18 @@ BEGIN
         IF EXISTS (
             SELECT 1 FROM dbo.doctor_working_schedules w WITH (UPDLOCK,HOLDLOCK)
             WHERE w.working_schedule_id<>@schedule_id AND w.is_active=1 AND w.weekday_iso=@weekday_iso
-              AND (w.doctor_id=@doctor_id OR w.room_id=@room_id)
+              AND w.doctor_id=@doctor_id
               AND w.local_start_time<@end AND w.local_end_time>@start
               AND w.effective_from<=COALESCE(@effective_to,CONVERT(date,'99991231'))
               AND (w.effective_to IS NULL OR w.effective_to>=@effective_from)
-        ) THROW 53704,N'Ca làm việc chồng lịch bác sĩ hoặc phòng.',1;
+        ) THROW 53704,N'Ca làm việc chồng lịch bác sĩ.',1;
+        IF (SELECT COUNT(*) FROM dbo.doctor_working_schedules w WITH (UPDLOCK,HOLDLOCK)
+            WHERE w.working_schedule_id<>@schedule_id AND w.is_active=1 AND w.weekday_iso=@weekday_iso
+              AND w.room_id=@room_id AND w.local_start_time<@end AND w.local_end_time>@start
+              AND w.effective_from<=COALESCE(@effective_to,CONVERT(date,'99991231'))
+              AND (w.effective_to IS NULL OR w.effective_to>=@effective_from))
+            >=(SELECT capacity FROM dbo.rooms WHERE room_id=@room_id)
+            THROW 53704,N'Phòng đã đủ số bác sĩ theo sức chứa.',1;
         UPDATE dbo.doctor_working_schedules
         SET workflow_status='PUBLISHED',is_active=1,published_at_utc=SYSUTCDATETIME(),updated_at_utc=SYSUTCDATETIME()
         WHERE working_schedule_id=@schedule_id;
@@ -9802,6 +10173,8 @@ BEGIN
       AND bp.is_available=1 AND bp.effective_from<=s.service_date_local
       AND (bp.effective_to IS NULL OR bp.effective_to>=s.service_date_local)
     WHERE s.branch_id=@branch_id AND s.service_date_local=@service_date_local AND s.status='OPEN'
+      AND (svc.service_type NOT IN ('CONSULTATION','LAB','IMAGING','PROCEDURE','VACCINATION')
+           OR r.room_type = CASE WHEN svc.service_type='VACCINATION' THEN 'PROCEDURE' ELSE svc.service_type END)
       AND s.starts_at_utc>SYSUTCDATETIME()
       AND s.walk_in_encounter_id IS NULL
       AND COALESCE(ds.custom_duration_min,svc.default_duration_min)<=DATEDIFF(MINUTE,s.starts_at_utc,s.ends_at_utc)
@@ -9819,9 +10192,25 @@ CREATE OR ALTER PROCEDURE dbo.sp_clinic_list_admin_appointments
 AS
 BEGIN
     SET NOCOUNT ON;
-    DECLARE @branch_id bigint=(SELECT branch_id FROM dbo.branches WHERE public_id=@branch_public_id);
+    DECLARE @branch_id bigint=(SELECT branch_id FROM dbo.branches WHERE public_id=@branch_public_id),
+            @doctor_only bit = 0, @doctor_id bigint;
     IF @branch_id IS NULL THROW 53740,N'Chi nhánh không tồn tại.',1;
     EXEC dbo.sp_assert_permission @actor_user_id,'APPOINTMENTS_MANAGE',@branch_id;
+    IF EXISTS (SELECT 1 FROM dbo.user_roles ur JOIN dbo.roles role ON role.role_id = ur.role_id
+               WHERE ur.user_id = @actor_user_id AND role.role_code = 'DOCTOR' AND ur.is_active = 1
+                 AND ur.valid_from_utc <= SYSUTCDATETIME()
+                 AND (ur.valid_to_utc IS NULL OR ur.valid_to_utc > SYSUTCDATETIME())
+                 AND (ur.branch_id IS NULL OR ur.branch_id = @branch_id))
+       AND NOT EXISTS (SELECT 1 FROM dbo.user_roles ur JOIN dbo.roles role ON role.role_id = ur.role_id
+                       WHERE ur.user_id = @actor_user_id AND role.role_code IN ('ADMIN','MANAGER','RECEPTIONIST')
+                         AND ur.is_active = 1 AND ur.valid_from_utc <= SYSUTCDATETIME()
+                         AND (ur.valid_to_utc IS NULL OR ur.valid_to_utc > SYSUTCDATETIME())
+                         AND (ur.branch_id IS NULL OR ur.branch_id = @branch_id))
+    BEGIN
+        SET @doctor_only = 1;
+        SELECT @doctor_id = d.doctor_id FROM dbo.doctors d
+        JOIN dbo.employees emp ON emp.employee_id = d.employee_id WHERE emp.user_id = @actor_user_id;
+    END;
     SELECT TOP(200) CONVERT(varchar(36),a.public_id) AS publicId,a.appointment_code AS code,a.status,
         a.booking_channel AS bookingChannel,a.scheduled_start_utc AS scheduledStartUtc,
         a.scheduled_end_utc AS scheduledEndUtc,a.hold_expires_at_utc AS holdExpiresAtUtc,
@@ -9838,6 +10227,7 @@ BEGIN
     JOIN dbo.doctors d ON d.doctor_id=a.doctor_id JOIN dbo.employees e ON e.employee_id=d.employee_id
     JOIN dbo.services svc ON svc.service_id=a.service_id JOIN dbo.rooms r ON r.room_id=sl.room_id
     WHERE a.branch_id=@branch_id AND sl.service_date_local=@service_date_local
+      AND (@doctor_only = 0 OR a.doctor_id = @doctor_id)
       AND (@status IS NULL OR a.status=@status)
       AND (@query IS NULL OR a.appointment_code LIKE '%'+CONVERT(varchar(100),@query)+'%'
            OR p.patient_code LIKE '%'+CONVERT(varchar(100),@query)+'%' OR p.full_name LIKE N'%'+@query+N'%')
@@ -9882,7 +10272,8 @@ CREATE OR ALTER PROCEDURE dbo.sp_allocate_queue_ticket_internal
     @queue_type varchar(20) = 'GENERAL',
     @priority_level tinyint = 0,
     @queue_ticket_id bigint OUTPUT,
-    @display_number varchar(20) OUTPUT
+    @display_number varchar(20) OUTPUT,
+    @arrival_id bigint = NULL
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -9917,16 +10308,40 @@ BEGIN
         SET @session_id = SCOPE_IDENTITY();
     END;
 
-    IF NOT EXISTS (SELECT 1 FROM dbo.queue_sessions WHERE queue_session_id=@session_id AND status='OPEN')
-        THROW 53205, N'Phiên hàng đợi đã đóng.', 1;
+    IF EXISTS (SELECT 1 FROM dbo.queue_sessions WHERE queue_session_id=@session_id AND status='CLOSED')
+    BEGIN
+        IF @queue_type<>'GENERAL' THROW 53205,N'Phiên hàng đợi đã đóng.',1;
+        UPDATE dbo.queue_sessions SET status='OPEN',closed_at_utc=NULL WHERE queue_session_id=@session_id;
+        DECLARE @reopened_public_id uniqueidentifier=(SELECT public_id FROM dbo.queue_sessions WHERE queue_session_id=@session_id);
+        DECLARE @reopened_entity_id varchar(100)=CONVERT(varchar(36),@reopened_public_id);
+        EXEC dbo.sp_write_audit @actor_user_id,@branch_id,'QUEUE_SESSION_AUTO_REOPENED',
+             'QUEUE_SESSION',@reopened_entity_id,NULL,N'{"source":"NEW_ARRIVAL"}';
+        INSERT dbo.outbox_events(aggregate_type,aggregate_id,event_type,payload_json)
+        VALUES('QUEUE_SESSION',@reopened_entity_id,'QUEUE_SESSION_AUTO_REOPENED',
+            CONCAT(N'{"queueSessionPublicId":"',@reopened_entity_id,N'","status":"OPEN"}'));
+    END;
 
-    DECLARE @number_output TABLE (queue_number int);
-    UPDATE dbo.queue_sessions WITH (UPDLOCK,HOLDLOCK)
-       SET last_number = last_number + 1
-       OUTPUT inserted.last_number INTO @number_output(queue_number)
-     WHERE queue_session_id = @session_id;
-    DECLARE @queue_number int = (SELECT queue_number FROM @number_output);
-    SET @display_number = CONCAT(@prefix, RIGHT('0000' + CONVERT(varchar(10), @queue_number), 4));
+    DECLARE @queue_number int;
+    IF @arrival_id IS NOT NULL
+    BEGIN
+        SELECT @queue_number=queue_number,@display_number=display_number
+        FROM dbo.reception_arrivals WITH (UPDLOCK,HOLDLOCK)
+        WHERE arrival_id=@arrival_id AND queue_session_id=@session_id AND status='CALLED'
+          AND encounter_id IS NULL;
+        IF @queue_number IS NULL THROW 53812,N'Số tiếp đón không còn hợp lệ.',1;
+        IF EXISTS (SELECT 1 FROM dbo.queue_tickets WHERE queue_session_id=@session_id AND queue_number=@queue_number)
+            THROW 53812,N'Số tiếp đón đã được chuyển sang hàng chờ khám.',1;
+    END
+    ELSE
+    BEGIN
+        DECLARE @number_output TABLE (queue_number int);
+        UPDATE dbo.queue_sessions WITH (UPDLOCK,HOLDLOCK)
+           SET last_number = last_number + 1
+           OUTPUT inserted.last_number INTO @number_output(queue_number)
+         WHERE queue_session_id = @session_id;
+        SET @queue_number = (SELECT queue_number FROM @number_output);
+        SET @display_number = CONCAT(@prefix, RIGHT('0000' + CONVERT(varchar(10), @queue_number), 4));
+    END;
 
     INSERT dbo.queue_tickets
         (queue_session_id, encounter_id, queue_number, display_number,
@@ -9945,7 +10360,8 @@ CREATE OR ALTER PROCEDURE dbo.sp_check_in_appointment
     @idempotency_key uniqueidentifier,
     @encounter_id bigint OUTPUT,
     @queue_ticket_id bigint OUTPUT,
-    @display_number varchar(20) OUTPUT
+    @display_number varchar(20) OUTPUT,
+    @arrival_id bigint = NULL
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -10048,7 +10464,7 @@ BEGIN
 
         EXEC dbo.sp_allocate_queue_ticket_internal
             @actor_user_id,@encounter_id,'GENERAL',@priority_level,
-            @queue_ticket_id OUTPUT,@display_number OUTPUT;
+            @queue_ticket_id OUTPUT,@display_number OUTPUT,@arrival_id;
 
         UPDATE dbo.idempotency_requests
            SET status='COMPLETED',resource_type='ENCOUNTER',resource_id=@encounter_id,
@@ -10091,7 +10507,8 @@ CREATE OR ALTER PROCEDURE dbo.sp_create_walk_in_encounter
     @idempotency_key uniqueidentifier,
     @encounter_id bigint OUTPUT,
     @queue_ticket_id bigint OUTPUT,
-    @display_number varchar(20) OUTPUT
+    @display_number varchar(20) OUTPUT,
+    @arrival_id bigint = NULL
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -10133,6 +10550,11 @@ BEGIN
             THROW 53214,N'Bệnh nhân không hợp lệ.',1;
         IF NOT EXISTS (SELECT 1 FROM dbo.rooms WHERE room_id=@room_id AND branch_id=@branch_id AND is_active=1)
             THROW 53215,N'Phòng không thuộc chi nhánh hoặc ngừng hoạt động.',1;
+        IF EXISTS (SELECT 1 FROM dbo.services svc CROSS JOIN dbo.rooms r
+                   WHERE svc.service_id=@service_id AND r.room_id=@room_id
+                     AND svc.service_type IN ('CONSULTATION','LAB','IMAGING','PROCEDURE','VACCINATION')
+                     AND r.room_type <> CASE WHEN svc.service_type='VACCINATION' THEN 'PROCEDURE' ELSE svc.service_type END)
+            THROW 53215,N'Phòng không phù hợp với loại dịch vụ.',1;
         DECLARE @business_date date;
         EXEC dbo.sp_get_branch_business_date @branch_id,NULL,@business_date OUTPUT;
         IF NOT EXISTS(
@@ -10161,7 +10583,10 @@ BEGIN
         FROM dbo.appointment_slots s WITH (UPDLOCK,READPAST,ROWLOCK)
         JOIN dbo.doctor_services ds ON ds.doctor_id=s.doctor_id AND ds.service_id=@service_id AND ds.is_active=1
         JOIN dbo.services svc ON svc.service_id=ds.service_id AND svc.is_active=1
+        JOIN dbo.rooms r ON r.room_id=s.room_id AND r.is_active=1
         WHERE s.branch_id=@branch_id AND s.doctor_id=@doctor_id AND s.room_id=@room_id
+          AND (svc.service_type NOT IN ('CONSULTATION','LAB','IMAGING','PROCEDURE','VACCINATION')
+               OR r.room_type = CASE WHEN svc.service_type='VACCINATION' THEN 'PROCEDURE' ELSE svc.service_type END)
           AND s.service_date_local=@business_date AND s.status='OPEN'
           AND s.walk_in_encounter_id IS NULL
           AND s.starts_at_utc>=SYSUTCDATETIME()
@@ -10201,7 +10626,7 @@ BEGIN
 
         EXEC dbo.sp_allocate_queue_ticket_internal
             @actor_user_id,@encounter_id,'GENERAL',@priority_level,
-            @queue_ticket_id OUTPUT,@display_number OUTPUT;
+            @queue_ticket_id OUTPUT,@display_number OUTPUT,@arrival_id;
 
         UPDATE dbo.idempotency_requests
            SET status='COMPLETED',resource_type='ENCOUNTER',resource_id=@encounter_id,
@@ -10242,7 +10667,27 @@ BEGIN
     SET XACT_ABORT ON;
     IF @queue_type NOT IN ('GENERAL','PRIORITY','LAB','PHARMACY')
         THROW 53201,N'Loại hàng đợi không hợp lệ.',1;
-    EXEC dbo.sp_assert_permission @actor_user_id,'QUEUE_MANAGE',@branch_id;
+    DECLARE @doctor_only bit=0,@actor_doctor_id bigint;
+    IF EXISTS (SELECT 1 FROM dbo.user_roles ur JOIN dbo.roles role ON role.role_id=ur.role_id
+               WHERE ur.user_id=@actor_user_id AND role.role_code='DOCTOR' AND ur.is_active=1
+                 AND ur.valid_from_utc<=SYSUTCDATETIME()
+                 AND (ur.valid_to_utc IS NULL OR ur.valid_to_utc>SYSUTCDATETIME())
+                 AND (ur.branch_id IS NULL OR ur.branch_id=@branch_id))
+       AND NOT EXISTS (SELECT 1 FROM dbo.user_roles ur JOIN dbo.roles role ON role.role_id=ur.role_id
+                       WHERE ur.user_id=@actor_user_id AND role.role_code IN ('ADMIN','MANAGER','RECEPTIONIST','NURSE')
+                         AND ur.is_active=1 AND ur.valid_from_utc<=SYSUTCDATETIME()
+                         AND (ur.valid_to_utc IS NULL OR ur.valid_to_utc>SYSUTCDATETIME())
+                         AND (ur.branch_id IS NULL OR ur.branch_id=@branch_id))
+    BEGIN
+        SET @doctor_only=1;
+        SELECT @actor_doctor_id=d.doctor_id FROM dbo.doctors d
+        JOIN dbo.employees emp ON emp.employee_id=d.employee_id
+        WHERE emp.user_id=@actor_user_id AND d.is_active=1 AND emp.is_active=1;
+        IF @queue_type<>'GENERAL' OR @actor_doctor_id IS NULL
+            THROW 53201,N'Bác sĩ chỉ được gọi hàng đợi khám của mình.',1;
+        EXEC dbo.sp_assert_permission @actor_user_id,'ENCOUNTERS_CLINICAL',@branch_id;
+    END
+    ELSE EXEC dbo.sp_assert_permission @actor_user_id,'QUEUE_MANAGE',@branch_id;
     SET @queue_ticket_id=NULL; SET @encounter_id=NULL; SET @display_number=NULL;
 
     BEGIN TRY
@@ -10259,8 +10704,8 @@ BEGIN
         LEFT JOIN dbo.appointment_slots ws ON ws.walk_in_encounter_id=e.encounter_id
         WHERE qs.branch_id=@branch_id AND qs.queue_date_local=@business_date
           AND qs.queue_type=@queue_type AND qs.status='OPEN' AND qt.status='WAITING'
-          AND (@queue_type<>'GENERAL' OR COALESCE(a.scheduled_start_utc,ws.starts_at_utc,qt.issued_at_utc)
-               <=DATEADD(MINUTE,10,SYSUTCDATETIME()))
+          AND (@doctor_only=0 OR e.attending_doctor_id=@actor_doctor_id)
+          AND e.arrived_at_utc IS NOT NULL
           AND (@queue_type<>'GENERAL' OR NOT EXISTS
               (SELECT 1 FROM dbo.queue_tickets busy
                JOIN dbo.encounters active_encounter ON active_encounter.encounter_id=busy.encounter_id
@@ -10340,7 +10785,6 @@ BEGIN
         IF @room_id IS NULL OR NOT EXISTS
            (SELECT 1 FROM dbo.rooms WHERE room_id=@room_id AND branch_id=@branch_id AND is_active=1)
             THROW 53221,N'Phòng khám không hợp lệ.',1;
-
         INSERT dbo.encounter_staff_assignments
             (encounter_id,employee_id,assignment_role)
         SELECT @encounter_id,d.employee_id,'ATTENDING_DOCTOR'
@@ -10418,6 +10862,14 @@ BEGIN
         END
         ELSE
             THROW 53256,N'Phải gọi số hàng đợi trước khi bắt đầu lượt khám.',1;
+        DECLARE @room_lock int,@room_resource nvarchar(255)=CONCAT(N'room-serving:',@room_id);
+        EXEC @room_lock=sys.sp_getapplock @Resource=@room_resource,@LockMode='Exclusive',
+            @LockOwner='Transaction',@LockTimeout=10000;
+        IF @room_lock<0 THROW 53221,N'Không thể khóa công suất phòng khám.',1;
+        IF (SELECT COUNT(*) FROM dbo.encounters WITH (UPDLOCK,HOLDLOCK)
+            WHERE room_id=@room_id AND is_in_progress=1)
+            >=(SELECT capacity FROM dbo.rooms WHERE room_id=@room_id)
+            THROW 53221,N'Phòng đã đủ số bệnh nhân đang khám.',1;
         IF @appointment_id IS NOT NULL
             UPDATE dbo.appointments SET status='IN_PROGRESS',updated_at_utc=SYSUTCDATETIME()
             WHERE appointment_id=@appointment_id AND status='CHECKED_IN';
@@ -10455,6 +10907,368 @@ BEGIN
 END;
 GO
 
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_audit_branches
+    @actor_user_id bigint
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SELECT CONVERT(varchar(36),b.public_id) AS publicId,b.branch_name AS name,
+           b.timezone_name AS timezoneName,b.is_active AS isActive
+    FROM dbo.branches b
+    WHERE EXISTS (
+        SELECT 1 FROM dbo.v_clinic_principal_v1 p
+        WHERE p.user_id=@actor_user_id AND p.permission_code='AUDIT_VIEW'
+          AND (p.role_branch_id IS NULL OR p.role_branch_id=b.branch_id))
+    ORDER BY b.branch_name;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_list_audit_events
+    @actor_user_id bigint,
+    @branch_public_id uniqueidentifier,
+    @from_date date,
+    @to_date date,
+    @action_code varchar(100)=NULL,
+    @page int=1,
+    @page_size int=50
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF @from_date IS NULL OR @to_date IS NULL OR @from_date>@to_date
+       OR @to_date='99991231' OR DATEDIFF(DAY,@from_date,@to_date)>30
+       OR @page IS NULL OR @page_size IS NULL
+       OR @page NOT BETWEEN 1 AND 100 OR @page_size NOT BETWEEN 1 AND 100
+       OR (@action_code IS NOT NULL AND (LEN(@action_code)<3 OR LEN(@action_code)>100))
+        THROW 53960,N'Bộ lọc nhật ký không hợp lệ hoặc vượt quá 31 ngày.',1;
+    DECLARE @branch_id bigint,@timezone sysname;
+    SELECT @branch_id=branch_id,@timezone=timezone_name
+    FROM dbo.branches WHERE public_id=@branch_public_id;
+    IF @branch_id IS NULL THROW 53750,N'Chi nhánh không tồn tại.',1;
+    EXEC dbo.sp_assert_permission @actor_user_id,'AUDIT_VIEW',@branch_id;
+
+    DECLARE @from_utc datetime2(3)=CONVERT(datetime2(3),
+            (CONVERT(datetime2(0),@from_date) AT TIME ZONE @timezone) AT TIME ZONE 'UTC'),
+            @to_utc datetime2(3)=CONVERT(datetime2(3),
+            (CONVERT(datetime2(0),DATEADD(DAY,1,@to_date)) AT TIME ZONE @timezone) AT TIME ZONE 'UTC');
+
+    SELECT COUNT_BIG(*) AS total
+    FROM dbo.audit_logs al
+    WHERE al.branch_id=@branch_id AND al.occurred_at_utc>=@from_utc AND al.occurred_at_utc<@to_utc
+      AND (@action_code IS NULL OR al.action_code=@action_code);
+
+    SELECT CONVERT(varchar(20),al.audit_log_id) AS id,al.occurred_at_utc AS occurredAtUtc,
+           al.action_code AS actionCode,al.entity_type AS entityType,al.entity_id AS entityId,
+           u.display_name AS actorName,CONVERT(varchar(36),al.request_id) AS requestId
+    FROM dbo.audit_logs al
+    LEFT JOIN dbo.users u ON u.user_id=al.actor_user_id
+    WHERE al.branch_id=@branch_id AND al.occurred_at_utc>=@from_utc AND al.occurred_at_utc<@to_utc
+      AND (@action_code IS NULL OR al.action_code=@action_code)
+    ORDER BY al.audit_log_id DESC
+    OFFSET (@page-1)*@page_size ROWS FETCH NEXT @page_size ROWS ONLY;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_delivery_workspace
+    @actor_user_id bigint,
+    @kind varchar(20),
+    @state varchar(20),
+    @page int=1,
+    @page_size int=25
+AS
+BEGIN
+    SET NOCOUNT ON;
+    EXEC dbo.sp_assert_permission @actor_user_id,'DELIVERY_VIEW',NULL;
+    IF @kind NOT IN ('OUTBOX','NOTIFICATION') OR @state NOT IN ('DEAD','RETRYING')
+       OR @page NOT BETWEEN 1 AND 100 OR @page_size NOT BETWEEN 1 AND 100
+       OR @kind IS NULL OR @state IS NULL OR @page IS NULL OR @page_size IS NULL
+        THROW 53980,N'Bộ lọc xử lý nền không hợp lệ.',1;
+
+    SELECT
+      (SELECT COUNT_BIG(*) FROM dbo.outbox_events
+       WHERE published_at_utc IS NULL AND dead_lettered_at_utc IS NULL) AS outboxPending,
+      (SELECT COUNT_BIG(*) FROM dbo.outbox_events
+       WHERE published_at_utc IS NULL AND dead_lettered_at_utc IS NULL AND last_error IS NOT NULL) AS outboxRetrying,
+      (SELECT COUNT_BIG(*) FROM dbo.outbox_events WHERE dead_lettered_at_utc IS NOT NULL) AS outboxDead,
+      (SELECT COUNT_BIG(*) FROM dbo.notifications
+       WHERE status IN ('PENDING','PROCESSING') AND dead_lettered_at_utc IS NULL) AS notificationPending,
+      (SELECT COUNT_BIG(*) FROM dbo.notifications
+       WHERE status IN ('PENDING','PROCESSING') AND dead_lettered_at_utc IS NULL AND retry_count>0) AS notificationRetrying,
+      (SELECT COUNT_BIG(*) FROM dbo.notifications
+       WHERE status='FAILED' AND dead_lettered_at_utc IS NOT NULL) AS notificationDead;
+
+    IF @kind='OUTBOX'
+    BEGIN
+      SELECT COUNT_BIG(*) AS total FROM dbo.outbox_events
+      WHERE published_at_utc IS NULL AND
+        ((@state='DEAD' AND dead_lettered_at_utc IS NOT NULL) OR
+         (@state='RETRYING' AND dead_lettered_at_utc IS NULL AND last_error IS NOT NULL));
+      SELECT CONVERT(varchar(36),event_id) AS id,event_type AS category,
+        occurred_at_utc AS createdAtUtc,next_attempt_at_utc AS nextAttemptAtUtc,
+        attempt_count AS attemptCount,dead_lettered_at_utc AS deadLetteredAtUtc
+      FROM dbo.outbox_events
+      WHERE published_at_utc IS NULL AND
+        ((@state='DEAD' AND dead_lettered_at_utc IS NOT NULL) OR
+         (@state='RETRYING' AND dead_lettered_at_utc IS NULL AND last_error IS NOT NULL))
+      ORDER BY outbox_event_id DESC
+      OFFSET (@page-1)*@page_size ROWS FETCH NEXT @page_size ROWS ONLY;
+    END
+    ELSE
+    BEGIN
+      SELECT COUNT_BIG(*) AS total FROM dbo.notifications
+      WHERE (@state='DEAD' AND status='FAILED' AND dead_lettered_at_utc IS NOT NULL) OR
+        (@state='RETRYING' AND dead_lettered_at_utc IS NULL
+         AND status IN ('PENDING','PROCESSING') AND retry_count>0);
+      SELECT CONVERT(varchar(36),public_id) AS id,
+        CONCAT(channel,': ',template_code) AS category,
+        created_at_utc AS createdAtUtc,next_attempt_at_utc AS nextAttemptAtUtc,
+        retry_count AS attemptCount,dead_lettered_at_utc AS deadLetteredAtUtc
+      FROM dbo.notifications
+      WHERE (@state='DEAD' AND status='FAILED' AND dead_lettered_at_utc IS NOT NULL) OR
+        (@state='RETRYING' AND dead_lettered_at_utc IS NULL
+         AND status IN ('PENDING','PROCESSING') AND retry_count>0)
+      ORDER BY notification_id DESC
+      OFFSET (@page-1)*@page_size ROWS FETCH NEXT @page_size ROWS ONLY;
+    END;
+
+    SELECT TOP (20) CONVERT(varchar(20),al.audit_log_id) AS id,
+      al.action_code AS actionCode,al.entity_id AS targetId,
+      al.occurred_at_utc AS occurredAtUtc,u.display_name AS actorName
+    FROM dbo.audit_logs al
+    LEFT JOIN dbo.users u ON u.user_id=al.actor_user_id
+    WHERE al.branch_id IS NULL AND al.action_code IN
+      ('OUTBOX_EVENT_RETRIED','NOTIFICATION_RETRIED','NOTIFICATION_RESOLVED')
+    ORDER BY al.audit_log_id DESC;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_retry_outbox_event
+    @actor_user_id bigint,
+    @event_id uniqueidentifier,
+    @reason nvarchar(500)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+    EXEC dbo.sp_assert_permission @actor_user_id,'DELIVERY_RETRY',NULL;
+    IF @event_id IS NULL OR NULLIF(LTRIM(RTRIM(@reason)),N'') IS NULL
+       OR LEN(@reason)>500
+        THROW 53980,N'Thiếu mã sự kiện hoặc lý do gửi lại.',1;
+
+    BEGIN TRY
+      BEGIN TRANSACTION;
+      DECLARE @attempt smallint,@dead_at datetime2(3),@published_at datetime2(3),
+              @locked_until datetime2(3),@category varchar(100);
+      SELECT @attempt=attempt_count,@dead_at=dead_lettered_at_utc,
+             @published_at=published_at_utc,@locked_until=locked_until_utc,@category=event_type
+      FROM dbo.outbox_events WITH (UPDLOCK,HOLDLOCK) WHERE event_id=@event_id;
+      IF @attempt IS NULL THROW 53981,N'Không tìm thấy sự kiện.',1;
+      IF @dead_at IS NULL OR @published_at IS NOT NULL
+         OR (@locked_until IS NOT NULL AND @locked_until>=SYSUTCDATETIME())
+          THROW 53982,N'Sự kiện không ở trạng thái có thể gửi lại.',1;
+
+      UPDATE dbo.outbox_events SET attempt_count=0,dead_lettered_at_utc=NULL,
+        next_attempt_at_utc=SYSUTCDATETIME(),locked_by=NULL,locked_until_utc=NULL,
+        last_error=NULL WHERE event_id=@event_id;
+      DECLARE @event_id_text varchar(36)=CONVERT(varchar(36),@event_id);
+      DECLARE @details nvarchar(max)=(SELECT @category AS eventType,@attempt AS previousAttempts,
+        @reason AS reason FOR JSON PATH,WITHOUT_ARRAY_WRAPPER);
+      EXEC dbo.sp_write_audit @actor_user_id,NULL,'OUTBOX_EVENT_RETRIED','OUTBOX_EVENT',
+        @event_id_text,NULL,@details;
+      COMMIT TRANSACTION;
+      SELECT CONVERT(varchar(36),@event_id) AS id,'QUEUED' AS status;
+    END TRY
+    BEGIN CATCH
+      IF XACT_STATE()<>0 ROLLBACK TRANSACTION;
+      THROW;
+    END CATCH;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_retry_notification
+    @actor_user_id bigint,
+    @notification_id uniqueidentifier,
+    @reason nvarchar(500)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+    EXEC dbo.sp_assert_permission @actor_user_id,'DELIVERY_RETRY',NULL;
+    IF @notification_id IS NULL OR NULLIF(LTRIM(RTRIM(@reason)),N'') IS NULL
+       OR LEN(@reason)>500
+        THROW 53980,N'Thiếu mã thông báo hoặc lý do gửi lại.',1;
+
+    BEGIN TRY
+      BEGIN TRANSACTION;
+      DECLARE @status varchar(20),@dead_at datetime2(3),@sent_at datetime2(3),
+        @locked_until datetime2(3),@attempt smallint,@channel varchar(20),
+        @recipient nvarchar(254),@template varchar(50),@source_event_id uniqueidentifier,
+        @notification_patient_id bigint;
+      SELECT @status=status,@dead_at=dead_lettered_at_utc,@sent_at=sent_at_utc,
+        @locked_until=locked_until_utc,@attempt=retry_count,@channel=channel,
+        @recipient=recipient,@template=template_code,@source_event_id=source_event_id,
+        @notification_patient_id=patient_id
+      FROM dbo.notifications WITH (UPDLOCK,HOLDLOCK) WHERE public_id=@notification_id;
+      IF @status IS NULL THROW 53981,N'Không tìm thấy thông báo.',1;
+      IF @status<>'FAILED' OR @dead_at IS NULL OR @sent_at IS NOT NULL
+         OR (@locked_until IS NOT NULL AND @locked_until>=SYSUTCDATETIME())
+          THROW 53982,N'Thông báo không ở trạng thái có thể gửi lại.',1;
+
+      DECLARE @event_type varchar(100),@aggregate_id varchar(100),@event_payload nvarchar(max),
+        @event_sequence bigint;
+      SELECT @event_type=event_type,@aggregate_id=aggregate_id,
+        @event_payload=payload_json,@event_sequence=outbox_event_id
+      FROM dbo.outbox_events WHERE event_id=@source_event_id;
+      DECLARE @appointment_status varchar(20),@scheduled_start datetime2(3),
+        @hold_expires datetime2(3),@slot_id uniqueidentifier,
+        @patient_status varchar(20),@patient_email varchar(254),@patient_phone varchar(20),
+        @appointment_patient_id bigint;
+      SELECT @appointment_status=a.status,@scheduled_start=a.scheduled_start_utc,
+        @hold_expires=a.hold_expires_at_utc,@slot_id=s.public_id,
+        @patient_status=p.status,@patient_email=p.email,@patient_phone=p.phone,
+        @appointment_patient_id=a.patient_id
+      FROM dbo.appointments a WITH (UPDLOCK,HOLDLOCK)
+      JOIN dbo.patients p WITH (HOLDLOCK) ON p.patient_id=a.patient_id
+      JOIN dbo.appointment_slots s ON s.slot_id=a.slot_id
+      WHERE a.public_id=TRY_CONVERT(uniqueidentifier,@aggregate_id);
+
+      DECLARE @now datetime2(3)=SYSUTCDATETIME();
+      IF @appointment_status IS NULL OR @patient_status<>'ACTIVE'
+         OR @notification_patient_id IS NULL OR @notification_patient_id<>@appointment_patient_id
+         OR @event_type IS NULL OR @event_sequence IS NULL
+         OR @event_type NOT IN ('APPOINTMENT_CREATED','APPOINTMENT_CONFIRMED',
+           'APPOINTMENT_RESCHEDULED','APPOINTMENT_CANCELLED','APPOINTMENT_EXPIRED',
+           'APPOINTMENT_REMINDER_DUE')
+         OR @template<>CASE WHEN @event_type='APPOINTMENT_REMINDER_DUE'
+           THEN 'APPOINTMENT_REMINDER' ELSE @event_type END
+         OR @channel NOT IN ('EMAIL','SMS')
+         OR (@channel='EMAIL' AND (@patient_email IS NULL OR @recipient<>@patient_email))
+         OR (@channel='SMS' AND (@patient_phone IS NULL OR @recipient<>@patient_phone))
+         OR (@event_type='APPOINTMENT_CREATED' AND
+           (@appointment_status<>'PENDING' OR @hold_expires IS NULL OR @hold_expires<=@now))
+         OR (@event_type='APPOINTMENT_CONFIRMED' AND
+           (@appointment_status<>'CONFIRMED' OR @scheduled_start<=@now))
+         OR (@event_type='APPOINTMENT_RESCHEDULED' AND
+          (@appointment_status<>'CONFIRMED' OR @scheduled_start<=@now OR
+            TRY_CONVERT(uniqueidentifier,JSON_VALUE(@event_payload,'$.newSlotPublicId')) IS NULL OR
+            TRY_CONVERT(uniqueidentifier,JSON_VALUE(@event_payload,'$.newSlotPublicId'))<>@slot_id))
+         OR (@event_type='APPOINTMENT_REMINDER_DUE' AND
+          (@appointment_status<>'CONFIRMED' OR @scheduled_start<=@now OR
+            TRY_CONVERT(datetime2(3),JSON_VALUE(@event_payload,'$.scheduledStartUtc')) IS NULL OR
+            TRY_CONVERT(datetime2(3),JSON_VALUE(@event_payload,'$.scheduledStartUtc'))<>@scheduled_start))
+         OR (@event_type='APPOINTMENT_CANCELLED' AND @appointment_status<>'CANCELLED')
+         OR (@event_type='APPOINTMENT_EXPIRED' AND @appointment_status<>'EXPIRED')
+         OR EXISTS (SELECT 1 FROM dbo.outbox_events later
+           WHERE later.aggregate_type='APPOINTMENT' AND later.aggregate_id=@aggregate_id
+             AND later.outbox_event_id>@event_sequence
+             AND later.event_type IN ('APPOINTMENT_RESCHEDULED','APPOINTMENT_CANCELLED','APPOINTMENT_EXPIRED'))
+          THROW 53983,N'Thông báo không còn phù hợp với lịch hẹn hoặc địa chỉ nhận hiện tại.',1;
+
+      UPDATE dbo.notifications SET status='PENDING',retry_count=0,dead_lettered_at_utc=NULL,
+        next_attempt_at_utc=@now,locked_by=NULL,locked_until_utc=NULL,last_error=NULL
+      WHERE public_id=@notification_id;
+      DECLARE @notification_id_text varchar(36)=CONVERT(varchar(36),@notification_id);
+      DECLARE @details nvarchar(max)=(SELECT @template AS templateCode,@attempt AS previousAttempts,
+        @reason AS reason FOR JSON PATH,WITHOUT_ARRAY_WRAPPER);
+      EXEC dbo.sp_write_audit @actor_user_id,NULL,'NOTIFICATION_RETRIED','NOTIFICATION',
+        @notification_id_text,NULL,@details;
+      COMMIT TRANSACTION;
+      SELECT @notification_id_text AS id,'QUEUED' AS status;
+    END TRY
+    BEGIN CATCH
+      IF XACT_STATE()<>0 ROLLBACK TRANSACTION;
+      THROW;
+    END CATCH;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_resolve_notification
+    @actor_user_id bigint,
+    @notification_id uniqueidentifier,
+    @reason nvarchar(500)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+    EXEC dbo.sp_assert_permission @actor_user_id,'DELIVERY_RESOLVE',NULL;
+    IF @notification_id IS NULL OR NULLIF(LTRIM(RTRIM(@reason)),N'') IS NULL
+       OR LEN(@reason)>500
+        THROW 53980,N'Thiếu mã thông báo hoặc lý do đóng.',1;
+
+    BEGIN TRY
+      BEGIN TRANSACTION;
+      DECLARE @status varchar(20),@dead_at datetime2(3),@sent_at datetime2(3),
+        @locked_until datetime2(3),@attempt smallint,@template varchar(50);
+      SELECT @status=status,@dead_at=dead_lettered_at_utc,@sent_at=sent_at_utc,
+        @locked_until=locked_until_utc,@attempt=retry_count,@template=template_code
+      FROM dbo.notifications WITH (UPDLOCK,HOLDLOCK) WHERE public_id=@notification_id;
+      IF @status IS NULL THROW 53981,N'Không tìm thấy thông báo.',1;
+      IF @status<>'FAILED' OR @dead_at IS NULL OR @sent_at IS NOT NULL
+         OR (@locked_until IS NOT NULL AND @locked_until>=SYSUTCDATETIME())
+          THROW 53982,N'Thông báo không ở trạng thái có thể đóng.',1;
+
+      UPDATE dbo.notifications SET status='CANCELLED',
+        locked_by=NULL,locked_until_utc=NULL WHERE public_id=@notification_id;
+      DECLARE @notification_id_text varchar(36)=CONVERT(varchar(36),@notification_id);
+      DECLARE @details nvarchar(max)=(SELECT @template AS templateCode,@attempt AS previousAttempts,
+        @reason AS reason FOR JSON PATH,WITHOUT_ARRAY_WRAPPER);
+      EXEC dbo.sp_write_audit @actor_user_id,NULL,'NOTIFICATION_RESOLVED','NOTIFICATION',
+        @notification_id_text,NULL,@details;
+      COMMIT TRANSACTION;
+      SELECT @notification_id_text AS id,'RESOLVED' AS status;
+    END TRY
+    BEGIN CATCH
+      IF XACT_STATE()<>0 ROLLBACK TRANSACTION;
+      THROW;
+    END CATCH;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_public_queue_board
+    @branch_public_id uniqueidentifier
+AS
+BEGIN
+    SET NOCOUNT ON;
+    DECLARE @branch_id bigint=(SELECT branch_id FROM dbo.branches WHERE public_id=@branch_public_id AND is_active=1),
+            @business_date date;
+    IF @branch_id IS NULL THROW 53750,N'Chi nhánh không tồn tại hoặc đã ngừng hoạt động.',1;
+    EXEC dbo.sp_get_branch_business_date @branch_id,NULL,@business_date OUTPUT;
+
+    SELECT CONVERT(varchar(36),public_id) AS publicId,branch_name AS name,@business_date AS businessDate
+    FROM dbo.branches WHERE branch_id=@branch_id;
+
+    ;WITH board AS
+    (
+        SELECT qt.display_number AS displayNumber,qt.status,r.room_name AS roomName,
+               qt.called_at_utc AS calledAtUtc,CONVERT(varchar(12),'EXAM') AS stage,
+               CONVERT(varchar(10),'EXAM') AS lane,CONVERT(bigint,qt.queue_number) AS sortNumber
+        FROM dbo.queue_tickets qt
+        JOIN dbo.queue_sessions qs ON qs.queue_session_id=qt.queue_session_id
+        JOIN dbo.encounters e ON e.encounter_id=qt.encounter_id
+        LEFT JOIN dbo.rooms r ON r.room_id=e.room_id AND r.branch_id=@branch_id
+        WHERE qs.branch_id=@branch_id AND qs.queue_date_local=@business_date
+          AND qs.queue_type='GENERAL' AND qs.status='OPEN'
+          AND qt.status IN ('WAITING','CALLED','SERVING')
+        UNION ALL
+        SELECT ra.display_number,ra.status,
+               CONVERT(nvarchar(150),CASE WHEN ra.arrival_channel='ONLINE' THEN N'Quầy online' ELSE N'Quầy trực tiếp' END),
+               ra.called_at_utc,CONVERT(varchar(12),'RECEPTION'),ra.arrival_channel,ra.call_order
+        FROM dbo.reception_arrivals ra JOIN dbo.queue_sessions qs ON qs.queue_session_id=ra.queue_session_id
+        WHERE qs.branch_id=@branch_id AND qs.queue_date_local=@business_date
+          AND qs.queue_type='GENERAL' AND qs.status='OPEN' AND ra.status IN ('WAITING','CALLED')
+    ), ranked AS
+    (
+        SELECT board.*,ROW_NUMBER() OVER (PARTITION BY board.status,board.lane ORDER BY
+            CASE WHEN board.status='WAITING' THEN board.sortNumber END ASC,
+            board.calledAtUtc DESC,board.sortNumber DESC) AS rowNumber
+        FROM board
+    )
+    SELECT displayNumber,status,roomName,calledAtUtc,stage FROM ranked WHERE rowNumber<=12
+    ORDER BY CASE status WHEN 'CALLED' THEN 0 WHEN 'SERVING' THEN 1 ELSE 2 END,
+             CASE WHEN status='WAITING' THEN lane END,
+             CASE WHEN status='WAITING' THEN sortNumber END ASC,calledAtUtc DESC,sortNumber DESC;
+END;
+GO
+
 CREATE OR ALTER PROCEDURE dbo.sp_clinic_get_reception
     @actor_user_id bigint,
     @branch_public_id uniqueidentifier
@@ -10470,7 +11284,21 @@ BEGIN
     SELECT CONVERT(varchar(36),b.public_id) AS publicId,b.branch_code AS code,b.branch_name AS name,
            b.timezone_name AS timezoneName,b.medical_license_no AS medicalLicenseNo,
            b.phone,b.email,b.address_line AS addressLine,b.ward,b.district,b.province,
-           @business_date AS businessDate,b.check_in_early_minutes AS checkInEarlyMinutes,
+           @business_date AS businessDate,
+           COALESCE((SELECT qs.status FROM dbo.queue_sessions qs WHERE qs.branch_id=@branch_id
+             AND qs.queue_date_local=@business_date AND qs.queue_type='GENERAL'),'NONE') AS queueSessionStatus,
+           COALESCE((SELECT qs.last_number FROM dbo.queue_sessions qs WHERE qs.branch_id=@branch_id
+             AND qs.queue_date_local=@business_date AND qs.queue_type='GENERAL'),0) AS queueLastNumber,
+           ((SELECT COUNT(*) FROM dbo.queue_tickets qt JOIN dbo.queue_sessions qs ON qs.queue_session_id=qt.queue_session_id
+             WHERE qs.branch_id=@branch_id AND qs.queue_date_local=@business_date AND qs.queue_type='GENERAL'
+               AND qt.status IN ('WAITING','CALLED','SERVING','SKIPPED'))
+            +(SELECT COUNT(*) FROM dbo.reception_arrivals ra JOIN dbo.queue_sessions qs ON qs.queue_session_id=ra.queue_session_id
+              WHERE qs.branch_id=@branch_id AND qs.queue_date_local=@business_date AND qs.queue_type='GENERAL'
+                AND ra.status IN ('WAITING','CALLED'))) AS openTicketCount,
+           (SELECT COUNT(*) FROM dbo.appointments a JOIN dbo.appointment_slots s ON s.slot_id=a.slot_id
+             WHERE a.branch_id=@branch_id AND s.service_date_local=@business_date
+               AND a.status IN ('PENDING','CONFIRMED','CHECKED_IN','IN_PROGRESS')) AS activeAppointmentCount,
+           b.check_in_early_minutes AS checkInEarlyMinutes,
            b.check_in_late_minutes AS checkInLateMinutes,b.walk_in_max_wait_minutes AS walkInMaxWaitMinutes
     FROM dbo.branches b WHERE b.branch_id=@branch_id;
 
@@ -10479,7 +11307,13 @@ BEGIN
            qt.issued_at_utc AS issuedAtUtc,qt.called_at_utc AS calledAtUtc,
            COALESCE(a.scheduled_start_utc,walk_slot.starts_at_utc) AS plannedStartUtc,
            CONVERT(char(5),COALESCE(appointment_slot.start_time_local,walk_slot.start_time_local),108) AS plannedStartTimeLocal,
-           CASE WHEN COALESCE(a.scheduled_start_utc,walk_slot.starts_at_utc,qt.issued_at_utc)<=DATEADD(MINUTE,10,SYSUTCDATETIME())
+           CASE WHEN e.status='WAITING' AND e.arrived_at_utc IS NOT NULL
+                AND NOT EXISTS(SELECT 1 FROM dbo.queue_tickets busy
+                  JOIN dbo.encounters active_encounter ON active_encounter.encounter_id=busy.encounter_id
+                  JOIN dbo.queue_sessions busy_session ON busy_session.queue_session_id=busy.queue_session_id
+                  WHERE active_encounter.attending_doctor_id=e.attending_doctor_id
+                    AND busy.queue_ticket_id<>qt.queue_ticket_id AND busy.status='CALLED'
+                    AND busy_session.queue_date_local=@business_date AND busy_session.branch_id=@branch_id)
                 THEN CONVERT(bit,1) ELSE CONVERT(bit,0) END AS eligibleToCall,
            CASE WHEN COALESCE(a.scheduled_start_utc,walk_slot.starts_at_utc,qt.issued_at_utc)<=SYSUTCDATETIME() THEN 0
                 ELSE DATEDIFF(MINUTE,SYSUTCDATETIME(),COALESCE(a.scheduled_start_utc,walk_slot.starts_at_utc,qt.issued_at_utc)) END AS estimatedWaitMinutes,
@@ -10578,6 +11412,8 @@ BEGIN
     JOIN dbo.doctor_services ds ON ds.doctor_id=d.doctor_id AND ds.is_active=1
     JOIN dbo.services svc ON svc.service_id=ds.service_id AND svc.is_active=1
     WHERE s.branch_id=@branch_id AND s.service_date_local=@business_date AND s.status='OPEN'
+      AND (svc.service_type NOT IN ('CONSULTATION','LAB','IMAGING','PROCEDURE','VACCINATION')
+           OR r.room_type = CASE WHEN svc.service_type='VACCINATION' THEN 'PROCEDURE' ELSE svc.service_type END)
       AND s.walk_in_encounter_id IS NULL AND s.starts_at_utc>=SYSUTCDATETIME()
       AND s.starts_at_utc<=DATEADD(MINUTE,b.walk_in_max_wait_minutes,SYSUTCDATETIME())
       AND COALESCE(ds.custom_duration_min,svc.default_duration_min)<=DATEDIFF(MINUTE,s.starts_at_utc,s.ends_at_utc)
@@ -10605,7 +11441,8 @@ BEGIN
     FROM dbo.patients
     WHERE registration_branch_id=@branch_id AND status='ACTIVE'
       AND (patient_code LIKE '%'+CONVERT(varchar(100),@query)+'%' OR full_name LIKE N'%'+@query+N'%'
-           OR phone_normalized LIKE '%'+REPLACE(REPLACE(REPLACE(CONVERT(varchar(100),@query),' ',''),'-',''),'.','')+'%')
+           OR phone_normalized LIKE '%'+REPLACE(REPLACE(REPLACE(CONVERT(varchar(100),@query),' ',''),'-',''),'.','')+'%'
+           OR national_id_normalized=REPLACE(REPLACE(CONVERT(varchar(30),@query),' ',''),'-',''))
     ORDER BY full_name,patient_id;
 END;
 GO
@@ -10746,6 +11583,237 @@ BEGIN
         SELECT CONVERT(varchar(36),@queue_ticket_public_id) AS queueTicketPublicId,
             CONVERT(varchar(36),@encounter_public_id) AS encounterPublicId,
             @display_number AS displayNumber,@new_status AS status;
+    END TRY
+    BEGIN CATCH
+        IF XACT_STATE()<>0 ROLLBACK TRANSACTION;
+        THROW;
+    END CATCH;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_doctor_queue_action
+    @actor_user_id bigint,
+    @encounter_public_id uniqueidentifier,
+    @action varchar(10),
+    @reason nvarchar(500)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+    IF @action IS NULL OR @action NOT IN ('SKIP','RECALL')
+       OR LEN(TRIM(COALESCE(@reason,N'')))<10 OR LEN(@reason)>500
+        THROW 53760,N'Hành động hoặc lý do điều phối số không hợp lệ.',1;
+
+    DECLARE @encounter_id bigint,@branch_id bigint,@doctor_id bigint,@actor_doctor_id bigint;
+    SELECT @encounter_id=e.encounter_id,@branch_id=e.branch_id,@doctor_id=e.attending_doctor_id
+    FROM dbo.encounters e WHERE e.public_id=@encounter_public_id;
+    IF @encounter_id IS NULL THROW 53802,N'Lượt khám không tồn tại.',1;
+    EXEC dbo.sp_assert_permission @actor_user_id,'ENCOUNTERS_CLINICAL',@branch_id;
+    SELECT @actor_doctor_id=d.doctor_id FROM dbo.doctors d
+    JOIN dbo.employees emp ON emp.employee_id=d.employee_id
+    WHERE emp.user_id=@actor_user_id AND emp.is_active=1
+      AND emp.employment_status='ACTIVE' AND d.is_active=1;
+    IF @actor_doctor_id IS NULL OR @actor_doctor_id<>@doctor_id
+        THROW 53261,N'Chỉ bác sĩ phụ trách được điều phối số này.',1;
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+        DECLARE @encounter_status varchar(20),@ticket_status varchar(20),@ticket_id bigint,
+                @ticket_public_id uniqueidentifier,@display_number varchar(20),
+                @session_status varchar(20),@session_date date,@business_date date;
+        SELECT @encounter_status=e.status,@doctor_id=e.attending_doctor_id
+        FROM dbo.encounters e WITH (UPDLOCK,HOLDLOCK)
+        WHERE e.encounter_id=@encounter_id;
+        IF @doctor_id<>@actor_doctor_id
+            THROW 53261,N'Lượt khám đã đổi bác sĩ phụ trách.',1;
+        SELECT @ticket_id=qt.queue_ticket_id,@ticket_public_id=qt.public_id,
+               @ticket_status=qt.status,@display_number=qt.display_number,
+               @session_status=qs.status,@session_date=qs.queue_date_local
+        FROM dbo.queue_tickets qt WITH (UPDLOCK,HOLDLOCK)
+        JOIN dbo.queue_sessions qs ON qs.queue_session_id=qt.queue_session_id
+        WHERE qt.encounter_id=@encounter_id AND qs.queue_type='GENERAL';
+        EXEC dbo.sp_get_branch_business_date @branch_id,NULL,@business_date OUTPUT;
+        IF @ticket_id IS NULL OR @encounter_status<>'WAITING' OR @session_status<>'OPEN'
+           OR @session_date<>@business_date
+           OR (@action='SKIP' AND @ticket_status<>'CALLED')
+           OR (@action='RECALL' AND @ticket_status<>'SKIPPED')
+            THROW 53762,N'Số hoặc lượt khám đã đổi trạng thái; tải lại hàng chờ.',1;
+        IF @action='RECALL' AND EXISTS (
+            SELECT 1 FROM dbo.queue_tickets other_ticket
+            JOIN dbo.encounters other_encounter ON other_encounter.encounter_id=other_ticket.encounter_id
+            JOIN dbo.queue_sessions other_session ON other_session.queue_session_id=other_ticket.queue_session_id
+            WHERE other_encounter.attending_doctor_id=@doctor_id AND other_ticket.status='CALLED'
+              AND other_ticket.queue_ticket_id<>@ticket_id
+              AND other_session.branch_id=@branch_id AND other_session.queue_date_local=@business_date)
+            THROW 53762,N'Bác sĩ còn số đã gọi chưa xử lý.',1;
+
+        IF @action='SKIP'
+            UPDATE dbo.queue_tickets SET status='SKIPPED',notes=TRIM(@reason)
+            WHERE queue_ticket_id=@ticket_id AND status='CALLED';
+        ELSE
+            UPDATE dbo.queue_tickets SET status='CALLED',called_at_utc=SYSUTCDATETIME(),
+                called_by_user_id=@actor_user_id,notes=TRIM(@reason)
+            WHERE queue_ticket_id=@ticket_id AND status='SKIPPED';
+        IF @@ROWCOUNT<>1 THROW 53762,N'Số đã đổi trạng thái; tải lại hàng chờ.',1;
+
+        DECLARE @new_status varchar(20)=CASE WHEN @action='SKIP' THEN 'SKIPPED' ELSE 'CALLED' END;
+        DECLARE @event_type varchar(50)=CASE WHEN @action='SKIP' THEN 'QUEUE_TICKET_SKIPPED'
+            ELSE 'QUEUE_TICKET_RECALLED' END;
+        INSERT dbo.outbox_events(aggregate_type,aggregate_id,event_type,payload_json)
+        VALUES('QUEUE_TICKET',CONVERT(varchar(36),@ticket_public_id),@event_type,
+            CONCAT(N'{"queueTicketPublicId":"',CONVERT(varchar(36),@ticket_public_id),
+                N'","encounterPublicId":"',CONVERT(varchar(36),@encounter_public_id),
+                N'","displayNumber":"',STRING_ESCAPE(@display_number,'json'),N'"}'));
+        DECLARE @entity_id varchar(100)=CONVERT(varchar(36),@ticket_public_id);
+        DECLARE @audit_json nvarchar(max)=CONCAT(N'{"from":"',@ticket_status,N'","to":"',
+            @new_status,N'","reason":"',STRING_ESCAPE(TRIM(@reason),'json'),N'"}');
+        EXEC dbo.sp_write_audit @actor_user_id,@branch_id,@event_type,'QUEUE_TICKET',
+            @entity_id=@entity_id,@new_values_json=@audit_json;
+        COMMIT TRANSACTION;
+        SELECT CONVERT(varchar(36),@ticket_public_id) AS queueTicketPublicId,
+            CONVERT(varchar(36),@encounter_public_id) AS encounterPublicId,
+            @display_number AS displayNumber,@new_status AS status;
+    END TRY
+    BEGIN CATCH
+        IF XACT_STATE()<>0 ROLLBACK TRANSACTION;
+        THROW;
+    END CATCH;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_preview_doctor_next_queue_ticket
+    @actor_user_id bigint,
+    @branch_public_id uniqueidentifier
+AS
+BEGIN
+    SET NOCOUNT ON;
+    DECLARE @branch_id bigint=(SELECT branch_id FROM dbo.branches WHERE public_id=@branch_public_id AND is_active=1),
+            @doctor_id bigint;
+    IF @branch_id IS NULL THROW 53801,N'Chi nhánh không tồn tại.',1;
+    EXEC dbo.sp_assert_permission @actor_user_id,'ENCOUNTERS_CLINICAL',@branch_id;
+    SELECT @doctor_id=d.doctor_id FROM dbo.doctors d
+    JOIN dbo.employees emp ON emp.employee_id=d.employee_id
+    WHERE emp.user_id=@actor_user_id AND emp.is_active=1
+      AND emp.employment_status='ACTIVE' AND d.is_active=1;
+    IF @doctor_id IS NULL THROW 53260,N'Chỉ bác sĩ được xem số khám kế tiếp.',1;
+
+    DECLARE @business_date date;
+    EXEC dbo.sp_get_branch_business_date @branch_id,NULL,@business_date OUTPUT;
+    SELECT TOP (1) CONVERT(varchar(36),e.public_id) AS encounterPublicId,
+           qt.display_number AS displayNumber,p.full_name AS patientName,
+           p.patient_code AS patientCode,r.room_name AS roomName
+    FROM dbo.queue_tickets qt
+    JOIN dbo.queue_sessions qs ON qs.queue_session_id=qt.queue_session_id
+    JOIN dbo.encounters e ON e.encounter_id=qt.encounter_id AND e.status='WAITING'
+    JOIN dbo.patients p ON p.patient_id=e.patient_id
+    LEFT JOIN dbo.rooms r ON r.room_id=e.room_id
+    LEFT JOIN dbo.appointments a ON a.appointment_id=e.appointment_id
+    LEFT JOIN dbo.appointment_slots ws ON ws.walk_in_encounter_id=e.encounter_id
+    WHERE qs.branch_id=@branch_id AND qs.queue_date_local=@business_date
+      AND qs.queue_type='GENERAL' AND qs.status='OPEN' AND qt.status='WAITING'
+      AND e.attending_doctor_id=@doctor_id AND e.arrived_at_utc IS NOT NULL
+      AND NOT EXISTS (
+          SELECT 1 FROM dbo.queue_tickets busy
+          JOIN dbo.encounters active_encounter ON active_encounter.encounter_id=busy.encounter_id
+          JOIN dbo.queue_sessions busy_session ON busy_session.queue_session_id=busy.queue_session_id
+          WHERE active_encounter.attending_doctor_id=@doctor_id
+            AND busy.queue_ticket_id<>qt.queue_ticket_id AND busy.status='CALLED'
+            AND busy_session.queue_date_local=@business_date AND busy_session.branch_id=@branch_id)
+    ORDER BY qt.priority_level DESC,
+             CASE WHEN a.appointment_id IS NOT NULL THEN 0 ELSE 1 END,
+             COALESCE(a.scheduled_start_utc,ws.starts_at_utc,qt.issued_at_utc),
+             qt.issued_at_utc,qt.queue_number;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_change_queue_session_status
+    @actor_user_id bigint,
+    @branch_public_id uniqueidentifier,
+    @action varchar(10),
+    @reason nvarchar(500)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+    IF @action IS NULL OR @action NOT IN ('CLOSE','REOPEN')
+       OR LEN(TRIM(COALESCE(@reason,N'')))<10 OR LEN(@reason)>500
+        THROW 53773,N'Hành động hoặc lý do kết ca không hợp lệ.',1;
+    DECLARE @branch_id bigint=(SELECT branch_id FROM dbo.branches WHERE public_id=@branch_public_id AND is_active=1);
+    IF @branch_id IS NULL THROW 53750,N'Chi nhánh không tồn tại hoặc đã ngừng hoạt động.',1;
+    EXEC dbo.sp_assert_permission @actor_user_id,'QUEUE_SESSION_MANAGE',@branch_id;
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+        DECLARE @business_date date,@session_id bigint,@current_status varchar(20),@changed bit=0;
+        EXEC dbo.sp_get_branch_business_date @branch_id,NULL,@business_date OUTPUT;
+        DECLARE @lock_result int,@resource nvarchar(255)=CONCAT(N'queue:',@branch_id,N':',
+            CONVERT(char(8),@business_date,112),N':GENERAL');
+        EXEC @lock_result=sys.sp_getapplock @Resource=@resource,@LockMode='Exclusive',
+            @LockOwner='Transaction',@LockTimeout=10000;
+        IF @lock_result<0 THROW 53772,N'Không thể khóa phiên hàng đợi; hãy thử lại.',1;
+
+        SELECT @session_id=queue_session_id,@current_status=status
+        FROM dbo.queue_sessions WITH (UPDLOCK,HOLDLOCK)
+        WHERE branch_id=@branch_id AND queue_date_local=@business_date AND queue_type='GENERAL';
+
+        IF @action='CLOSE' AND COALESCE(@current_status,'NONE')<>'CLOSED'
+        BEGIN
+            IF EXISTS (SELECT 1 FROM dbo.queue_tickets qt WITH (UPDLOCK,HOLDLOCK)
+                JOIN dbo.queue_sessions qs ON qs.queue_session_id=qt.queue_session_id
+                WHERE qs.branch_id=@branch_id AND qs.queue_date_local=@business_date AND qs.queue_type='GENERAL'
+                  AND qt.status IN ('WAITING','CALLED','SERVING','SKIPPED'))
+               OR EXISTS (SELECT 1 FROM dbo.reception_arrivals ra WITH (UPDLOCK,HOLDLOCK)
+                JOIN dbo.queue_sessions qs ON qs.queue_session_id=ra.queue_session_id
+                WHERE qs.branch_id=@branch_id AND qs.queue_date_local=@business_date
+                  AND ra.status IN ('WAITING','CALLED'))
+               OR EXISTS (SELECT 1 FROM dbo.appointments a WITH (UPDLOCK,HOLDLOCK)
+                JOIN dbo.appointment_slots s ON s.slot_id=a.slot_id
+                WHERE a.branch_id=@branch_id AND s.service_date_local=@business_date
+                  AND a.status IN ('PENDING','CONFIRMED','CHECKED_IN','IN_PROGRESS'))
+                THROW 53771,N'Còn số hoặc lịch hẹn đang hoạt động; chưa thể kết ca.',1;
+            IF @session_id IS NULL
+            BEGIN
+                INSERT dbo.queue_sessions(branch_id,queue_date_local,queue_type,status,closed_at_utc)
+                VALUES(@branch_id,@business_date,'GENERAL','CLOSED',SYSUTCDATETIME());
+                SET @session_id=SCOPE_IDENTITY();
+            END
+            ELSE
+                UPDATE dbo.queue_sessions SET status='CLOSED',closed_at_utc=SYSUTCDATETIME()
+                WHERE queue_session_id=@session_id AND status='OPEN';
+            SET @changed=1;
+        END
+        ELSE IF @action='REOPEN'
+        BEGIN
+            IF @session_id IS NULL THROW 53772,N'Chưa có phiên hàng đợi để mở lại.',1;
+            IF @current_status='CLOSED'
+            BEGIN
+                UPDATE dbo.queue_sessions SET status='OPEN',closed_at_utc=NULL
+                WHERE queue_session_id=@session_id AND status='CLOSED';
+                SET @changed=1;
+            END;
+        END;
+
+        IF @changed=1
+        BEGIN
+            DECLARE @session_public_id uniqueidentifier=(SELECT public_id FROM dbo.queue_sessions WHERE queue_session_id=@session_id);
+            DECLARE @session_entity_id varchar(100)=CONVERT(varchar(36),@session_public_id);
+            DECLARE @new_status varchar(20)=CASE WHEN @action='CLOSE' THEN 'CLOSED' ELSE 'OPEN' END;
+            DECLARE @event_type varchar(50)=CASE WHEN @action='CLOSE' THEN 'QUEUE_SESSION_CLOSED' ELSE 'QUEUE_SESSION_REOPENED' END;
+            DECLARE @audit_json nvarchar(max)=CONCAT(N'{"from":"',COALESCE(@current_status,'NONE'),N'","to":"',
+                @new_status,N'","reason":"',STRING_ESCAPE(TRIM(@reason),'json'),N'"}');
+            EXEC dbo.sp_write_audit @actor_user_id,@branch_id,@event_type,'QUEUE_SESSION',
+                 @entity_id=@session_entity_id,@new_values_json=@audit_json;
+            INSERT dbo.outbox_events(aggregate_type,aggregate_id,event_type,payload_json)
+            VALUES('QUEUE_SESSION',@session_entity_id,@event_type,
+                CONCAT(N'{"queueSessionPublicId":"',@session_entity_id,
+                       N'","branchPublicId":"',CONVERT(varchar(36),@branch_public_id),
+                       N'","status":"',@new_status,N'"}'));
+        END;
+        COMMIT TRANSACTION;
+
+        SELECT CONVERT(varchar(36),public_id) AS publicId,queue_date_local AS businessDate,
+            status,last_number AS lastNumber
+        FROM dbo.queue_sessions WHERE queue_session_id=@session_id;
     END TRY
     BEGIN CATCH
         IF XACT_STATE()<>0 ROLLBACK TRANSACTION;
@@ -10921,7 +11989,8 @@ CREATE OR ALTER PROCEDURE dbo.sp_order_encounter_service
     @quantity decimal(12,3)=1,
     @discount_amount decimal(19,2)=0,
     @notes nvarchar(1000)=NULL,
-    @encounter_service_id bigint OUTPUT
+    @encounter_service_id bigint OUTPUT,
+    @requires_prepayment bit=0
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -10945,10 +12014,10 @@ BEGIN
         INSERT dbo.encounter_services
             (encounter_id,service_id,service_code_snapshot,service_name_snapshot,
              service_type_snapshot,result_schema_snapshot_json,result_schema_snapshot_captured,
-             quantity,unit_price_snapshot,discount_amount,
+             requires_prepayment,quantity,unit_price_snapshot,discount_amount,
              status,ordered_by_user_id,notes)
         SELECT @encounter_id,s.service_id,s.service_code,s.service_name,s.service_type,
-               s.result_schema_json,1,@quantity,bp.price_amount,@discount_amount,
+               s.result_schema_json,1,@requires_prepayment,@quantity,bp.price_amount,@discount_amount,
                'ORDERED',@actor_user_id,@notes
         FROM dbo.services s CROSS APPLY (SELECT TOP(1) p.price_amount
             FROM dbo.service_branch_prices p WHERE p.service_id=s.service_id AND p.branch_id=@branch_id
@@ -11023,6 +12092,13 @@ BEGIN
         WHERE es.encounter_service_id=@encounter_service_id;
         IF @encounter_status<>'IN_PROGRESS' OR @service_status NOT IN ('ORDERED','IN_PROGRESS')
             THROW 53234,N'Lượt khám hoặc dịch vụ không cho phép chốt kết quả.',1;
+        IF EXISTS (SELECT 1 FROM dbo.encounter_services es
+                   WHERE es.encounter_service_id=@encounter_service_id AND es.requires_prepayment=1
+                     AND es.line_amount>0
+                     AND NOT EXISTS (SELECT 1 FROM dbo.encounter_service_prepayments esp
+                         JOIN dbo.payments p ON p.payment_id=esp.payment_id AND p.status='SUCCEEDED'
+                         WHERE esp.encounter_service_id=es.encounter_service_id))
+            THROW 53271,N'Chỉ định cần được thu tiền tại quầy trước khi thực hiện.',1;
         IF EXISTS (SELECT 1 FROM dbo.service_results WHERE encounter_service_id=@encounter_service_id)
             THROW 53235,N'Dịch vụ đã có phiên bản kết quả.',1;
         EXEC dbo.sp_assert_service_result_schema @schema_json=@result_schema_json,
@@ -11589,11 +12665,15 @@ BEGIN
     SELECT CONVERT(varchar(36),es.public_id) AS publicId,CONVERT(varchar(36),svc.public_id) AS catalogPublicId,
            es.service_code_snapshot AS code,es.service_name_snapshot AS name,es.service_type_snapshot AS type,
            CONVERT(varchar(30),es.quantity) AS quantity,CONVERT(varchar(30),es.unit_price_snapshot) AS unitPrice,
-           es.status,es.notes,es.result_schema_snapshot_json AS resultSchemaJson,
+           es.status,es.notes,es.requires_prepayment AS requiresPrepayment,
+           pay.payment_number AS prepaymentNumber,pay.paid_at_utc AS prepaidAtUtc,
+           es.result_schema_snapshot_json AS resultSchemaJson,
            CONVERT(varchar(36),sr.public_id) AS resultPublicId,
            sr.result_version AS resultVersion,sr.status AS resultStatus,sr.summary AS resultSummary,
            sr.conclusion AS resultConclusion,sr.result_json AS resultJson,sr.verified_at_utc AS resultFinalizedAtUtc
     FROM dbo.encounter_services es JOIN dbo.services svc ON svc.service_id=es.service_id
+    LEFT JOIN dbo.encounter_service_prepayments esp ON esp.encounter_service_id=es.encounter_service_id
+    LEFT JOIN dbo.payments pay ON pay.payment_id=esp.payment_id AND pay.status='SUCCEEDED'
     OUTER APPLY (SELECT TOP(1) x.* FROM dbo.service_results x
         WHERE x.encounter_service_id=es.encounter_service_id ORDER BY x.result_version DESC) sr
     WHERE es.encounter_id=@encounter_id ORDER BY es.ordered_at_utc,es.encounter_service_id;
@@ -11691,7 +12771,8 @@ GO
 
 CREATE OR ALTER PROCEDURE dbo.sp_clinic_order_encounter_service
     @actor_user_id bigint,@encounter_public_id uniqueidentifier,@service_public_id uniqueidentifier,
-    @quantity decimal(12,3)=1,@notes nvarchar(1000)=NULL,@encounter_service_public_id uniqueidentifier OUTPUT
+    @quantity decimal(12,3)=1,@notes nvarchar(1000)=NULL,@encounter_service_public_id uniqueidentifier OUTPUT,
+    @requires_prepayment bit=0
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -11700,7 +12781,8 @@ BEGIN
     IF @encounter_id IS NULL THROW 53802,N'Lượt khám không tồn tại.',1;
     IF @service_id IS NULL THROW 53803,N'Dịch vụ không tồn tại.',1;
     EXEC dbo.sp_order_encounter_service @actor_user_id=@actor_user_id,@encounter_id=@encounter_id,
-        @service_id=@service_id,@quantity=@quantity,@notes=@notes,@encounter_service_id=@encounter_service_id OUTPUT;
+        @service_id=@service_id,@quantity=@quantity,@notes=@notes,@encounter_service_id=@encounter_service_id OUTPUT,
+        @requires_prepayment=@requires_prepayment;
     SELECT @encounter_service_public_id=public_id FROM dbo.encounter_services WHERE encounter_service_id=@encounter_service_id;
 END;
 GO
@@ -11813,6 +12895,21 @@ BEGIN
             JOIN dbo.payments p ON p.payment_id=pa.payment_id AND p.status='SUCCEEDED'
             WHERE i.encounter_id=@encounter_id
         ) THROW 53255,N'Không thể hủy: lượt khám đã có thanh toán.',1;
+        IF EXISTS
+        (
+            SELECT 1 FROM dbo.registration_prepayments rp
+            JOIN dbo.payments p ON p.payment_id=rp.payment_id AND p.status='SUCCEEDED'
+            OUTER APPLY (SELECT COALESCE(SUM(pr.amount),0) AS refunded
+                FROM dbo.registration_refunds rr
+                JOIN dbo.payment_refunds pr ON pr.payment_refund_id=rr.payment_refund_id AND pr.status='SUCCEEDED'
+                WHERE rr.registration_prepayment_id=rp.registration_prepayment_id) x
+            WHERE rp.encounter_id=@encounter_id AND p.amount>x.refunded
+        ) THROW 53255,N'Hoàn tiền khám đã thu trước khi hủy lượt.',1;
+        IF EXISTS (SELECT 1 FROM dbo.encounter_service_prepayments esp
+                   JOIN dbo.encounter_services es ON es.encounter_service_id=esp.encounter_service_id
+                   JOIN dbo.payments p ON p.payment_id=esp.payment_id AND p.status='SUCCEEDED'
+                   WHERE es.encounter_id=@encounter_id)
+            THROW 53255,N'Lượt khám có chỉ định đã thu tiền; cần xử lý hoàn tiền trước khi hủy.',1;
 
         UPDATE dbo.encounter_services
            SET status='CANCELLED',cancelled_by_user_id=@actor_user_id,
@@ -13856,8 +14953,46 @@ BEGIN
             THROW 53406,N'Không thể phát hành hóa đơn rỗng.',1;
         SELECT @payable=patient_payable_amount FROM dbo.invoices WHERE invoice_id=@invoice_id;
         IF @payable<0 THROW 53407,N'Số bệnh nhân phải trả không hợp lệ.',1;
+        DECLARE @prepaid decimal(19,2)=0;
+        SELECT @prepaid=COALESCE(SUM(p.amount-COALESCE(refunds.refunded,0)),0)
+        FROM dbo.registration_prepayments rp WITH (UPDLOCK,HOLDLOCK)
+        JOIN dbo.payments p ON p.payment_id=rp.payment_id AND p.status='SUCCEEDED'
+        OUTER APPLY (SELECT SUM(pr.amount) AS refunded
+            FROM dbo.registration_refunds rr JOIN dbo.payment_refunds pr
+                ON pr.payment_refund_id=rr.payment_refund_id AND pr.status='SUCCEEDED'
+            WHERE rr.registration_prepayment_id=rp.registration_prepayment_id) refunds
+        WHERE rp.encounter_id=@encounter_id AND rp.applied_invoice_id IS NULL;
+        SELECT @prepaid=@prepaid+COALESCE(SUM(p.amount),0)
+        FROM dbo.encounter_service_prepayments esp WITH (UPDLOCK,HOLDLOCK)
+        JOIN dbo.encounter_services es ON es.encounter_service_id=esp.encounter_service_id
+        JOIN dbo.payments p ON p.payment_id=esp.payment_id AND p.status='SUCCEEDED'
+        WHERE es.encounter_id=@encounter_id AND esp.applied_invoice_id IS NULL;
+        IF @prepaid>@payable THROW 53430,N'Tiền khám đã thu vượt tiền phải trả; cần hoàn phần dư trước khi phát hành.',1;
+        INSERT dbo.payment_allocations(payment_id,invoice_id,allocated_amount)
+        SELECT rp.payment_id,@invoice_id,p.amount-COALESCE(refunds.refunded,0)
+        FROM dbo.registration_prepayments rp
+        JOIN dbo.payments p ON p.payment_id=rp.payment_id AND p.status='SUCCEEDED'
+        OUTER APPLY (SELECT SUM(pr.amount) AS refunded
+            FROM dbo.registration_refunds rr JOIN dbo.payment_refunds pr
+                ON pr.payment_refund_id=rr.payment_refund_id AND pr.status='SUCCEEDED'
+            WHERE rr.registration_prepayment_id=rp.registration_prepayment_id) refunds
+        WHERE rp.encounter_id=@encounter_id AND rp.applied_invoice_id IS NULL
+          AND p.amount>COALESCE(refunds.refunded,0);
+        INSERT dbo.payment_allocations(payment_id,invoice_id,allocated_amount)
+        SELECT esp.payment_id,@invoice_id,p.amount
+        FROM dbo.encounter_service_prepayments esp
+        JOIN dbo.encounter_services es ON es.encounter_service_id=esp.encounter_service_id
+        JOIN dbo.payments p ON p.payment_id=esp.payment_id AND p.status='SUCCEEDED'
+        WHERE es.encounter_id=@encounter_id AND esp.applied_invoice_id IS NULL;
+        UPDATE dbo.registration_prepayments SET applied_invoice_id=@invoice_id
+        WHERE encounter_id=@encounter_id AND applied_invoice_id IS NULL;
+        UPDATE esp SET applied_invoice_id=@invoice_id
+        FROM dbo.encounter_service_prepayments esp
+        JOIN dbo.encounter_services es ON es.encounter_service_id=esp.encounter_service_id
+        WHERE es.encounter_id=@encounter_id AND esp.applied_invoice_id IS NULL;
         UPDATE dbo.invoices
-           SET status=CASE WHEN @payable=0 THEN 'PAID' ELSE 'ISSUED' END,
+           SET status=CASE WHEN @payable=@prepaid THEN 'PAID'
+                           WHEN @prepaid>0 THEN 'PARTIALLY_PAID' ELSE 'ISSUED' END,
                issued_at_utc=SYSUTCDATETIME(),due_at_utc=COALESCE(@due_at_utc,SYSUTCDATETIME()),
                updated_at_utc=SYSUTCDATETIME()
          WHERE invoice_id=@invoice_id;
@@ -14951,6 +16086,570 @@ END;
 GO
 
 /*=============================================================================
+  18A. PHIẾU ĐẾN QUẦY VÀ ĐĂNG KÝ KHÁM
+=============================================================================*/
+
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_issue_arrival
+    @actor_user_id bigint,
+    @branch_public_id uniqueidentifier,
+    @appointment_public_id uniqueidentifier=NULL,
+    @display_name nvarchar(200)=NULL,
+    @identity_last4 varchar(4)=NULL,
+    @idempotency_key uniqueidentifier,
+    @arrival_public_id uniqueidentifier OUTPUT,
+    @display_number varchar(20) OUTPUT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+    DECLARE @branch_id bigint=(SELECT branch_id FROM dbo.branches WHERE public_id=@branch_public_id AND is_active=1),
+            @business_date date,@appointment_id bigint,@patient_id bigint,@slot_date date,
+            @appointment_status varchar(20),@saved_last4 varchar(4),
+            @scheduled_start datetime2(3),@scheduled_end datetime2(3),
+            @early_minutes smallint,@late_minutes smallint;
+    IF @branch_id IS NULL THROW 53810,N'Chi nhánh không tồn tại.',1;
+    EXEC dbo.sp_assert_permission @actor_user_id,'QUEUE_MANAGE',@branch_id;
+    EXEC dbo.sp_get_branch_business_date @branch_id,NULL,@business_date OUTPUT;
+    DECLARE @requested_name nvarchar(200)=NULLIF(LTRIM(RTRIM(@display_name)),N'');
+    SET @display_name=@requested_name;
+    IF @identity_last4 IS NOT NULL AND (LEN(@identity_last4)<>4 OR @identity_last4 LIKE '%[^0-9]%')
+        THROW 53810,N'Bốn số cuối giấy tờ không hợp lệ.',1;
+    DECLARE @existing_hash binary(32),@existing_appointment_id bigint;
+    SELECT @existing_hash=request_hash,@arrival_public_id=public_id,
+           @display_number=display_number,@existing_appointment_id=appointment_id
+    FROM dbo.reception_arrivals WHERE idempotency_key=@idempotency_key;
+    IF @existing_hash IS NOT NULL
+    BEGIN
+        IF @appointment_public_id IS NOT NULL
+        BEGIN
+            SELECT @appointment_id=a.appointment_id
+            FROM dbo.appointments a
+            WHERE a.public_id=@appointment_public_id AND a.branch_id=@branch_id;
+        END;
+        DECLARE @retry_hash binary(32)=HASHBYTES('SHA2_256',CONCAT(@branch_public_id,'|',
+            COALESCE(CONVERT(varchar(36),@appointment_public_id),N''),'|',@requested_name,'|',COALESCE(@identity_last4,'')));
+        IF @existing_hash<>@retry_hash OR
+           COALESCE(@existing_appointment_id,-1)<>COALESCE(@appointment_id,-1)
+            THROW 53814,N'Khóa phát số đã dùng với dữ liệu khác.',1;
+        RETURN;
+    END;
+    IF @appointment_public_id IS NOT NULL
+    BEGIN
+        SELECT @appointment_id=a.appointment_id,@patient_id=a.patient_id,@display_name=p.full_name,
+               @appointment_status=a.status,@slot_date=s.service_date_local,
+               @saved_last4=RIGHT(p.national_id_normalized,4),
+               @scheduled_start=a.scheduled_start_utc,@scheduled_end=a.scheduled_end_utc,
+               @early_minutes=b.check_in_early_minutes,@late_minutes=b.check_in_late_minutes
+        FROM dbo.appointments a JOIN dbo.appointment_slots s ON s.slot_id=a.slot_id
+        JOIN dbo.patients p ON p.patient_id=a.patient_id
+        JOIN dbo.branches b ON b.branch_id=a.branch_id
+        WHERE a.public_id=@appointment_public_id AND a.branch_id=@branch_id;
+        IF @appointment_id IS NULL OR @appointment_status<>'CONFIRMED' OR @slot_date<>@business_date
+            THROW 53811,N'Lịch hẹn không được tiếp nhận trong ngày này.',1;
+        IF SYSUTCDATETIME()<DATEADD(MINUTE,-@early_minutes,@scheduled_start)
+            THROW 53209,N'Bệnh nhân đến quá sớm so với cửa sổ check-in.',1;
+        IF SYSUTCDATETIME()>DATEADD(MINUTE,@late_minutes,@scheduled_end)
+            THROW 53210,N'Đã quá cửa sổ check-in; cần xử lý ngoại lệ tại quầy.',1;
+        IF @saved_last4 IS NOT NULL AND @saved_last4<>@identity_last4
+            THROW 53813,N'Giấy tờ không khớp hồ sơ trong lịch hẹn.',1;
+    END
+    ELSE IF LEN(COALESCE(@display_name,N''))<2
+        THROW 53810,N'Nhập tên người đến trực tiếp trước khi phát số.',1;
+    DECLARE @request_hash binary(32)=HASHBYTES('SHA2_256',CONCAT(@branch_public_id,'|',
+        COALESCE(CONVERT(varchar(36),@appointment_public_id),N''),'|',@requested_name,'|',COALESCE(@identity_last4,'')));
+    BEGIN TRY
+      BEGIN TRANSACTION;
+      DECLARE @old_hash binary(32);
+      SELECT @old_hash=request_hash,@arrival_public_id=public_id,@display_number=display_number
+      FROM dbo.reception_arrivals WITH (UPDLOCK,HOLDLOCK) WHERE idempotency_key=@idempotency_key;
+      IF @old_hash IS NOT NULL
+      BEGIN
+          IF @old_hash<>@request_hash THROW 53814,N'Khóa phát số đã dùng với dữ liệu khác.',1;
+          COMMIT TRANSACTION; RETURN;
+      END;
+      IF @appointment_id IS NOT NULL AND EXISTS
+          (SELECT 1 FROM dbo.reception_arrivals WITH (UPDLOCK,HOLDLOCK)
+           WHERE appointment_id=@appointment_id AND status<>'CANCELLED')
+          THROW 53815,N'Lịch hẹn đã được phát số tại quầy.',1;
+      DECLARE @lock_result int,@resource nvarchar(255)=CONCAT(N'queue:',@branch_id,N':',
+          CONVERT(char(8),@business_date,112),N':GENERAL');
+      EXEC @lock_result=sys.sp_getapplock @Resource=@resource,@LockMode='Exclusive',
+          @LockOwner='Transaction',@LockTimeout=10000;
+      IF @lock_result<0 THROW 53816,N'Không thể khóa bộ cấp số.',1;
+      DECLARE @session_id bigint,@prefix varchar(10)='A';
+      SELECT @session_id=queue_session_id,@prefix=prefix FROM dbo.queue_sessions WITH (UPDLOCK,HOLDLOCK)
+      WHERE branch_id=@branch_id AND queue_date_local=@business_date AND queue_type='GENERAL';
+      IF @session_id IS NULL
+      BEGIN
+          INSERT dbo.queue_sessions(branch_id,queue_date_local,queue_type,prefix,last_number,status)
+          VALUES(@branch_id,@business_date,'GENERAL','A',0,'OPEN');
+          SET @session_id=SCOPE_IDENTITY();
+      END;
+      IF EXISTS (SELECT 1 FROM dbo.queue_sessions WHERE queue_session_id=@session_id AND status='CLOSED')
+          THROW 53817,N'Phiên hàng đợi đã kết ca.',1;
+      DECLARE @number_output TABLE(queue_number int);
+      UPDATE dbo.queue_sessions WITH (UPDLOCK,HOLDLOCK) SET last_number=last_number+1
+          OUTPUT inserted.last_number INTO @number_output(queue_number) WHERE queue_session_id=@session_id;
+       DECLARE @number int=(SELECT queue_number FROM @number_output),
+               @arrival_channel varchar(10)=CASE WHEN @appointment_id IS NULL THEN 'DIRECT' ELSE 'ONLINE' END,
+               @channel_number int,@call_order bigint;
+       DECLARE @lane_lock_result int,@lane_resource nvarchar(255)=CONCAT(N'arrival-call:',@branch_id,N':',@business_date,N':',@arrival_channel);
+       EXEC @lane_lock_result=sys.sp_getapplock @Resource=@lane_resource,@LockMode='Exclusive',
+           @LockOwner='Transaction',@LockTimeout=10000;
+       IF @lane_lock_result<0 THROW 53816,N'Không thể khóa hàng chờ quầy.',1;
+       SELECT @channel_number=COALESCE(MAX(channel_number),0)+1,
+              @call_order=COALESCE(MAX(call_order),0)+1 FROM dbo.reception_arrivals WITH (UPDLOCK,HOLDLOCK)
+       WHERE queue_session_id=@session_id AND arrival_channel=@arrival_channel;
+       SET @display_number=CONCAT(CASE WHEN @arrival_channel='DIRECT' THEN 'D' ELSE 'H' END,
+           RIGHT('0000'+CONVERT(varchar(10),@channel_number),4));
+       INSERT dbo.reception_arrivals(queue_session_id,queue_number,arrival_channel,channel_number,call_order,display_number,appointment_id,
+          patient_id,display_name,identity_last4,idempotency_key,request_hash,created_by_user_id)
+       VALUES(@session_id,@number,@arrival_channel,@channel_number,@call_order,@display_number,@appointment_id,@patient_id,@display_name,
+          @identity_last4,@idempotency_key,@request_hash,@actor_user_id);
+      SELECT @arrival_public_id=public_id FROM dbo.reception_arrivals WHERE arrival_id=SCOPE_IDENTITY();
+      DECLARE @arrival_entity varchar(100)=CONVERT(varchar(36),@arrival_public_id);
+      EXEC dbo.sp_write_audit @actor_user_id,@branch_id,'RECEPTION_ARRIVAL_ISSUED',
+          'RECEPTION_ARRIVAL',@arrival_entity;
+      COMMIT TRANSACTION;
+    END TRY BEGIN CATCH IF XACT_STATE()<>0 ROLLBACK TRANSACTION; THROW; END CATCH;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_get_arrivals
+    @actor_user_id bigint,@branch_public_id uniqueidentifier
+AS
+BEGIN
+    SET NOCOUNT ON;
+    DECLARE @branch_id bigint=(SELECT branch_id FROM dbo.branches WHERE public_id=@branch_public_id AND is_active=1),
+            @business_date date;
+    IF @branch_id IS NULL THROW 53810,N'Chi nhánh không tồn tại.',1;
+    EXEC dbo.sp_assert_permission @actor_user_id,'QUEUE_MANAGE',@branch_id;
+    EXEC dbo.sp_get_branch_business_date @branch_id,NULL,@business_date OUTPUT;
+     SELECT CONVERT(varchar(36),ra.public_id) AS publicId,ra.display_number AS displayNumber,
+            ra.arrival_channel AS arrivalChannel,ra.call_count AS callCount,
+           ra.display_name AS displayName,ra.identity_last4 AS identityLast4,ra.status,
+           ra.arrived_at_utc AS arrivedAtUtc,ra.called_at_utc AS calledAtUtc,
+           ra.registered_at_utc AS registeredAtUtc,
+           CONVERT(varchar(36),a.public_id) AS appointmentPublicId,a.appointment_code AS appointmentCode,
+           CONVERT(varchar(36),p.public_id) AS patientPublicId,
+           CONVERT(varchar(36),e.public_id) AS encounterPublicId,
+           a.scheduled_start_utc AS scheduledStartUtc,
+           d_emp.full_name AS doctorName,r.room_name AS roomName,
+           pay.payment_number AS paymentNumber,CONVERT(varchar(30),pay.amount) AS paymentAmount
+    FROM dbo.reception_arrivals ra JOIN dbo.queue_sessions qs ON qs.queue_session_id=ra.queue_session_id
+    LEFT JOIN dbo.appointments a ON a.appointment_id=ra.appointment_id
+    LEFT JOIN dbo.patients p ON p.patient_id=ra.patient_id
+    LEFT JOIN dbo.encounters e ON e.encounter_id=ra.encounter_id
+    LEFT JOIN dbo.doctors d ON d.doctor_id=e.attending_doctor_id
+    LEFT JOIN dbo.employees d_emp ON d_emp.employee_id=d.employee_id
+    LEFT JOIN dbo.rooms r ON r.room_id=e.room_id
+    LEFT JOIN dbo.registration_prepayments rp ON rp.arrival_id=ra.arrival_id
+    LEFT JOIN dbo.payments pay ON pay.payment_id=rp.payment_id
+    WHERE qs.branch_id=@branch_id AND qs.queue_date_local=@business_date AND ra.status<>'CANCELLED'
+     ORDER BY ra.arrival_channel,CASE ra.status WHEN 'WAITING' THEN 0 WHEN 'CALLED' THEN 1 ELSE 2 END,
+              ra.call_order,ra.queue_number;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_call_next_arrival
+    @actor_user_id bigint,@branch_public_id uniqueidentifier,@arrival_channel varchar(10)='DIRECT',
+    @arrival_public_id uniqueidentifier OUTPUT,@display_number varchar(20) OUTPUT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+    DECLARE @branch_id bigint=(SELECT branch_id FROM dbo.branches WHERE public_id=@branch_public_id AND is_active=1),
+            @business_date date;
+    IF @branch_id IS NULL THROW 53810,N'Chi nhánh không tồn tại.',1;
+    IF @arrival_channel NOT IN ('DIRECT','ONLINE') THROW 53810,N'Quầy tiếp nhận không hợp lệ.',1;
+    EXEC dbo.sp_assert_permission @actor_user_id,'QUEUE_MANAGE',@branch_id;
+    EXEC dbo.sp_get_branch_business_date @branch_id,NULL,@business_date OUTPUT;
+    SET @arrival_public_id=NULL; SET @display_number=NULL;
+    BEGIN TRY
+      BEGIN TRANSACTION;
+       DECLARE @lock_result int,@call_resource nvarchar(255)=CONCAT(N'arrival-call:',@branch_id,N':',@business_date,N':',@arrival_channel);
+      EXEC @lock_result=sys.sp_getapplock @Resource=@call_resource,
+          @LockMode='Exclusive',@LockOwner='Transaction',@LockTimeout=10000;
+      IF @lock_result<0 THROW 53816,N'Không thể khóa hàng chờ quầy.',1;
+       IF EXISTS (SELECT 1 FROM dbo.reception_arrivals ra WITH (UPDLOCK,HOLDLOCK)
+           JOIN dbo.queue_sessions qs ON qs.queue_session_id=ra.queue_session_id
+           WHERE qs.branch_id=@branch_id AND qs.queue_date_local=@business_date
+             AND ra.arrival_channel=@arrival_channel AND ra.status='CALLED')
+           THROW 53812,N'Quầy đang có số đã gọi; hãy hoàn tất hoặc chuyển lượt vắng xuống cuối.',1;
+      SELECT TOP(1) @arrival_public_id=ra.public_id,@display_number=ra.display_number
+      FROM dbo.reception_arrivals ra WITH (UPDLOCK,READPAST,ROWLOCK)
+      JOIN dbo.queue_sessions qs ON qs.queue_session_id=ra.queue_session_id
+      WHERE qs.branch_id=@branch_id AND qs.queue_date_local=@business_date
+         AND qs.queue_type='GENERAL' AND qs.status='OPEN' AND ra.status='WAITING'
+         AND ra.arrival_channel=@arrival_channel
+       ORDER BY ra.call_order,ra.queue_number;
+      IF @arrival_public_id IS NOT NULL
+      BEGIN
+           UPDATE dbo.reception_arrivals SET status='CALLED',called_at_utc=SYSUTCDATETIME(),call_count=call_count+1,
+              called_by_user_id=@actor_user_id WHERE public_id=@arrival_public_id AND status='WAITING';
+          DECLARE @called_entity varchar(100)=CONVERT(varchar(36),@arrival_public_id);
+          EXEC dbo.sp_write_audit @actor_user_id,@branch_id,'RECEPTION_ARRIVAL_CALLED',
+              'RECEPTION_ARRIVAL',@called_entity;
+      END;
+      COMMIT TRANSACTION;
+    END TRY BEGIN CATCH IF XACT_STATE()<>0 ROLLBACK TRANSACTION; THROW; END CATCH;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_recall_arrival
+    @actor_user_id bigint,@arrival_public_id uniqueidentifier
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+    DECLARE @branch_id bigint,@business_date date;
+    SELECT @branch_id=qs.branch_id FROM dbo.reception_arrivals ra
+    JOIN dbo.queue_sessions qs ON qs.queue_session_id=ra.queue_session_id
+    WHERE ra.public_id=@arrival_public_id;
+    IF @branch_id IS NULL THROW 53810,N'Số tiếp đón không tồn tại.',1;
+    EXEC dbo.sp_assert_permission @actor_user_id,'QUEUE_MANAGE',@branch_id;
+    EXEC dbo.sp_get_branch_business_date @branch_id,NULL,@business_date OUTPUT;
+    BEGIN TRY
+      BEGIN TRANSACTION;
+      UPDATE ra WITH (UPDLOCK) SET called_at_utc=SYSUTCDATETIME(),call_count=call_count+1,
+          called_by_user_id=@actor_user_id
+      FROM dbo.reception_arrivals ra JOIN dbo.queue_sessions qs ON qs.queue_session_id=ra.queue_session_id
+      WHERE ra.public_id=@arrival_public_id AND ra.status='CALLED' AND qs.queue_date_local=@business_date;
+      IF @@ROWCOUNT<>1 THROW 53812,N'Chỉ gọi lại số đang được gọi trong ngày.',1;
+      EXEC dbo.sp_write_audit @actor_user_id,@branch_id,'RECEPTION_ARRIVAL_RECALLED',
+          'RECEPTION_ARRIVAL',@arrival_public_id;
+      COMMIT TRANSACTION;
+    END TRY BEGIN CATCH IF XACT_STATE()<>0 ROLLBACK TRANSACTION; THROW; END CATCH;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_defer_arrival
+    @actor_user_id bigint,@arrival_public_id uniqueidentifier
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+    DECLARE @branch_id bigint,@session_id bigint,@channel varchar(10),@business_date date;
+    SELECT @branch_id=qs.branch_id,@session_id=qs.queue_session_id,@channel=ra.arrival_channel
+    FROM dbo.reception_arrivals ra JOIN dbo.queue_sessions qs ON qs.queue_session_id=ra.queue_session_id
+    WHERE ra.public_id=@arrival_public_id;
+    IF @branch_id IS NULL THROW 53810,N'Số tiếp đón không tồn tại.',1;
+    EXEC dbo.sp_assert_permission @actor_user_id,'QUEUE_MANAGE',@branch_id;
+    EXEC dbo.sp_get_branch_business_date @branch_id,NULL,@business_date OUTPUT;
+    BEGIN TRY
+      BEGIN TRANSACTION;
+      DECLARE @lock_result int,@resource nvarchar(255)=CONCAT(N'arrival-call:',@branch_id,N':',@business_date,N':',@channel);
+      EXEC @lock_result=sys.sp_getapplock @Resource=@resource,@LockMode='Exclusive',
+          @LockOwner='Transaction',@LockTimeout=10000;
+      IF @lock_result<0 THROW 53816,N'Không thể khóa hàng chờ quầy.',1;
+      IF NOT EXISTS (SELECT 1 FROM dbo.reception_arrivals ra WITH (UPDLOCK,HOLDLOCK)
+          JOIN dbo.queue_sessions qs ON qs.queue_session_id=ra.queue_session_id
+          WHERE ra.public_id=@arrival_public_id AND ra.status='CALLED' AND qs.queue_date_local=@business_date)
+          THROW 53812,N'Chỉ chuyển số đang gọi xuống cuối hàng.',1;
+      DECLARE @next_order bigint;
+      SELECT @next_order=COALESCE(MAX(call_order),0)+1 FROM dbo.reception_arrivals WITH (UPDLOCK,HOLDLOCK)
+      WHERE queue_session_id=@session_id AND arrival_channel=@channel;
+      UPDATE dbo.reception_arrivals SET status='WAITING',call_order=@next_order
+      WHERE public_id=@arrival_public_id AND status='CALLED';
+      EXEC dbo.sp_write_audit @actor_user_id,@branch_id,'RECEPTION_ARRIVAL_DEFERRED',
+          'RECEPTION_ARRIVAL',@arrival_public_id;
+      COMMIT TRANSACTION;
+    END TRY BEGIN CATCH IF XACT_STATE()<>0 ROLLBACK TRANSACTION; THROW; END CATCH;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_cancel_arrival
+    @actor_user_id bigint,@arrival_public_id uniqueidentifier,@reason nvarchar(500)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+    IF LEN(LTRIM(RTRIM(COALESCE(@reason,N''))))<10 THROW 53810,N'Lý do hủy phải có ít nhất 10 ký tự.',1;
+    DECLARE @branch_id bigint=(SELECT qs.branch_id FROM dbo.reception_arrivals ra
+        JOIN dbo.queue_sessions qs ON qs.queue_session_id=ra.queue_session_id WHERE ra.public_id=@arrival_public_id);
+    IF @branch_id IS NULL THROW 53810,N'Số tiếp đón không tồn tại.',1;
+    EXEC dbo.sp_assert_permission @actor_user_id,'QUEUE_MANAGE',@branch_id;
+    BEGIN TRANSACTION;
+    UPDATE dbo.reception_arrivals WITH (UPDLOCK,HOLDLOCK) SET status='CANCELLED'
+    WHERE public_id=@arrival_public_id AND status IN ('WAITING','CALLED');
+    IF @@ROWCOUNT<>1 BEGIN ROLLBACK TRANSACTION; THROW 53812,N'Chỉ hủy được số chưa đăng ký khám.',1; END;
+    DECLARE @cancel_entity varchar(100)=CONVERT(varchar(36),@arrival_public_id),
+            @cancel_audit nvarchar(max)=CONCAT(N'{"reason":"',STRING_ESCAPE(@reason,'json'),N'"}');
+    EXEC dbo.sp_write_audit @actor_user_id,@branch_id,'RECEPTION_ARRIVAL_CANCELLED',
+        'RECEPTION_ARRIVAL',@cancel_entity,NULL,@cancel_audit;
+    COMMIT TRANSACTION;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_register_arrival
+    @actor_user_id bigint,
+    @arrival_public_id uniqueidentifier,
+    @patient_public_id uniqueidentifier,
+    @doctor_public_id uniqueidentifier=NULL,
+    @room_public_id uniqueidentifier=NULL,
+    @service_public_id uniqueidentifier=NULL,
+    @chief_complaint nvarchar(1000)=NULL,
+    @priority_level tinyint=0,
+    @payment_method varchar(20)='CASH',
+    @external_transaction_id nvarchar(150)=NULL,
+    @idempotency_key uniqueidentifier,
+    @encounter_public_id uniqueidentifier OUTPUT,
+    @queue_ticket_public_id uniqueidentifier OUTPUT,
+    @payment_public_id uniqueidentifier OUTPUT,
+    @display_number varchar(20) OUTPUT,
+    @payment_amount decimal(19,2) OUTPUT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+    IF @priority_level NOT BETWEEN 0 AND 9 OR @payment_method NOT IN ('CASH','CARD','BANK_TRANSFER','EWALLET','OTHER')
+        THROW 53810,N'Mức ưu tiên hoặc phương thức thu tiền không hợp lệ.',1;
+    IF @payment_method<>'CASH' AND NULLIF(LTRIM(RTRIM(@external_transaction_id)),N'') IS NULL
+        THROW 53810,N'Thu không dùng tiền mặt cần mã giao dịch.',1;
+    DECLARE @arrival_id bigint,@branch_id bigint,@appointment_id bigint,@arrival_patient_id bigint,
+            @patient_id bigint=(SELECT patient_id FROM dbo.patients WHERE public_id=@patient_public_id),
+            @doctor_id bigint=(SELECT doctor_id FROM dbo.doctors WHERE public_id=@doctor_public_id),
+            @room_id bigint=(SELECT room_id FROM dbo.rooms WHERE public_id=@room_public_id),
+            @service_id bigint=(SELECT service_id FROM dbo.services WHERE public_id=@service_public_id),
+            @encounter_id bigint,@ticket_id bigint,@payment_id bigint,@status varchar(20),
+            @identity_last4 varchar(4),@patient_last4 varchar(4),@old_key uniqueidentifier,@old_hash binary(32);
+    SELECT @arrival_id=ra.arrival_id,@branch_id=qs.branch_id
+    FROM dbo.reception_arrivals ra JOIN dbo.queue_sessions qs ON qs.queue_session_id=ra.queue_session_id
+    WHERE ra.public_id=@arrival_public_id;
+    IF @arrival_id IS NULL OR @patient_id IS NULL THROW 53810,N'Số tiếp đón hoặc hồ sơ bệnh nhân không tồn tại.',1;
+    EXEC dbo.sp_assert_permission @actor_user_id,'ENCOUNTERS_CREATE',@branch_id;
+    EXEC dbo.sp_assert_permission @actor_user_id,'QUEUE_MANAGE',@branch_id;
+    DECLARE @request_hash binary(32)=HASHBYTES('SHA2_256',CONCAT(@arrival_public_id,'|',@patient_public_id,'|',
+        COALESCE(CONVERT(varchar(36),@doctor_public_id),''),'|',COALESCE(CONVERT(varchar(36),@room_public_id),''),'|',
+        COALESCE(CONVERT(varchar(36),@service_public_id),''),'|',COALESCE(@chief_complaint,N''),'|',@priority_level,'|',
+        @payment_method,'|',COALESCE(@external_transaction_id,N'')));
+    BEGIN TRY
+      BEGIN TRANSACTION;
+      SELECT @status=status,@appointment_id=appointment_id,@arrival_patient_id=patient_id,
+             @identity_last4=identity_last4,@old_key=registration_key,@old_hash=registration_hash,
+             @encounter_id=encounter_id,@display_number=display_number
+      FROM dbo.reception_arrivals WITH (UPDLOCK,HOLDLOCK) WHERE arrival_id=@arrival_id;
+      IF @status='REGISTERED'
+      BEGIN
+          IF @old_key<>@idempotency_key OR @old_hash<>@request_hash
+              THROW 53814,N'Số này đã đăng ký với dữ liệu khác.',1;
+          SELECT @encounter_public_id=public_id FROM dbo.encounters WHERE encounter_id=@encounter_id;
+          SELECT @queue_ticket_public_id=public_id FROM dbo.queue_tickets WHERE encounter_id=@encounter_id;
+          SELECT @payment_id=payment_id FROM dbo.registration_prepayments WHERE arrival_id=@arrival_id;
+          SELECT @payment_public_id=public_id,@payment_amount=amount FROM dbo.payments WHERE payment_id=@payment_id;
+          IF @payment_id IS NULL SET @payment_amount=0;
+          COMMIT TRANSACTION; RETURN;
+      END;
+      IF @status<>'CALLED' THROW 53812,N'Chỉ đăng ký số đã được gọi đến quầy.',1;
+      SELECT @patient_last4=RIGHT(national_id_normalized,4)
+      FROM dbo.patients WITH (UPDLOCK,HOLDLOCK)
+      WHERE patient_id=@patient_id AND status='ACTIVE';
+      IF @@ROWCOUNT=0 THROW 53810,N'Hồ sơ bệnh nhân không còn hoạt động.',1;
+      IF @identity_last4 IS NOT NULL AND @patient_last4 IS NOT NULL AND @identity_last4<>@patient_last4
+          THROW 53813,N'Giấy tờ không khớp hồ sơ bệnh nhân.',1;
+      IF @appointment_id IS NOT NULL
+      BEGIN
+          IF @arrival_patient_id<>@patient_id THROW 53813,N'Bệnh nhân không khớp lịch online.',1;
+          EXEC dbo.sp_check_in_appointment @actor_user_id=@actor_user_id,@appointment_id=@appointment_id,
+              @priority_level=@priority_level,@idempotency_key=@idempotency_key,
+              @encounter_id=@encounter_id OUTPUT,@queue_ticket_id=@ticket_id OUTPUT,
+              @display_number=@display_number OUTPUT,@arrival_id=@arrival_id;
+      END
+      ELSE
+      BEGIN
+          IF @doctor_id IS NULL OR @room_id IS NULL OR @service_id IS NULL
+              THROW 53810,N'Khách trực tiếp cần dịch vụ, bác sĩ và phòng.',1;
+          EXEC dbo.sp_create_walk_in_encounter @actor_user_id=@actor_user_id,@branch_id=@branch_id,
+              @patient_id=@patient_id,@doctor_id=@doctor_id,@room_id=@room_id,@service_id=@service_id,
+              @chief_complaint=@chief_complaint,@priority_level=@priority_level,
+              @idempotency_key=@idempotency_key,@encounter_id=@encounter_id OUTPUT,
+              @queue_ticket_id=@ticket_id OUTPUT,@display_number=@display_number OUTPUT,@arrival_id=@arrival_id;
+      END;
+      SELECT TOP(1) @payment_amount=es.line_amount FROM dbo.encounter_services es
+      WHERE es.encounter_id=@encounter_id ORDER BY es.encounter_service_id;
+      IF @payment_amount IS NULL THROW 53818,N'Không tìm thấy phí khám ban đầu.',1;
+      IF @payment_amount>0
+      BEGIN
+          DECLARE @business_date date,@payment_number varchar(40);
+          EXEC dbo.sp_get_branch_business_date @branch_id,NULL,@business_date OUTPUT;
+          EXEC dbo.sp_next_document_number @branch_id,'PAYMENT',@business_date,'TT',@payment_number OUTPUT;
+          INSERT dbo.payments(payment_number,branch_id,patient_id,amount,payment_method,status,
+              external_transaction_id,idempotency_key,received_by_user_id,notes)
+          VALUES(@payment_number,@branch_id,@patient_id,@payment_amount,@payment_method,'SUCCEEDED',
+              @external_transaction_id,@idempotency_key,@actor_user_id,N'Thu phí khám tại quầy tiếp đón');
+          SET @payment_id=SCOPE_IDENTITY();
+          INSERT dbo.registration_prepayments(arrival_id,encounter_id,payment_id)
+          VALUES(@arrival_id,@encounter_id,@payment_id);
+          SELECT @payment_public_id=public_id FROM dbo.payments WHERE payment_id=@payment_id;
+          INSERT dbo.outbox_events(aggregate_type,aggregate_id,event_type,payload_json)
+          VALUES('PAYMENT',CONVERT(varchar(36),@payment_public_id),'REGISTRATION_PAYMENT_RECORDED',
+              CONCAT(N'{"paymentPublicId":"',CONVERT(varchar(36),@payment_public_id),
+                  N'","encounterPublicId":"',(SELECT CONVERT(varchar(36),public_id)
+                      FROM dbo.encounters WHERE encounter_id=@encounter_id),N'"}'));
+          DECLARE @payment_entity varchar(100)=CONVERT(varchar(36),@payment_public_id);
+          EXEC dbo.sp_write_audit @actor_user_id,@branch_id,'REGISTRATION_PAYMENT_RECORDED',
+              'PAYMENT',@payment_entity;
+      END;
+      UPDATE dbo.reception_arrivals SET patient_id=@patient_id,encounter_id=@encounter_id,
+          status='REGISTERED',registered_at_utc=SYSUTCDATETIME(),registration_key=@idempotency_key,
+          registration_hash=@request_hash WHERE arrival_id=@arrival_id;
+      SELECT @encounter_public_id=public_id FROM dbo.encounters WHERE encounter_id=@encounter_id;
+      SELECT @queue_ticket_public_id=public_id FROM dbo.queue_tickets WHERE queue_ticket_id=@ticket_id;
+      DECLARE @registered_entity varchar(100)=CONVERT(varchar(36),@arrival_public_id);
+      EXEC dbo.sp_write_audit @actor_user_id,@branch_id,'RECEPTION_ARRIVAL_REGISTERED',
+          'RECEPTION_ARRIVAL',@registered_entity;
+      COMMIT TRANSACTION;
+    END TRY BEGIN CATCH IF XACT_STATE()<>0 ROLLBACK TRANSACTION; THROW; END CATCH;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_refund_registration
+    @actor_user_id bigint,@arrival_public_id uniqueidentifier,
+    @amount decimal(19,2),@refund_method varchar(20),
+    @external_transaction_id nvarchar(150)=NULL,@reason nvarchar(500),
+    @idempotency_key uniqueidentifier,@refund_public_id uniqueidentifier OUTPUT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+    IF @amount<=0 OR LEN(LTRIM(RTRIM(COALESCE(@reason,N''))))<10
+        OR @refund_method NOT IN ('CASH','CARD','BANK_TRANSFER','EWALLET','OTHER')
+        OR (@refund_method<>'CASH' AND NULLIF(LTRIM(RTRIM(@external_transaction_id)),N'') IS NULL)
+        THROW 53810,N'Thông tin hoàn tiền không hợp lệ.',1;
+    DECLARE @prepayment_id bigint,@payment_id bigint,@branch_id bigint,@paid decimal(19,2),
+            @applied_invoice_id bigint;
+    SELECT @prepayment_id=rp.registration_prepayment_id,@payment_id=rp.payment_id,
+        @branch_id=p.branch_id,@paid=p.amount,@applied_invoice_id=rp.applied_invoice_id
+    FROM dbo.registration_prepayments rp JOIN dbo.reception_arrivals ra ON ra.arrival_id=rp.arrival_id
+    JOIN dbo.payments p ON p.payment_id=rp.payment_id WHERE ra.public_id=@arrival_public_id;
+    IF @prepayment_id IS NULL THROW 53810,N'Không có tiền khám đã thu cho số này.',1;
+    EXEC dbo.sp_assert_permission @actor_user_id,'PAYMENT_REFUND',@branch_id;
+    BEGIN TRY
+      BEGIN TRANSACTION;
+      IF EXISTS (SELECT 1 FROM dbo.payment_refunds WITH (UPDLOCK,HOLDLOCK)
+          WHERE idempotency_key=@idempotency_key AND
+            (payment_id<>@payment_id OR amount<>@amount OR refund_method<>@refund_method
+             OR COALESCE(external_transaction_id,N'')<>COALESCE(@external_transaction_id,N'')
+             OR reason<>@reason))
+          THROW 53814,N'Khóa hoàn tiền đã dùng với dữ liệu khác.',1;
+      SELECT @refund_public_id=public_id FROM dbo.payment_refunds WITH (UPDLOCK,HOLDLOCK)
+      WHERE idempotency_key=@idempotency_key;
+      IF @refund_public_id IS NOT NULL BEGIN COMMIT TRANSACTION; RETURN; END;
+      SELECT @applied_invoice_id=applied_invoice_id FROM dbo.registration_prepayments WITH (UPDLOCK,HOLDLOCK)
+      WHERE registration_prepayment_id=@prepayment_id;
+      IF @applied_invoice_id IS NOT NULL THROW 53819,N'Tiền đã vào hóa đơn; hoàn tại quầy thu ngân.',1;
+      DECLARE @refunded decimal(19,2);
+      SELECT @refunded=COALESCE(SUM(pr.amount),0) FROM dbo.registration_refunds rr
+      JOIN dbo.payment_refunds pr ON pr.payment_refund_id=rr.payment_refund_id AND pr.status='SUCCEEDED'
+      WHERE rr.registration_prepayment_id=@prepayment_id;
+      IF @amount>@paid-@refunded THROW 53820,N'Số tiền hoàn vượt khoản đã thu.',1;
+      DECLARE @business_date date,@refund_number varchar(40),@refund_id bigint;
+      EXEC dbo.sp_get_branch_business_date @branch_id,NULL,@business_date OUTPUT;
+      EXEC dbo.sp_next_document_number @branch_id,'REFUND',@business_date,'HT',@refund_number OUTPUT;
+      INSERT dbo.payment_refunds(refund_number,payment_id,amount,refund_method,status,
+          external_transaction_id,idempotency_key,reason,refunded_by_user_id)
+      VALUES(@refund_number,@payment_id,@amount,@refund_method,'SUCCEEDED',
+          @external_transaction_id,@idempotency_key,@reason,@actor_user_id);
+      SET @refund_id=SCOPE_IDENTITY();
+      INSERT dbo.registration_refunds(registration_prepayment_id,payment_refund_id)
+      VALUES(@prepayment_id,@refund_id);
+      SELECT @refund_public_id=public_id FROM dbo.payment_refunds WHERE payment_refund_id=@refund_id;
+      DECLARE @refund_entity varchar(100)=CONVERT(varchar(36),@refund_public_id),
+              @audit_json nvarchar(max)=CONCAT(N'{"amount":"',CONVERT(varchar(30),@amount),
+                  N'","reason":"',STRING_ESCAPE(@reason,'json'),N'"}');
+      EXEC dbo.sp_write_audit @actor_user_id,@branch_id,'REGISTRATION_PAYMENT_REFUNDED',
+          'PAYMENT_REFUND',@refund_entity,NULL,@audit_json;
+      COMMIT TRANSACTION;
+    END TRY BEGIN CATCH IF XACT_STATE()<>0 ROLLBACK TRANSACTION; THROW; END CATCH;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_list_service_prepayments
+    @actor_user_id bigint,@branch_public_id uniqueidentifier
+AS
+BEGIN
+    SET NOCOUNT ON;
+    DECLARE @branch_id bigint=(SELECT branch_id FROM dbo.branches WHERE public_id=@branch_public_id AND is_active=1);
+    IF @branch_id IS NULL THROW 53810,N'Chi nhánh không tồn tại.',1;
+    EXEC dbo.sp_assert_permission @actor_user_id,'QUEUE_MANAGE',@branch_id;
+    SELECT TOP (200) CONVERT(varchar(36),es.public_id) AS publicId,
+           CONVERT(varchar(36),e.public_id) AS encounterPublicId,e.encounter_code AS encounterCode,
+           p.full_name AS patientName,p.patient_code AS patientCode,
+           es.service_name_snapshot AS serviceName,es.service_code_snapshot AS serviceCode,
+           CONVERT(varchar(30),es.line_amount) AS amount,es.status,
+           q.display_number AS displayNumber,d_emp.full_name AS doctorName,
+           pay.payment_number AS paymentNumber,pay.paid_at_utc AS paidAtUtc
+    FROM dbo.encounter_services es
+    JOIN dbo.encounters e ON e.encounter_id=es.encounter_id
+    JOIN dbo.patients p ON p.patient_id=e.patient_id
+    JOIN dbo.doctors d ON d.doctor_id=e.attending_doctor_id
+    JOIN dbo.employees d_emp ON d_emp.employee_id=d.employee_id
+    LEFT JOIN dbo.queue_tickets q ON q.encounter_id=e.encounter_id
+    LEFT JOIN dbo.encounter_service_prepayments esp ON esp.encounter_service_id=es.encounter_service_id
+    LEFT JOIN dbo.payments pay ON pay.payment_id=esp.payment_id AND pay.status='SUCCEEDED'
+    WHERE e.branch_id=@branch_id AND e.status IN ('IN_PROGRESS','COMPLETED','SIGNED') AND es.requires_prepayment=1
+      AND es.status IN ('ORDERED','IN_PROGRESS','COMPLETED')
+    ORDER BY CASE WHEN pay.payment_id IS NULL THEN 0 ELSE 1 END,es.ordered_at_utc DESC;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_record_service_prepayment
+    @actor_user_id bigint,@encounter_service_public_id uniqueidentifier,
+    @payment_method varchar(20),@external_transaction_id nvarchar(150)=NULL,
+    @idempotency_key uniqueidentifier,@payment_public_id uniqueidentifier OUTPUT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+    IF @payment_method NOT IN ('CASH','CARD','BANK_TRANSFER','EWALLET','OTHER')
+      OR (@payment_method<>'CASH' AND NULLIF(TRIM(@external_transaction_id),N'') IS NULL)
+        THROW 53810,N'Phương thức thanh toán không hợp lệ.',1;
+    DECLARE @branch_id bigint,@patient_id bigint,@service_id bigint,@encounter_status varchar(20),
+            @service_status varchar(20),@amount decimal(19,2),@requires_prepayment bit;
+    SELECT @service_id=es.encounter_service_id,@branch_id=e.branch_id,@patient_id=e.patient_id,
+           @encounter_status=e.status,@service_status=es.status,@amount=es.line_amount,
+           @requires_prepayment=es.requires_prepayment
+    FROM dbo.encounter_services es JOIN dbo.encounters e ON e.encounter_id=es.encounter_id
+    WHERE es.public_id=@encounter_service_public_id;
+    IF @service_id IS NULL THROW 53803,N'Chỉ định không tồn tại.',1;
+    EXEC dbo.sp_assert_permission @actor_user_id,'QUEUE_MANAGE',@branch_id;
+    BEGIN TRY
+      BEGIN TRANSACTION;
+      SELECT @service_status=es.status,@amount=es.line_amount,@requires_prepayment=es.requires_prepayment,
+             @encounter_status=e.status
+      FROM dbo.encounter_services es WITH (UPDLOCK,HOLDLOCK)
+      JOIN dbo.encounters e WITH (UPDLOCK,HOLDLOCK) ON e.encounter_id=es.encounter_id
+      WHERE es.encounter_service_id=@service_id;
+      SELECT @payment_public_id=p.public_id
+      FROM dbo.encounter_service_prepayments esp WITH (UPDLOCK,HOLDLOCK)
+      JOIN dbo.payments p ON p.payment_id=esp.payment_id
+      WHERE esp.encounter_service_id=@service_id AND p.idempotency_key=@idempotency_key
+        AND p.payment_method=@payment_method
+        AND COALESCE(p.external_transaction_id,N'')=COALESCE(@external_transaction_id,N'');
+      IF @payment_public_id IS NOT NULL BEGIN COMMIT TRANSACTION; RETURN; END;
+      IF EXISTS (SELECT 1 FROM dbo.encounter_service_prepayments WHERE encounter_service_id=@service_id)
+          THROW 53822,N'Chỉ định này đã được thu tiền.',1;
+      IF @encounter_status<>'IN_PROGRESS' OR @service_status NOT IN ('ORDERED','IN_PROGRESS')
+        OR @requires_prepayment<>1 OR @amount<=0
+          THROW 53823,N'Chỉ định không còn ở trạng thái chờ thu.',1;
+      DECLARE @business_date date,@payment_number varchar(40);
+      EXEC dbo.sp_get_branch_business_date @branch_id,NULL,@business_date OUTPUT;
+      EXEC dbo.sp_next_document_number @branch_id,'PAYMENT',@business_date,'TT',@payment_number OUTPUT;
+      INSERT dbo.payments(payment_number,branch_id,patient_id,amount,payment_method,status,
+          external_transaction_id,idempotency_key,received_by_user_id,notes)
+      VALUES(@payment_number,@branch_id,@patient_id,@amount,@payment_method,'SUCCEEDED',
+          @external_transaction_id,@idempotency_key,@actor_user_id,N'Thu tiền dịch vụ chỉ định trong lượt khám');
+      DECLARE @payment_id bigint=SCOPE_IDENTITY();
+      INSERT dbo.encounter_service_prepayments(encounter_service_id,payment_id) VALUES(@service_id,@payment_id);
+      SELECT @payment_public_id=public_id FROM dbo.payments WHERE payment_id=@payment_id;
+      EXEC dbo.sp_write_audit @actor_user_id,@branch_id,'SERVICE_PREPAYMENT_RECORDED',
+          'PAYMENT',@payment_public_id;
+      COMMIT TRANSACTION;
+    END TRY BEGIN CATCH IF XACT_STATE()<>0 ROLLBACK TRANSACTION; THROW; END CATCH;
+END;
+GO
+
+/*=============================================================================
   19. DATABASE ROLES VÀ QUYỀN TỐI THIỂU
 
   Ví dụ sau khi DBA tạo login/user cho backend:
@@ -15073,7 +16772,10 @@ REVOKE EXECUTE ON OBJECT::dbo.sp_cancel_appointment FROM clinic_api_executor;
 REVOKE EXECUTE ON OBJECT::dbo.sp_reschedule_appointment FROM clinic_api_executor;
 REVOKE EXECUTE ON OBJECT::dbo.sp_mark_appointment_no_show FROM clinic_api_executor;
 GRANT EXECUTE ON OBJECT::dbo.sp_clinic_get_scheduling TO clinic_api_executor;
+GRANT EXECUTE ON OBJECT::dbo.sp_clinic_list_schedule_slots_by_date TO clinic_api_executor;
 GRANT EXECUTE ON OBJECT::dbo.sp_clinic_create_working_schedule TO clinic_api_executor;
+GRANT EXECUTE ON OBJECT::dbo.sp_clinic_update_working_schedule TO clinic_api_executor;
+GRANT EXECUTE ON OBJECT::dbo.sp_clinic_delete_working_schedule TO clinic_api_executor;
 GRANT EXECUTE ON OBJECT::dbo.sp_clinic_list_my_working_schedules TO clinic_api_executor;
 GRANT EXECUTE ON OBJECT::dbo.sp_clinic_decide_working_schedule TO clinic_api_executor;
 GRANT EXECUTE ON OBJECT::dbo.sp_clinic_publish_working_schedule TO clinic_api_executor;
@@ -15095,11 +16797,27 @@ REVOKE EXECUTE ON OBJECT::dbo.sp_create_walk_in_encounter FROM clinic_api_execut
 REVOKE EXECUTE ON OBJECT::dbo.sp_call_next_queue_ticket FROM clinic_api_executor;
 GRANT EXECUTE ON OBJECT::dbo.sp_clinic_reception_branches TO clinic_api_executor;
 GRANT EXECUTE ON OBJECT::dbo.sp_clinic_get_reception TO clinic_api_executor;
+GRANT EXECUTE ON OBJECT::dbo.sp_clinic_list_service_prepayments TO clinic_api_executor;
+GRANT EXECUTE ON OBJECT::dbo.sp_clinic_record_service_prepayment TO clinic_api_executor;
+GRANT EXECUTE ON OBJECT::dbo.sp_clinic_issue_arrival TO clinic_api_executor;
+GRANT EXECUTE ON OBJECT::dbo.sp_clinic_get_arrivals TO clinic_api_executor;
+GRANT EXECUTE ON OBJECT::dbo.sp_clinic_call_next_arrival TO clinic_api_executor;
+GRANT EXECUTE ON OBJECT::dbo.sp_clinic_cancel_arrival TO clinic_api_executor;
+GRANT EXECUTE ON OBJECT::dbo.sp_clinic_register_arrival TO clinic_api_executor;
+GRANT EXECUTE ON OBJECT::dbo.sp_clinic_refund_registration TO clinic_api_executor;
+GRANT EXECUTE ON OBJECT::dbo.sp_clinic_public_queue_board TO clinic_api_executor;
+GRANT EXECUTE ON OBJECT::dbo.sp_clinic_audit_branches TO clinic_api_executor;
+GRANT EXECUTE ON OBJECT::dbo.sp_clinic_list_audit_events TO clinic_api_executor;
+GRANT EXECUTE ON OBJECT::dbo.sp_clinic_delivery_workspace TO clinic_api_executor;
+GRANT EXECUTE ON OBJECT::dbo.sp_clinic_retry_outbox_event TO clinic_api_executor;
+GRANT EXECUTE ON OBJECT::dbo.sp_clinic_retry_notification TO clinic_api_executor;
+GRANT EXECUTE ON OBJECT::dbo.sp_clinic_resolve_notification TO clinic_api_executor;
 GRANT EXECUTE ON OBJECT::dbo.sp_clinic_search_reception_patients TO clinic_api_executor;
 GRANT EXECUTE ON OBJECT::dbo.sp_clinic_check_in_appointment TO clinic_api_executor;
 GRANT EXECUTE ON OBJECT::dbo.sp_clinic_create_walk_in_encounter TO clinic_api_executor;
 GRANT EXECUTE ON OBJECT::dbo.sp_clinic_call_next_queue_ticket TO clinic_api_executor;
 GRANT EXECUTE ON OBJECT::dbo.sp_clinic_change_queue_ticket_status TO clinic_api_executor;
+GRANT EXECUTE ON OBJECT::dbo.sp_clinic_change_queue_session_status TO clinic_api_executor;
 REVOKE EXECUTE ON OBJECT::dbo.sp_start_encounter FROM clinic_api_executor;
 REVOKE EXECUTE ON OBJECT::dbo.sp_update_encounter_clinical_notes FROM clinic_api_executor;
 REVOKE EXECUTE ON OBJECT::dbo.sp_add_vital_signs FROM clinic_api_executor;
@@ -15114,6 +16832,8 @@ REVOKE EXECUTE ON OBJECT::dbo.sp_add_encounter_amendment FROM clinic_api_executo
 GRANT EXECUTE ON OBJECT::dbo.sp_clinic_clinical_branches TO clinic_api_executor;
 GRANT EXECUTE ON OBJECT::dbo.sp_clinic_list_encounters TO clinic_api_executor;
 GRANT EXECUTE ON OBJECT::dbo.sp_clinic_get_encounter TO clinic_api_executor;
+GRANT EXECUTE ON OBJECT::dbo.sp_clinic_doctor_queue_action TO clinic_api_executor;
+GRANT EXECUTE ON OBJECT::dbo.sp_clinic_preview_doctor_next_queue_ticket TO clinic_api_executor;
 GRANT EXECUTE ON OBJECT::dbo.sp_clinic_start_encounter TO clinic_api_executor;
 GRANT EXECUTE ON OBJECT::dbo.sp_clinic_update_encounter_clinical_notes TO clinic_api_executor;
 GRANT EXECUTE ON OBJECT::dbo.sp_clinic_add_vital_signs TO clinic_api_executor;

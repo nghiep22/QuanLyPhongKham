@@ -31,7 +31,8 @@ describe('delivery adapters', () => {
     await createWebhookOutboxPublisher(options).publish(event);
 
     const request = fetchMock.mock.calls[0]![1] as RequestInit;
-    expect(request.headers).toEqual(expect.objectContaining({ authorization: 'Bearer test-token' }));
+    expect(request.headers).toEqual(expect.objectContaining({ authorization: 'Bearer test-token',
+      'idempotency-key': event.eventId }));
     expect(JSON.parse(String(request.body))).toEqual(expect.objectContaining({
       eventId: event.eventId,
       eventType: event.eventType,
@@ -51,7 +52,9 @@ describe('delivery adapters', () => {
 
     await createWebhookNotificationProvider(options).send(notification);
 
-    const body = JSON.parse(String((fetchMock.mock.calls[0]![1] as RequestInit).body));
+    const webhookRequest = fetchMock.mock.calls[0]![1] as RequestInit;
+    const body = JSON.parse(String(webhookRequest.body));
+    expect(webhookRequest.headers).toEqual(expect.objectContaining({ 'idempotency-key': notification.notificationId }));
     expect(body).toEqual(expect.objectContaining({
       id: notification.notificationId,
       recipient: notification.recipient,

@@ -15,11 +15,16 @@ export type AdminAccess = {
   canManageAppointments: boolean
   canManageSchedules: boolean
   canManageReception: boolean
+  canManageQueueSession: boolean
   canCancelEncounters: boolean
   canUseClinical: boolean
   canUsePharmacy: boolean
   canUseBilling: boolean
   canViewReports: boolean
+  canViewAudit: boolean
+  canViewDelivery: boolean
+  canRetryDelivery: boolean
+  canResolveDelivery: boolean
 }
 
 export function getAdminAccess(user: AuthenticatedUser | null): AdminAccess {
@@ -28,6 +33,8 @@ export function getAdminAccess(user: AuthenticatedUser | null): AdminAccess {
   const hasAny = (...required: string[]) => required.some((permission) => permissions.has(permission))
   const adminOr = (...required: string[]) => isAdmin || hasAny(...required)
   const hasDoctorAssignment = Boolean(user?.roles.some((role) => role.code === 'DOCTOR' && role.branchId !== null))
+  const doctorOnly = Boolean(user?.roles.some((role) => role.code === 'DOCTOR'))
+    && !user?.roles.some((role) => ['ADMIN', 'MANAGER', 'RECEPTIONIST', 'NURSE'].includes(role.code))
 
   return {
     isAdmin,
@@ -37,12 +44,17 @@ export function getAdminAccess(user: AuthenticatedUser | null): AdminAccess {
     canManagePatients: adminOr('PATIENTS_MANAGE'),
     canManageAppointments: adminOr('APPOINTMENTS_MANAGE'),
     canManageSchedules: adminOr('SCHEDULES_MANAGE'),
-    canManageReception: adminOr('QUEUE_MANAGE', 'ENCOUNTERS_CREATE'),
+    canManageReception: !doctorOnly && adminOr('QUEUE_MANAGE', 'ENCOUNTERS_CREATE'),
+    canManageQueueSession: adminOr('QUEUE_SESSION_MANAGE'),
     canCancelEncounters: adminOr('ENCOUNTERS_CREATE'),
     canUseClinical: hasDoctorAssignment && hasAny('ENCOUNTERS_CLINICAL'),
     canUsePharmacy: hasAny('PRESCRIPTIONS_WRITE', 'PHARMACY_DISPENSE', 'INVENTORY_MANAGE'),
     canUseBilling: adminOr('BILLING_MANAGE', 'PAYMENT_COLLECT', 'PAYMENT_REFUND'),
     canViewReports: adminOr('REPORTS_VIEW'),
+    canViewAudit: adminOr('AUDIT_VIEW'),
+    canViewDelivery: adminOr('DELIVERY_VIEW'),
+    canRetryDelivery: adminOr('DELIVERY_RETRY'),
+    canResolveDelivery: adminOr('DELIVERY_RESOLVE'),
   }
 }
 
@@ -62,6 +74,8 @@ export function canOpenAdminPath(user: AuthenticatedUser | null, path: string): 
     case '/pharmacy': return access.canUsePharmacy
     case '/billing': return access.canUseBilling
     case '/reports': return access.canViewReports
+    case '/audit': return access.canViewAudit
+    case '/delivery': return access.canViewDelivery
     default: return true
   }
 }

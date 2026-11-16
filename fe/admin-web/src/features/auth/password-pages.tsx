@@ -6,6 +6,7 @@ import { Link, Navigate, useNavigate } from 'react-router-dom'
 import { z } from 'zod'
 import { apiClient } from '../../shared/api/client'
 import { useAuth } from './auth-context'
+import { PasswordInput } from './password-input'
 
 const strongPassword = z.string()
   .min(12, 'Mật khẩu phải có ít nhất 12 ký tự.')
@@ -41,11 +42,11 @@ function PasswordFields({ register, errors }: {
 }) {
   return <>
     <label>Mật khẩu mới
-      <input type="password" autoComplete="new-password" {...register('newPassword')} />
+      <PasswordInput autoComplete="new-password" {...register('newPassword')} />
       {errors.newPassword && <span className="field-error">{errors.newPassword.message}</span>}
     </label>
     <label>Xác nhận mật khẩu mới
-      <input type="password" autoComplete="new-password" {...register('confirmPassword')} />
+      <PasswordInput autoComplete="new-password" {...register('confirmPassword')} />
       {errors.confirmPassword && <span className="field-error">{errors.confirmPassword.message}</span>}
     </label>
   </>
@@ -157,7 +158,7 @@ export function ChangePasswordPage() {
     <p>Sau khi đổi thành công, mọi thiết bị sẽ bị đăng xuất và bạn cần đăng nhập lại.</p>
     <form onSubmit={submit} noValidate>
       <label>Mật khẩu hiện tại
-        <input type="password" autoComplete="current-password" {...form.register('currentPassword')} />
+        <PasswordInput autoComplete="current-password" {...form.register('currentPassword')} />
         {form.formState.errors.currentPassword && <span className="field-error">{form.formState.errors.currentPassword.message}</span>}
       </label>
       <PasswordFields register={form.register} errors={form.formState.errors} />

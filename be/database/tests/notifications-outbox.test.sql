@@ -147,6 +147,19 @@ BEGIN TRY
       AND status='FAILED' AND retry_count=2 AND dead_lettered_at_utc IS NOT NULL AND locked_by IS NULL)
       THROW 56011,N'Notification không vào dead-letter sau max attempts.',1;
 
+    INSERT dbo.user_roles(user_id,role_id,branch_id,granted_by_user_id)
+    SELECT @user_id,role_id,NULL,@user_id FROM dbo.roles WHERE role_code='ADMIN';
+    EXEC sys.sp_set_session_context @key=N'actor_user_id',@value=@user_id;
+    EXEC dbo.sp_clinic_retry_notification @actor_user_id=@user_id,
+      @notification_id=@notification_id,@reason=N'Đã xác minh nhà cung cấp chưa gửi thông báo';
+    EXEC sys.sp_set_session_context @key=N'actor_user_id',@value=NULL;
+    IF NOT EXISTS(SELECT 1 FROM dbo.notifications WHERE public_id=@notification_id
+      AND status='PENDING' AND retry_count=0 AND dead_lettered_at_utc IS NULL AND last_error IS NULL)
+      THROW 56014,N'Không đưa được notification phù hợp vào hàng chờ.',1;
+    IF NOT EXISTS(SELECT 1 FROM dbo.audit_logs WHERE action_code='NOTIFICATION_RETRIED'
+      AND entity_id=CONVERT(varchar(36),@notification_id) AND actor_user_id=@user_id)
+      THROW 56015,N'Gửi lại notification chưa ghi audit.',1;
+
     DECLARE @retry_event uniqueidentifier=NEWID();
     INSERT dbo.outbox_events(event_id,aggregate_type,aggregate_id,event_type,payload_json,schema_version,
       producer,correlation_id,dedupe_key,next_attempt_at_utc)
@@ -177,5 +190,6 @@ END TRY
 BEGIN CATCH
     IF USER_NAME()=N'clinic_job_regression_user' REVERT;
     IF XACT_STATE()<>0 ROLLBACK TRANSACTION;
+    EXEC sys.sp_set_session_context @key=N'actor_user_id',@value=NULL;
     THROW;
 END CATCH;

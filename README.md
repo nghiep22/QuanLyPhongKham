@@ -65,6 +65,20 @@ cục đang hoạt động để cấp quyền. Mật khẩu chung mặc định
 có thể truyền mật khẩu khác qua biến `DEMO_ACCOUNT_PASSWORD`. Script chỉ chạy ở
 development, có thể chạy lại mà không tạo trùng và không ghi đè tài khoản đã có.
 
+Hai tài khoản bác sĩ mẫu dùng để thử ca X-quang và xét nghiệm (`d26.doctor.08`,
+`d26.doctor.30`) ban đầu không có mật khẩu đăng nhập được công bố. Chỉ trên
+database development, cấp mật khẩu thử nghiệm cho đúng hai tài khoản này bằng:
+
+```powershell
+npm run enable:showcase-doctor-logins -w @clinic/auth-service
+```
+
+Mật khẩu mặc định là `ClinicDemo@2026!`; có thể thay bằng `DEMO_ACCOUNT_PASSWORD`.
+
+Kịch bản dữ liệu lịch khám 13–19/10/2026 cho `admin.demo`, `doctor.demo`,
+`receptionist.demo` và `patient.demo`: xem
+[hướng dẫn ca, slot, đặt lịch online/tại quầy và khám bệnh](be/database/seeds/DEMO_APPOINTMENT_WEEK_2026-10-13.md).
+
 ## Chạy dự án
 
 ```powershell
@@ -197,6 +211,15 @@ consumer outbox phải dedupe theo `eventId`. Chế độ `console` chỉ dùng 
 và không ghi payload/người nhận vào log. Production bắt buộc cấu hình hai webhook
 HTTPS có bearer token và login SQL riêng chỉ thuộc `clinic_job_executor`:
 
+Webhook nhận thêm header `Idempotency-Key`: `eventId` cho outbox và mã thông báo
+cho notification. Bên nhận cần dùng khóa này để chống gửi trùng khi worker tự
+thử lại hoặc Admin đưa dead-letter vào hàng chờ. Trong **Xử lý nền**, Admin có
+thể xem tác vụ lỗi và gửi lại sau khi đối chiếu với bên nhận; thông báo về lịch
+hẹn cũ, quá giờ hoặc đã đổi địa chỉ nhận sẽ bị từ chối khi gửi lại. Mỗi lần gửi
+lại cần lý do và được ghi audit. Admin cũng có thể đóng thông báo dead-letter
+sau khi đối chiếu và xác nhận không cần gửi lại; thao tác này không gọi webhook,
+giữ số lần thử cũ và được ghi audit riêng.
+
 ```dotenv
 SQL_TRUSTED_CONNECTION=false
 SQL_WORKER_USER=clinic_job_user
@@ -209,24 +232,41 @@ NOTIFICATION_WEBHOOK_URL=https://notification.example.com/deliver
 NOTIFICATION_WEBHOOK_BEARER_TOKEN=replace-with-a-long-random-secret
 ```
 
-Lễ tân/Điều dưỡng có permission phù hợp mở **Tiếp nhận** để check-in lịch
-`CONFIRMED`, tìm bệnh nhân walk-in, chọn dịch vụ/bác sĩ/phòng, cấp số và gọi người
-kế tiếp. Check-in/walk-in yêu cầu idempotency key và tạo Encounter + dịch vụ ban
-đầu + QueueTicket trong một transaction. Walk-in chỉ được nhận khi còn slot đúng
-bác sĩ, phòng, dịch vụ và bắt đầu trong ngưỡng chờ của chi nhánh (mặc định 45
+Tại **Tiếp nhận**, cả khách đã đặt online và khách đến trực tiếp đều trình CCCD
+(hoặc giấy tờ tùy thân phù hợp). Nhân viên đối chiếu giấy tờ, chọn lịch `CONFIRMED`
+hoặc nhập tên khách trực tiếp, rồi **phát và in số đến quầy**. Quầy trực tiếp dùng dãy
+`D0001…`, quầy đặt online dùng dãy `H0001…`; mỗi quầy gọi theo thứ tự riêng. Lượt
+vắng mặt có thể được gọi lại hoặc đưa xuống cuối hàng của chính quầy đó. Mã lịch
+online chỉ giữ khung giờ, không phải số gọi. Màn hình gọi số đầu tiên mời khách đến
+quầy làm hồ sơ. Lễ tân tìm/tạo hồ sơ và chọn dịch vụ cho khách trực tiếp; hệ thống
+xếp phòng cùng nhân sự theo ô giờ phù hợp đang còn chỗ,
+thu phí khám ban đầu và in phiếu khám. Số trên phiếu khám giữ nguyên số đã phát;
+màn hình tiếp tục gọi chính số đó vào phòng khi đến lượt bác sĩ. Giao dịch đăng ký
+tạo Encounter + dịch vụ ban đầu + QueueTicket + khoản thu trong một transaction,
+có idempotency key. Phí đã thu được đối trừ tự động khi phát hành hóa đơn cuối lượt.
+Hủy lượt đã thu phí cần hoàn khoản thu trước. Khách online đến ngoài cửa sổ check-in
+được hướng dẫn xử lý ngoại lệ tại quầy, không phát số không thể đăng ký.
+
+Walk-in chỉ được nhận khi còn slot đúng
+nhân sự, loại phòng, dịch vụ và bắt đầu trong ngưỡng chờ của chi nhánh (mặc định 45
 phút, chỉnh tại **Danh mục → Chi nhánh**); lượt này giữ slot nhưng không tạo
 appointment giả. Online, điện thoại và tại quầy cùng dùng số slot còn lại.
-Dịch vụ dài hơn slot không hiển thị để đặt. Quầy chỉ cho chọn bác sĩ/phòng còn
-ô giờ và hiển thị giờ khám gần nhất; khi xác nhận, SQL kiểm tra lại sức chứa.
+Dịch vụ dài hơn slot không hiển thị để đặt. Tại quầy, nhân viên chọn dịch vụ,
+xem phòng và giờ được xếp; khi xác nhận, SQL kiểm tra lại sức chứa và loại phòng.
+Đặt online chọn chi nhánh, dịch vụ, ngày và giờ; chọn bác sĩ là bộ lọc tùy chọn
+chỉ với dịch vụ khám. Với X-quang, xét nghiệm và thủ thuật, lịch hiển thị phòng
+chuyên môn phù hợp. Lịch online vẫn gắn nhân sự phụ trách ở phía hệ thống.
 Cửa sổ check-in lấy từ cấu hình chi
-nhánh; số tăng đơn điệu theo ngày, còn call-next theo mức ưu tiên, lịch đã đến giờ
-và giờ dự kiến của walk-in; số chỉ được gọi sớm tối đa 10 phút. Call-next
+nhánh; số đến quầy tăng đơn điệu theo ngày trong từng dãy. Khi bệnh nhân đã check-in,
+quầy có thể gọi số vào phòng ngay theo mức ưu tiên, loại lịch và thứ tự hàng đợi. Call-next
 khóa ticket để hai quầy không gọi cùng một bệnh nhân. Ngay trên bảng hàng đợi,
 nhân viên có thể bỏ qua số đã gọi và gọi lại số đã bỏ qua; mỗi bước cần lý do
 và được ghi audit. Nhân viên cũng có thể hủy lượt đang chờ/đang khám với lý do
 bắt buộc, kể cả khi số đã bỏ qua; hệ thống đóng
 đồng bộ ticket, dịch vụ và chứng từ nháp nhưng chặn hủy khi còn thuốc đã cấp chưa
 đảo hoặc đã phát sinh thanh toán.
+Phòng có `capacity` lớn hơn 1 có thể xếp nhiều bác sĩ cùng giờ và phục vụ đồng
+thời tối đa bằng sức chứa đã cấu hình.
 
 Bác sĩ được phân công mở **Khám bệnh** sau khi số đã được gọi để bắt đầu lượt.
 Người có `ENCOUNTERS_QUEUE_BYPASS` thấy hành động ngoại lệ cho ticket còn

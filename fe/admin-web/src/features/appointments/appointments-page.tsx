@@ -1,24 +1,22 @@
 import { ApiClientError } from '@clinic/generated-api-client'
-import type { Appointment, AppointmentStatus, AvailabilitySlot, PatientSummary, PublicService } from '@clinic/generated-api-types'
+import type { Appointment, AppointmentStatus, AvailabilitySlot } from '@clinic/generated-api-types'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { apiClient } from '../../shared/api/client'
 import { clearPendingOperation, executeIdempotent, hasPendingOperation, verifyPendingOperation } from '../../shared/api/idempotent-operation'
 import { appointmentPrintDocument, openPrintDocument } from '../../shared/printing'
+import { CollapsiblePanel } from '../../shared/ui/collapsible-panel'
+import { workflowUrl } from '../../shared/workflow-url'
+import { getAdminAccess } from '../auth/admin-access'
 import { useAuth } from '../auth/auth-context'
 import { canMarkAppointmentNoShow } from './appointment-actions'
+import { CounterBooking } from './counter-booking'
 
 const statuses: Array<['' | AppointmentStatus, string]> = [['', 'Tất cả'], ['PENDING', 'Chờ xác nhận'],
   ['CONFIRMED', 'Đã xác nhận'], ['CHECKED_IN', 'Đã check-in'], ['IN_PROGRESS', 'Đang khám'],
   ['COMPLETED', 'Hoàn tất'], ['CANCELLED', 'Đã hủy'], ['NO_SHOW', 'Không đến'], ['EXPIRED', 'Hết giữ chỗ']]
 const today = () => { const value = new Date(); return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}` }
-function idempotencyKey() {
-  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID()
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (character) => {
-    const random = Math.floor(Math.random() * 16)
-    return (character === 'x' ? random : (random % 4) + 8).toString(16)
-  })
-}
 function message(error: unknown) {
   if (!(error instanceof ApiClientError)) return error instanceof Error ? error.message : 'Không thể kết nối hệ thống.'
   if (error.code === 'SLOT_CONFLICT') return 'Khung giờ vừa được đặt hoặc xung đột lịch bệnh nhân.'
@@ -29,13 +27,24 @@ function message(error: unknown) {
 }
 
 export function AppointmentsPage() {
+  const { user } = useAuth()
+  const { canManagePatients, canManageReception, canUseClinical } = getAdminAccess(user)
+  const doctorOnly = Boolean(user?.roles.some((role) => role.code === 'DOCTOR')) && !canManageReception
+  const [params] = useSearchParams()
   const client = useQueryClient()
   const [now, setNow] = useState(0)
-  const references = useQuery({ queryKey: ['patient-reference'], queryFn: () => apiClient.patients.references() })
-  const [branchId, setBranchId] = useState(''); const [date, setDate] = useState(today())
-  const [dateRevision, setDateRevision] = useState(0)
+  const branches = useQuery({ queryKey: ['appointment-branches', user?.publicId, canManagePatients, canUseClinical], queryFn: async () => {
+    if (canManagePatients) return (await apiClient.patients.references()).data.branches
+    if (canUseClinical) return (await apiClient.clinical.branches()).data
+    return (await apiClient.reception.branches()).data
+  } })
+  const [branchId, setBranchId] = useState(params.get('branchId') ?? '')
+  const [date, setDate] = useState(params.get('serviceDate') ?? today())
   const [status, setStatus] = useState<'' | AppointmentStatus>(''); const [query, setQuery] = useState('')
-  const selectedBranchId = branchId || references.data?.data.branches[0]?.publicId || ''
+  const selectedBranchId = branches.data?.some((branch) => branch.publicId === branchId)
+    ? branchId : branches.data?.[0]?.publicId || ''
+  const initialPatientId = (!params.get('branchId') || params.get('branchId') === selectedBranchId)
+    ? params.get('patientId') ?? '' : ''
   const list = useQuery({ queryKey: ['appointments-admin', selectedBranchId, date, status, query],
     queryFn: () => apiClient.appointmentAdmin.list({ branchPublicId: selectedBranchId, serviceDate: date,
       ...(status ? { status } : {}), ...(query.trim() ? { query: query.trim() } : {}) }), enabled: Boolean(selectedBranchId && date) })
@@ -46,99 +55,36 @@ export function AppointmentsPage() {
     const timer = window.setInterval(updateNow, 30_000)
     return () => { window.clearTimeout(initial); window.clearInterval(timer) }
   }, [])
-  if (references.isLoading) return <div className="page-state">Đang tải phạm vi lịch hẹn…</div>
-  if (references.error) return <div className="page-state error-state">{message(references.error)}</div>
-  return <><header><div><span className="eyebrow">ĐIỀU PHỐI LỊCH HẸN</span><h1>Lịch hẹn</h1>
-    <p>Đặt lịch tại quầy, xác nhận lịch online và theo dõi trạng thái trong đúng phạm vi chi nhánh.</p></div></header>
+  if (branches.isLoading) return <div className="page-state">Đang tải phạm vi lịch hẹn…</div>
+  if (branches.error) return <div className="page-state error-state">{message(branches.error)}</div>
+  if (!branches.data?.length) return <div className="page-state panel">Tài khoản chưa có chi nhánh được phân công quản lý lịch hẹn.</div>
+  return <><header><div><span className="eyebrow">ĐIỀU PHỐI LỊCH HẸN</span><h1>{doctorOnly ? 'Lịch hẹn của tôi' : 'Lịch hẹn'}</h1>
+    <p>{doctorOnly ? 'Theo dõi các lịch hẹn được phân công cho bạn.'
+      : 'Đặt lịch tại quầy, xác nhận lịch online và theo dõi trạng thái trong đúng phạm vi chi nhánh.'}</p></div></header>
     <section className="panel appointment-toolbar">
       <label>Chi nhánh<select value={selectedBranchId} onChange={(event) => setBranchId(event.target.value)}>
-        {references.data?.data.branches.map((item) => <option key={item.publicId} value={item.publicId}>{item.name}</option>)}</select></label>
-      <label>Ngày khám<input type="date" value={date} onChange={(event) => {
-        setDate(event.target.value); setDateRevision((value) => value + 1)
-      }} /></label>
+        {branches.data.map((item) => <option key={item.publicId} value={item.publicId}>{item.name}</option>)}</select></label>
+      <label>Ngày khám<input type="date" value={date} onChange={(event) => setDate(event.target.value)} /></label>
       <label>Trạng thái<select value={status} onChange={(event) => setStatus(event.target.value as typeof status)}>
         {statuses.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
       <label>Tìm kiếm<input value={query} maxLength={100} placeholder="Mã lịch, mã BN, họ tên" onChange={(event) => setQuery(event.target.value)} /></label>
     </section>
-    {selectedBranchId && <CounterBooking key={selectedBranchId} branchId={selectedBranchId}
-      date={date} dateRevision={dateRevision} onDone={refresh} />}
-    <section className="appointment-list"><h2>Lịch trong ngày</h2>
+    {canManagePatients && selectedBranchId && <CounterBooking key={selectedBranchId} branchId={selectedBranchId}
+      initialDate={date} initialPatientId={initialPatientId} startOpen={params.get('new') === '1'}
+      canReceive={canManageReception}
+      onBooked={(bookedDate) => { setDate(bookedDate); refresh() }} />}
+    <CollapsiblePanel title="Lịch trong ngày" detail={list.data ? `${list.data.data.length} lịch theo bộ lọc` : undefined}>
+    <div className="appointment-list">
       {list.isLoading ? <div className="page-state panel">Đang tải lịch hẹn…</div>
         : list.error ? <div className="page-state error-state">{message(list.error)}</div>
           : list.data?.data.length ? list.data.data.map((item) => <AppointmentCard key={item.publicId} item={item} now={now}
+              canManageReception={canManageReception}
               onDone={refresh} onRescheduled={(newDate) => {
-                setDate(newDate); setDateRevision((value) => value + 1); refresh()
+                setDate(newDate); refresh()
               }} />)
             : <div className="page-state panel">Không có lịch phù hợp bộ lọc.</div>}
-    </section>
+    </div></CollapsiblePanel>
   </>
-}
-
-function CounterBooking({ branchId, date, dateRevision, onDone }: {
-  branchId: string; date: string; dateRevision: number; onDone: () => void
-}) {
-  const [open, setOpen] = useState(false); const [patientQuery, setPatientQuery] = useState('')
-  const [patients, setPatients] = useState<PatientSummary[]>([]); const [patient, setPatient] = useState<PatientSummary | null>(null)
-  const [services, setServices] = useState<PublicService[]>([]); const [serviceId, setServiceId] = useState('')
-  const [slots, setSlots] = useState<AvailabilitySlot[]>([]); const [complaint, setComplaint] = useState('')
-  const [slotsFor, setSlotsFor] = useState('')
-  const slotRequest = useRef(0)
-  const patientRequest = useRef(0)
-  const patientSearchRequest = useRef(0)
-  const selection = JSON.stringify([branchId, date, dateRevision, patient?.publicId, serviceId])
-  const selectionRef = useRef(selection)
-  useLayoutEffect(() => { selectionRef.current = selection }, [selection])
-  const [error, setError] = useState<unknown>(null); const retry = useRef<{ payload: string; key: string } | null>(null)
-  const search = async () => { const requestNumber = ++patientSearchRequest.current
-    setError(null); setPatients([]); try {
-      const response = await apiClient.patients.search({ branchPublicId: branchId, query: patientQuery.trim() || undefined })
-      if (requestNumber === patientSearchRequest.current) setPatients(response.data)
-    } catch (cause) { if (requestNumber === patientSearchRequest.current) setError(cause) } }
-  const choosePatient = async (item: PatientSummary) => { slotRequest.current++; const requestNumber = ++patientRequest.current
-    setSlots([]); setSlotsFor('');
-    setPatient(item); setServiceId(''); setError(null); try {
-    const response = await apiClient.publicCatalog.services({ branchPublicId: branchId });
-    if (requestNumber !== patientRequest.current) return
-    setServices(response.data)
-    setServiceId(response.data[0]?.publicId ?? '')
-  } catch (cause) { setError(cause) } }
-  const findSlots = async () => { if (!serviceId || !patient) return; setError(null)
-    const requestNumber = ++slotRequest.current
-    const requestedSelection = selection
-    setSlots([]); setSlotsFor('')
-    try {
-    const response = await apiClient.publicCatalog.availability({ branchPublicId: branchId, servicePublicId: serviceId, fromDate: date, toDate: date })
-    if (requestNumber === slotRequest.current && requestedSelection === selectionRef.current) {
-      setSlots(response.data); setSlotsFor(requestedSelection)
-    }
-  } catch (cause) { if (requestNumber === slotRequest.current) setError(cause) } }
-  const book = async (slot: AvailabilitySlot) => { if (!patient || slotsFor !== selection) return
-    const body = { patientPublicId: patient.publicId, slotPublicId: slot.publicId, servicePublicId: serviceId,
-      bookingChannel: 'COUNTER' as const, ...(complaint.trim() ? { chiefComplaint: complaint.trim() } : {}) }
-    const payload = JSON.stringify(body); if (!retry.current || retry.current.payload !== payload) retry.current = { payload, key: idempotencyKey() }
-    setError(null); try { await apiClient.appointmentAdmin.book(body, retry.current.key); retry.current = null; setSlots([]); setPatient(null); setOpen(false); onDone() }
-    catch (cause) { setError(cause) }
-  }
-  return <section className="panel counter-booking"><div className="detail-heading"><div><h2>Đặt lịch tại quầy</h2>
-    <p>Lịch PHONE/COUNTER được xác nhận ngay sau khi khóa slot thành công.</p></div>
-    <button type="button" className="secondary" onClick={() => setOpen(!open)}>{open ? 'Đóng' : 'Tạo lịch'}</button></div>
-    {open && <div className="counter-flow"><div className="inline-search"><label>Tìm bệnh nhân<input value={patientQuery}
-      onChange={(event) => {
-        patientSearchRequest.current++; setPatientQuery(event.target.value); setPatients([])
-      }} placeholder="Mã BN, tên, số điện thoại" /></label>
-      <button type="button" onClick={() => void search()}>Tìm</button></div>
-      {patients.length > 0 && <div className="choice-list">{patients.map((item) => <button type="button" className={patient?.publicId === item.publicId ? 'selected-choice' : 'secondary'}
-        key={item.publicId} onClick={() => void choosePatient(item)}>{item.fullName} · {item.code}</button>)}</div>}
-      {patient && <div className="booking-fields"><label>Dịch vụ<select value={serviceId} onChange={(event) => {
-        slotRequest.current++; setServiceId(event.target.value); setSlots([]); setSlotsFor('') }}>
-        {services.map((item) => <option key={item.publicId} value={item.publicId}>{item.name} · {Number(item.price.amount).toLocaleString('vi-VN')} ₫</option>)}</select></label>
-        <label>Lý do khám<input maxLength={1000} value={complaint} onChange={(event) => setComplaint(event.target.value)} /></label>
-        <button type="button" onClick={() => void findSlots()}>Tìm slot {date}</button></div>}
-      {slotsFor === selection && slots.length > 0 && <div className="choice-list">{slots.map((slot) => <button type="button" key={slot.publicId}
-        onClick={() => void book(slot)}>{slot.startTimeLocal} · {slot.doctor.name} · {slot.room.name}</button>)}</div>}
-      {Boolean(error) && <div className="form-error" role="alert">{message(error)}</div>}
-    </div>}
-  </section>
 }
 
 function RescheduleEditor({ item, onDone }: { item: Appointment; onDone: (newDate: string) => void }) {
@@ -216,8 +162,9 @@ function RescheduleEditor({ item, onDone }: { item: Appointment; onDone: (newDat
   </section>
 }
 
-function AppointmentCard({ item, now, onDone, onRescheduled }: {
-  item: Appointment; now: number; onDone: () => void; onRescheduled: (newDate: string) => void
+function AppointmentCard({ item, now, canManageReception, onDone, onRescheduled }: {
+  item: Appointment; now: number; canManageReception: boolean;
+  onDone: () => void; onRescheduled: (newDate: string) => void
 }) {
   const [error, setError] = useState<unknown>(null); const [busy, setBusy] = useState(false)
   const [rescheduling, setRescheduling] = useState(false)
@@ -233,6 +180,11 @@ function AppointmentCard({ item, now, onDone, onRescheduled }: {
       {(['CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS', 'COMPLETED'] as AppointmentStatus[]).includes(item.status)
         && <button className="secondary" type="button"
           onClick={() => openPrintDocument(appointmentPrintDocument(item))}>In phiếu hẹn</button>}
+      {canManageReception && ((['CHECKED_IN', 'IN_PROGRESS'] as AppointmentStatus[]).includes(item.status)
+        || (item.status === 'CONFIRMED' && item.serviceDateLocal === today()))
+        && <Link className="secondary workflow-link" to={workflowUrl('/reception', {
+          branchId: item.branch.publicId, appointmentId: item.publicId, patientId: item.patient.publicId,
+        })}>Mở tại tiếp nhận</Link>}
       {item.status === 'PENDING' && <button disabled={busy} type="button" onClick={() => void run(() => apiClient.appointmentAdmin.confirm(item.publicId))}>Xác nhận</button>}
       {(['PENDING', 'CONFIRMED'] as AppointmentStatus[]).includes(item.status) && <button type="button" className="secondary"
         disabled={busy} onClick={() => setRescheduling((value) => !value)}>{rescheduling ? 'Đóng đổi lịch' : 'Đổi lịch'}</button>}

@@ -77,6 +77,10 @@ export type ReceptionPatient = {
 export type ReceptionWorkspace = {
   branch: ReceptionBranch & {
     businessDate: string;
+    queueSessionStatus: 'NONE' | 'OPEN' | 'CLOSED';
+    queueLastNumber: number;
+    openTicketCount: number;
+    activeAppointmentCount: number;
     checkInEarlyMinutes: number;
     checkInLateMinutes: number;
     walkInMaxWaitMinutes: number;
@@ -106,9 +110,23 @@ export type QueueCommandResult = {
   encounterPublicId: string;
   displayNumber: string;
 };
+
+/** Only these fields may leave the clinic on an unauthenticated waiting-room display. */
+export type PublicQueueBoard = {
+  branch: { publicId: string; name: string; businessDate: string };
+  tickets: Array<{
+    displayNumber: string;
+    status: 'WAITING' | 'CALLED' | 'SERVING';
+    roomName: string | null;
+    calledAtUtc: string | null;
+    stage: 'RECEPTION' | 'EXAM';
+  }>;
+};
 export type QueueActionResult = QueueCommandResult & { status: 'SKIPPED' | 'CALLED' };
+export type QueueSessionResult = { publicId: string; businessDate: string; status: 'OPEN' | 'CLOSED'; lastNumber: number };
 
 export interface ReceptionRepository {
+  publicQueueBoard(branchPublicId: string, requestId: string): Promise<PublicQueueBoard>;
   branches(actor: ClinicPrincipal, requestId: string): Promise<ReceptionBranch[]>;
   workspace(actor: ClinicPrincipal, branchPublicId: string, requestId: string): Promise<ReceptionWorkspace>;
   searchPatients(actor: ClinicPrincipal, branchPublicId: string, query: string, requestId: string): Promise<ReceptionPatient[]>;
@@ -119,5 +137,7 @@ export interface ReceptionRepository {
   callNext(actor: ClinicPrincipal, branchPublicId: string, requestId: string): Promise<QueueCommandResult | null>;
   changeTicketStatus(actor: ClinicPrincipal, ticketPublicId: string, action: 'SKIP' | 'RECALL',
     reason: string, requestId: string): Promise<QueueActionResult>;
+  changeQueueSessionStatus(actor: ClinicPrincipal, branchPublicId: string, action: 'CLOSE' | 'REOPEN',
+    reason: string, requestId: string): Promise<QueueSessionResult>;
   cancelEncounter(actor: ClinicPrincipal, encounterPublicId: string, reason: string, requestId: string): Promise<void>;
 }

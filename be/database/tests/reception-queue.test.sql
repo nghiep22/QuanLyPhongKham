@@ -11,9 +11,11 @@ SET NUMERIC_ROUNDABORT OFF;
 BEGIN TRY
     IF EXISTS(
         SELECT required.object_name FROM (VALUES
-          (N'sp_clinic_reception_branches'),(N'sp_clinic_get_reception'),(N'sp_clinic_search_reception_patients'),
+          (N'sp_clinic_reception_branches'),(N'sp_clinic_get_reception'),(N'sp_clinic_public_queue_board'),
+          (N'sp_clinic_search_reception_patients'),
           (N'sp_clinic_check_in_appointment'),(N'sp_clinic_create_walk_in_encounter'),
           (N'sp_clinic_call_next_queue_ticket'),(N'sp_clinic_change_queue_ticket_status'),
+          (N'sp_clinic_change_queue_session_status'),
           (N'sp_clinic_cancel_encounter')
         ) required(object_name)
         WHERE NOT EXISTS(SELECT 1 FROM sys.database_permissions dp
@@ -64,6 +66,18 @@ BEGIN TRY
 
     DECLARE @business_date date;
     EXEC dbo.sp_get_branch_business_date @branch_id,NULL,@business_date OUTPUT;
+    EXEC dbo.sp_clinic_change_queue_session_status @actor_user_id=@admin_id,
+      @branch_public_id=@branch_public_id,@action='CLOSE',
+      @reason=N'Kết ca thử nghiệm trước khi tiếp nhận bệnh nhân.';
+    IF NOT EXISTS (SELECT 1 FROM dbo.queue_sessions WHERE branch_id=@branch_id
+        AND queue_date_local=@business_date AND queue_type='GENERAL' AND status='CLOSED')
+      THROW 55833,N'Kết ca phiên trống không thành công.',1;
+    EXEC dbo.sp_clinic_change_queue_session_status @actor_user_id=@admin_id,
+      @branch_public_id=@branch_public_id,@action='CLOSE',
+      @reason=N'Kết ca thử nghiệm trước khi tiếp nhận bệnh nhân.';
+    IF (SELECT COUNT(*) FROM dbo.audit_logs WHERE branch_id=@branch_id
+        AND action_code='QUEUE_SESSION_CLOSED')<>1
+      THROW 55835,N'Lặp lại lệnh kết ca đã ghi audit trùng.',1;
     DECLARE @weekday tinyint=((DATEDIFF(DAY,CONVERT(date,'19000101'),@business_date)%7)+1);
 
     DECLARE @room_id bigint,@room_public_id uniqueidentifier,@room_code varchar(30)=CONCAT('RQ',LEFT(@suffix,20));
@@ -157,6 +171,11 @@ BEGIN TRY
             @check_ticket_id bigint=(SELECT queue_ticket_id FROM dbo.queue_tickets WHERE public_id=@ticket_public_id);
     IF @check_encounter_id IS NULL OR @check_ticket_id IS NULL OR @display IS NULL
       THROW 55803,N'Check-in không trả đủ public resource.',1;
+    IF NOT EXISTS (SELECT 1 FROM dbo.queue_sessions WHERE branch_id=@branch_id
+        AND queue_date_local=@business_date AND queue_type='GENERAL' AND status='OPEN')
+      OR NOT EXISTS (SELECT 1 FROM dbo.audit_logs WHERE branch_id=@branch_id
+        AND action_code='QUEUE_SESSION_AUTO_REOPENED')
+      THROW 55834,N'Cấp số mới không tự mở lại phiên đã kết ca hoặc thiếu audit.',1;
     IF NOT EXISTS(SELECT 1 FROM dbo.appointments WHERE appointment_id=@appointment_id AND status='CHECKED_IN')
       OR NOT EXISTS(SELECT 1 FROM dbo.encounters WHERE encounter_id=@check_encounter_id AND encounter_source='APPOINTMENT' AND status='WAITING')
       OR NOT EXISTS(SELECT 1 FROM dbo.queue_tickets WHERE queue_ticket_id=@check_ticket_id AND status='WAITING')
@@ -169,6 +188,19 @@ BEGIN TRY
       @queue_ticket_public_id=@retry_ticket OUTPUT,@display_number=@retry_display OUTPUT;
     IF @retry_encounter<>@encounter_public_id OR @retry_ticket<>@ticket_public_id OR @retry_display<>@display
       THROW 55806,N'Retry check-in không trả cùng lượt khám và số.',1;
+
+    IF @starts_at_utc<=DATEADD(MINUTE,10,SYSUTCDATETIME())
+      THROW 55836,N'Ca kiểm thử gọi sớm cần lịch hẹn cách hiện tại hơn 10 phút.',1;
+    DECLARE @early_called_ticket uniqueidentifier,@early_called_encounter uniqueidentifier,
+            @early_called_display varchar(20);
+    EXEC dbo.sp_clinic_call_next_queue_ticket @actor_user_id=@admin_id,
+      @branch_public_id=@branch_public_id,@queue_type='GENERAL',
+      @queue_ticket_public_id=@early_called_ticket OUTPUT,
+      @encounter_public_id=@early_called_encounter OUTPUT,@display_number=@early_called_display OUTPUT;
+    IF @early_called_ticket<>@ticket_public_id OR @early_called_encounter<>@encounter_public_id
+       OR @early_called_display<>@display
+       OR NOT EXISTS(SELECT 1 FROM dbo.queue_tickets WHERE public_id=@ticket_public_id AND status='CALLED')
+      THROW 55837,N'Bệnh nhân đã check-in không được gọi trước giờ hẹn.',1;
 
     DECLARE @cancel_prescription_code varchar(40)=CONCAT('RXC',LEFT(@suffix,20)),
             @cancel_invoice_code varchar(40)=CONCAT('IVC',LEFT(@suffix,20));
@@ -234,6 +266,7 @@ BEGIN TRY
       THROW 55809,N'Call-next không ưu tiên mức cao nhất rồi FIFO.',1;
     IF NOT EXISTS(SELECT 1 FROM dbo.outbox_events WHERE aggregate_id=CONVERT(varchar(36),@called_ticket) AND event_type='QUEUE_TICKET_CALLED')
       THROW 55810,N'Call-next không ghi outbox bằng public ID.',1;
+    EXEC dbo.sp_clinic_public_queue_board @branch_public_id=@branch_public_id;
 
     EXEC dbo.sp_clinic_change_queue_ticket_status @actor_user_id=@admin_id,
       @queue_ticket_public_id=@called_ticket,@action='SKIP',
@@ -259,6 +292,7 @@ BEGIN TRY
     IF NOT EXISTS(SELECT 1 FROM dbo.queue_tickets WHERE public_id=@called_ticket AND status='SERVING')
       OR NOT EXISTS(SELECT 1 FROM dbo.encounters WHERE public_id=@called_encounter AND status='IN_PROGRESS')
       THROW 55811,N'Bắt đầu lượt khám không chuyển ticket sang SERVING đồng bộ.',1;
+    EXEC dbo.sp_clinic_public_queue_board @branch_public_id=@branch_public_id;
     IF NOT EXISTS(SELECT 1 FROM dbo.outbox_events WHERE aggregate_id=CONVERT(varchar(36),@encounter_public_id) AND event_type='APPOINTMENT_CHECKED_IN')
       OR NOT EXISTS(SELECT 1 FROM dbo.outbox_events WHERE aggregate_id=CONVERT(varchar(36),@walk1_encounter) AND event_type='WALK_IN_ENCOUNTER_CREATED')
       THROW 55812,N'Check-in/walk-in thiếu outbox public ID.',1;

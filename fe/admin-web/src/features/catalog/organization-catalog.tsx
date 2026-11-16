@@ -151,36 +151,49 @@ export function OrganizationCatalog() {
   }
   if (data.isLoading) return <div className="page-state">Đang tải danh mục tổ chức…</div>
   if (data.error || !data.data) return <div className="form-error" role="alert">{errorMessage(data.error)}</div>
-  return <section className="panel">
-    <h2>Chi nhánh, chuyên khoa và nhóm dịch vụ</h2>
-    <p>Chỉ Admin có quyền quản lý danh mục toàn tổ chức được sửa các mục này.</p>
-    <button type="button" className="secondary" onClick={() => void data.refetch()}>Tải lại danh mục</button>
-    <div className="catalog-columns">
-      <div>
-        <h3>Chi nhánh</h3>
-        <BranchForm key="new-branch" onDone={done} />
-        {data.data.branches.map((item) => <article key={item.publicId} className="catalog-card">
-          <strong>{item.name}</strong><p>{item.code} · {item.addressLine} · {item.timezoneName} · {item.isActive ? 'Hoạt động' : 'Tạm ngừng'}</p>
-          <button type="button" className="secondary" onClick={() => setEditing(editing === item.publicId ? '' : item.publicId)}>Sửa chi nhánh</button>
-          {editing === item.publicId && <BranchForm key={item.rowVersion} item={item} onDone={done} />}
-        </article>)}
-      </div>
-      <div>
-        <h3>Chuyên khoa</h3>
-        <SpecialtyForm key="new-specialty" onDone={done} />
-        {data.data.specialties.map((item) => <article key={item.publicId} className="catalog-card">
-          <strong>{item.name}</strong><p>{item.code} · {item.isActive ? 'Hoạt động' : 'Tạm ngừng'}</p>
-          <button type="button" className="secondary" onClick={() => setEditing(editing === item.publicId ? '' : item.publicId)}>Sửa chuyên khoa</button>
-          {editing === item.publicId && <SpecialtyForm key={item.rowVersion} item={item} onDone={done} />}
-        </article>)}
-        <h3>Nhóm dịch vụ</h3>
-        <CategoryForm key="new-category" onDone={done} />
-        {data.data.categories.map((item) => <article key={item.publicId} className="catalog-card">
-          <strong>{item.name}</strong><p>{item.code} · thứ tự {item.displayOrder} · {item.isActive ? 'Hoạt động' : 'Tạm ngừng'}</p>
-          <button type="button" className="secondary" onClick={() => setEditing(editing === item.publicId ? '' : item.publicId)}>Sửa nhóm</button>
-          {editing === item.publicId && <CategoryForm key={item.rowVersion} item={item} onDone={done} />}
-        </article>)}
+  return <details className="catalog-section panel">
+    <summary className="catalog-section-summary"><span><strong>Danh mục tổ chức</strong>
+      <small>Chi nhánh · Chuyên khoa · Nhóm dịch vụ</small></span>
+      <span className="catalog-count">{data.data.branches.length + data.data.specialties.length + data.data.categories.length} mục</span>
+    </summary>
+    <div className="catalog-section-body">
+      <p>Chỉ Admin có quyền quản lý danh mục toàn tổ chức được sửa các mục này.</p>
+      <button type="button" className="secondary" onClick={() => void data.refetch()}>Tải lại danh mục</button>
+      <div className="catalog-groups">
+        <details className="catalog-group">
+          <summary><strong>Chi nhánh</strong><span>{data.data.branches.length} mục</span></summary>
+          <div className="catalog-group-body">
+            <details className="catalog-create"><summary>+ Thêm chi nhánh</summary><BranchForm key="new-branch" onDone={done} /></details>
+            {data.data.branches.toSorted((a, b) => a.name.localeCompare(b.name, 'vi')).map((item) => <article key={item.publicId} className="catalog-entry">
+              <div><strong>{item.name}</strong><small>{item.code} · {item.addressLine} · {item.timezoneName} · {item.isActive ? 'Hoạt động' : 'Tạm ngừng'}</small></div>
+              <button type="button" className="secondary" onClick={() => setEditing(editing === item.publicId ? '' : item.publicId)}>{editing === item.publicId ? 'Đóng' : 'Sửa'}</button>
+              {editing === item.publicId && <BranchForm key={item.rowVersion} item={item} onDone={done} />}
+            </article>)}
+          </div>
+        </details>
+        <details className="catalog-group">
+          <summary><strong>Chuyên khoa</strong><span>{data.data.specialties.length} mục</span></summary>
+          <div className="catalog-group-body">
+            <details className="catalog-create"><summary>+ Thêm chuyên khoa</summary><SpecialtyForm key="new-specialty" onDone={done} /></details>
+            {data.data.specialties.toSorted((a, b) => a.name.localeCompare(b.name, 'vi')).map((item) => <article key={item.publicId} className="catalog-entry">
+              <div><strong>{item.name}</strong><small>{item.code} · {item.isActive ? 'Hoạt động' : 'Tạm ngừng'}</small></div>
+              <button type="button" className="secondary" onClick={() => setEditing(editing === item.publicId ? '' : item.publicId)}>{editing === item.publicId ? 'Đóng' : 'Sửa'}</button>
+              {editing === item.publicId && <SpecialtyForm key={item.rowVersion} item={item} onDone={done} />}
+            </article>)}
+          </div>
+        </details>
+        <details className="catalog-group">
+          <summary><strong>Nhóm dịch vụ</strong><span>{data.data.categories.length} mục</span></summary>
+          <div className="catalog-group-body">
+            <details className="catalog-create"><summary>+ Thêm nhóm dịch vụ</summary><CategoryForm key="new-category" onDone={done} /></details>
+            {data.data.categories.toSorted((a, b) => a.displayOrder - b.displayOrder || a.name.localeCompare(b.name, 'vi')).map((item) => <article key={item.publicId} className="catalog-entry">
+              <div><strong>{item.name}</strong><small>{item.code} · thứ tự {item.displayOrder} · {item.isActive ? 'Hoạt động' : 'Tạm ngừng'}</small></div>
+              <button type="button" className="secondary" onClick={() => setEditing(editing === item.publicId ? '' : item.publicId)}>{editing === item.publicId ? 'Đóng' : 'Sửa'}</button>
+              {editing === item.publicId && <CategoryForm key={item.rowVersion} item={item} onDone={done} />}
+            </article>)}
+          </div>
+        </details>
       </div>
     </div>
-  </section>
+  </details>
 }

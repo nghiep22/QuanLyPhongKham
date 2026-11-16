@@ -26,12 +26,19 @@ function mapError(error: unknown): never {
   if (code === 53761) throw new HttpError(404, 'RECEPTION_RESOURCE_NOT_FOUND', 'Không tìm thấy số hàng đợi.');
   if (code === 53762) throw new HttpError(409, 'QUEUE_STATE_CONFLICT', 'Số hàng đợi đã đổi trạng thái. Hãy tải lại.');
   if (code === 53760) throw new HttpError(400, 'RECEPTION_VALIDATION_ERROR', 'Hành động hoặc lý do không hợp lệ.');
+  if (code === 53771) throw new HttpError(409, 'QUEUE_SESSION_HAS_PENDING_WORK', 'Còn lịch hẹn hoặc số đang xử lý; chưa thể kết ca.');
+  if (code === 53772) throw new HttpError(409, 'QUEUE_SESSION_STATE_CONFLICT', 'Phiên hàng đợi đã thay đổi. Hãy tải lại.');
+  if (code === 53773) throw new HttpError(400, 'RECEPTION_VALIDATION_ERROR', 'Hành động hoặc lý do kết ca không hợp lệ.');
   if ([53201, 53252, 53751].includes(code ?? 0)) throw new HttpError(400, 'RECEPTION_VALIDATION_ERROR', 'Thông tin tiếp nhận không hợp lệ.');
   throw error;
 }
 
 export class ReceptionService {
   constructor(private readonly repository: ReceptionRepository) {}
+
+  async publicQueueBoard(branchPublicId: string, requestId: string) {
+    try { return await this.repository.publicQueueBoard(branchPublicId, requestId); } catch (error) { mapError(error); }
+  }
 
   async branches(actor: ClinicPrincipal, requestId: string) {
     try { return await this.repository.branches(actor, requestId); } catch (error) { mapError(error); }
@@ -57,6 +64,11 @@ export class ReceptionService {
   async changeTicketStatus(actor: ClinicPrincipal, ticketPublicId: string, action: 'SKIP' | 'RECALL',
     reason: string, requestId: string) {
     try { return await this.repository.changeTicketStatus(actor, ticketPublicId, action, reason, requestId); }
+    catch (error) { mapError(error); }
+  }
+  async changeQueueSessionStatus(actor: ClinicPrincipal, branchPublicId: string, action: 'CLOSE' | 'REOPEN',
+    reason: string, requestId: string) {
+    try { return await this.repository.changeQueueSessionStatus(actor, branchPublicId, action, reason, requestId); }
     catch (error) { mapError(error); }
   }
   async cancelEncounter(actor: ClinicPrincipal, encounterPublicId: string, reason: string, requestId: string) {

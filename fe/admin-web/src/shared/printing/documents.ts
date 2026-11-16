@@ -9,6 +9,7 @@ import type {
   PrescriptionDetail,
   QueueTicket,
   ReceptionBranch,
+  ServicePrepaymentOrder,
 } from '@clinic/generated-api-types'
 import { formatViDate, formatViDateTime, formatViGender, formatViMoney } from './formatters'
 import type { PrintDocumentModel, PrintHeader, PrintSection } from './print-document'
@@ -122,6 +123,51 @@ export function receptionSlipPrintDocument(
   }
 }
 
+export function arrivalTicketPrintDocument(branch: BranchPrintData, ticket: {
+  displayNumber: string; displayName: string; arrivedAtUtc: string; appointmentCode?: string | null;
+}, printedBy?: string | null): PrintDocumentModel {
+  const desk = ticket.displayNumber.startsWith('H') ? 'Quầy online'
+    : ticket.displayNumber.startsWith('D') ? 'Quầy trực tiếp' : 'Quầy đăng ký'
+  return {
+    header: printHeader(branch), title: 'PHIẾU CHỜ ĐĂNG KÝ KHÁM', pageSize: 'A5',
+    documentCode: ticket.displayNumber,
+    fields: [
+      { label: 'Số thứ tự', value: ticket.displayNumber, emphasis: true },
+      { label: 'Quầy tiếp nhận', value: desk },
+      { label: 'Người đến khám', value: ticket.displayName },
+      { label: 'Mã đặt lịch', value: ticket.appointmentCode },
+      { label: 'Giờ đến', value: formatViDateTime(ticket.arrivedAtUtc, branch.timezoneName) },
+    ],
+    notes: [`Vui lòng theo dõi màn hình gọi số đến ${desk.toLowerCase()}.`,
+      'Phiếu này chưa xác nhận dịch vụ, bác sĩ hoặc khoản thu khám.'],
+    footer: printFooter(printedBy),
+  }
+}
+
+export function registrationSlipPrintDocument(branch: BranchPrintData, ticket: QueueTicket,
+  payment: { number: string; amount: string } | null, printedBy?: string | null): PrintDocumentModel {
+  return {
+    header: printHeader(branch), title: 'PHIẾU ĐĂNG KÝ KHÁM', pageSize: 'A5',
+    documentCode: ticket.encounterCode,
+    fields: [
+      { label: 'Số gọi khám', value: ticket.displayNumber, emphasis: true },
+      { label: 'Bệnh nhân', value: ticket.patient.fullName },
+      { label: 'Mã bệnh nhân', value: ticket.patient.code },
+      { label: 'Ngày sinh', value: formatViDate(ticket.patient.dateOfBirth) },
+      { label: 'Dịch vụ khám', value: ticket.initialService?.name },
+      { label: 'Bác sĩ', value: ticket.doctor.fullName },
+      { label: 'Phòng khám', value: ticket.room?.name },
+      { label: 'Giờ khám dự kiến', value: ticket.plannedStartUtc
+        ? formatViDateTime(ticket.plannedStartUtc, branch.timezoneName) : null },
+      { label: 'Mã phiếu thu', value: payment?.number },
+      { label: 'Đã thu tiền khám', value: payment ? formatViMoney(payment.amount, 'VND') : '0 ₫', emphasis: true },
+    ],
+    notes: ['Theo dõi số trên màn hình để vào đúng phòng và bác sĩ.',
+      'Các dịch vụ hoặc thuốc phát sinh sau khám được quyết toán riêng.'],
+    footer: printFooter(printedBy),
+  }
+}
+
 export function appointmentPrintDocument(item: Appointment, printedBy?: string | null): PrintDocumentModel {
   return {
     header: printHeader({ name: item.branch.name }),
@@ -139,7 +185,8 @@ export function appointmentPrintDocument(item: Appointment, printedBy?: string |
       { label: 'Kênh đăng ký', value: channelName[item.bookingChannel] ?? item.bookingChannel },
       { label: 'Lý do khám', value: item.chiefComplaint, fullWidth: true },
     ],
-    notes: ['Vui lòng đến sớm và mang theo giấy tờ tùy thân, thẻ BHYT (nếu có).'],
+    notes: ['Đến đúng ngày, khung giờ đã hẹn và trình CCCD tại lễ tân để nhận số thứ tự.',
+      'Mã lịch hẹn không phải số chờ khám. Khi được gọi đến quầy, hoàn tất hồ sơ và thanh toán phí khám.'],
     footer: printFooter(printedBy),
   }
 }
@@ -199,12 +246,15 @@ export function clinicalReportPrintDocument(
   printedBy?: string | null,
 ): PrintDocumentModel {
   const latestVital = item.vitalSigns.at(-1)
-  const watermark = item.status === 'COMPLETED' ? 'BẢN CHỜ KÝ'
+  const watermark = item.status === 'IN_PROGRESS' ? 'HỒ SƠ ĐANG KHÁM'
+    : item.status === 'COMPLETED' ? 'BẢN CHỜ KÝ'
     : item.signature && !item.signature.isVerified ? 'DẤU KÝ KHÔNG HỢP LỆ' : undefined
   return {
     header: printHeader(branch),
     title: 'KẾT QUẢ KHÁM BỆNH',
-    subtitle: item.status === 'SIGNED' ? 'Hồ sơ đã ký' : 'Bản xem trước – chưa phải kết quả chính thức',
+    subtitle: item.status === 'SIGNED' ? 'Hồ sơ đã ký'
+      : item.status === 'IN_PROGRESS' ? 'Bản ghi tạm để chuyển khám tiếp – chưa ký và chưa hoàn tất'
+        : 'Bản xem trước – chưa phải kết quả chính thức',
     documentCode: item.code,
     pageSize: 'A4',
     watermark,
@@ -264,6 +314,99 @@ export function clinicalReportPrintDocument(
     notes: item.signature ? [`Dấu toàn vẹn SHA-256: ${item.signature.sha256}`] : ['Bản này chưa được ký, không dùng làm kết quả chính thức.'],
     signatures: [{ label: 'Bác sĩ phụ trách', name: item.doctor.fullName,
       hint: item.signedAtUtc ? `Đã ký lúc ${formatViDateTime(item.signedAtUtc, branch.timezoneName)}` : 'Ký và ghi rõ họ tên' }],
+    footer: printFooter(printedBy),
+  }
+}
+
+export function serviceOrderPrintDocument(
+  branch: ReceptionBranch | (ReceptionBranch & BranchPrintData),
+  item: ClinicalEncounterDetail,
+  printedBy?: string | null,
+): PrintDocumentModel {
+  const pending = item.services.filter((service) => service.requiresPrepayment && service.type !== 'CONSULTATION'
+    && service.status !== 'CANCELLED' && service.status !== 'COMPLETED')
+  const amount = pending.filter((service) => !service.prepaymentNumber)
+    .reduce((sum, service) => sum + Number(service.quantity) * Number(service.unitPrice), 0)
+  return {
+    header: printHeader(branch),
+    title: 'PHIẾU CHỈ ĐỊNH DỊCH VỤ',
+    subtitle: 'Đề nghị thu tiền trước khi thực hiện · Không phải biên lai thanh toán',
+    documentCode: item.code,
+    pageSize: 'A5',
+    fields: [
+      { label: 'Số khám', value: item.queue?.displayNumber, emphasis: true },
+      { label: 'Bệnh nhân', value: item.patient.fullName, emphasis: true },
+      { label: 'Mã bệnh nhân', value: item.patient.code },
+      { label: 'Bác sĩ chỉ định', value: item.doctor.fullName },
+      { label: 'Chẩn đoán chính', value: item.diagnoses.find((diagnosis) => diagnosis.isPrimary)?.name },
+    ],
+    sections: [{ title: 'Dịch vụ cần thực hiện', table: {
+      columns: [{ key: 'name', label: 'Dịch vụ' }, { key: 'quantity', label: 'SL', align: 'right' },
+        { key: 'amount', label: 'Tạm tính', align: 'right' }, { key: 'paid', label: 'Thanh toán' }],
+      rows: pending.map((service) => ({ name: service.name, quantity: service.quantity,
+        amount: formatViMoney(Number(service.quantity) * Number(service.unitPrice)),
+        paid: service.prepaymentNumber ? `Đã thu ${service.prepaymentNumber}` : 'Chưa thu' })),
+      emptyText: 'Chưa có chỉ định đang chờ.',
+    } }],
+    notes: [`Còn cần thu: ${formatViMoney(amount)}.`,
+      'Quầy thu tiền ghi nhận thanh toán trên hệ thống rồi đóng dấu xác nhận lên phiếu giấy.'],
+    signatures: [{ label: 'Bác sĩ chỉ định', name: item.doctor.fullName },
+      { label: 'Xác nhận đã thu tiền tại quầy', hint: 'Ký và đóng dấu sau khi hệ thống ghi nhận thanh toán' }],
+    footer: printFooter(printedBy),
+  }
+}
+
+export function followUpReferralPrintDocument(
+  branch: ReceptionBranch | (ReceptionBranch & BranchPrintData),
+  item: ClinicalEncounterDetail,
+  service: ClinicalEncounterDetail['availableServices'][number],
+  printedBy?: string | null,
+): PrintDocumentModel {
+  return {
+    header: printHeader(branch),
+    title: 'PHIẾU KHÁM TIẾP',
+    subtitle: 'Đề nghị tiếp nhận tại phòng thực hiện dịch vụ sau khi thu phí',
+    documentCode: item.code,
+    pageSize: 'A5',
+    fields: [
+      { label: 'Số khám hiện tại', value: item.queue?.displayNumber, emphasis: true },
+      { label: 'Bệnh nhân', value: item.patient.fullName, emphasis: true },
+      { label: 'Mã bệnh nhân', value: item.patient.code },
+      { label: 'Bác sĩ chỉ định', value: item.doctor.fullName },
+      { label: 'Chẩn đoán chính', value: item.diagnoses.find((diagnosis) => diagnosis.isPrimary)?.name },
+      { label: 'Dịch vụ khám tiếp', value: service.name, emphasis: true },
+      { label: 'Phí dự kiến', value: formatViMoney(service.priceAmount) },
+    ],
+    notes: [
+      'Quầy tiếp nhận đối chiếu hồ sơ bệnh nhân, xếp phòng và giờ còn chỗ, thu phí rồi phát số cho lượt khám tiếp.',
+      'Phiếu này là chỉ định; biên lai thu tiền được in sau khi quầy ghi nhận thanh toán.',
+    ],
+    signatures: [{ label: 'Bác sĩ chỉ định', name: item.doctor.fullName },
+      { label: 'Quầy xác nhận đã thu tiền', hint: 'Ký và đóng dấu sau khi ghi nhận thanh toán trên hệ thống' }],
+    footer: printFooter(printedBy),
+  }
+}
+
+export function servicePrepaymentReceiptPrintDocument(
+  branch: ReceptionBranch | (ReceptionBranch & BranchPrintData),
+  order: ServicePrepaymentOrder,
+  printedBy?: string | null,
+): PrintDocumentModel {
+  return {
+    header: printHeader(branch),
+    title: 'PHIẾU THU DỊCH VỤ CHỈ ĐỊNH',
+    subtitle: 'Đã ghi nhận thanh toán trên hệ thống',
+    documentCode: order.paymentNumber ?? undefined,
+    pageSize: 'A5',
+    fields: [
+      { label: 'Số khám', value: order.displayNumber, emphasis: true },
+      { label: 'Bệnh nhân', value: order.patientName, emphasis: true },
+      { label: 'Mã bệnh nhân', value: order.patientCode },
+      { label: 'Dịch vụ', value: order.serviceName },
+      { label: 'Số tiền đã thu', value: formatViMoney(order.amount), emphasis: true },
+      { label: 'Thời điểm thu', value: formatViDateTime(order.paidAtUtc, branch.timezoneName) },
+    ],
+    signatures: [{ label: 'Người thu tiền', name: printedBy ?? undefined, hint: 'Ký và đóng dấu quầy' }],
     footer: printFooter(printedBy),
   }
 }

@@ -28,8 +28,26 @@ function mapError(error: unknown): never {
   if (code === 53270) {
     throw new HttpError(409, 'CLINICAL_QUEUE_TOO_EARLY', 'Chưa đến giờ gọi số của lượt khám.');
   }
+  if (code === 53762) {
+    throw new HttpError(409, 'CLINICAL_QUEUE_STATE_CONFLICT', 'Số đã đổi trạng thái. Tải lại hàng chờ.');
+  }
+  if (code === 53760) {
+    throw new HttpError(400, 'CLINICAL_VALIDATION_ERROR', 'Lý do điều phối số không hợp lệ.');
+  }
   if (code === 53267) {
     throw new HttpError(400, 'CLINICAL_RESULT_SCHEMA_MISMATCH', 'Kết quả không khớp schema của dịch vụ khi được chỉ định.');
+  }
+  if (code === 53238) {
+    throw new HttpError(409, 'CLINICAL_PRIMARY_DIAGNOSIS_REQUIRED', 'Cần ghi một chẩn đoán chính trước khi hoàn tất lượt khám.');
+  }
+  if (code === 53239) {
+    throw new HttpError(409, 'CLINICAL_SERVICES_INCOMPLETE', 'Còn dịch vụ chưa hoàn tất. Mở mục Chỉ định & kết quả để kiểm tra.');
+  }
+  if (code === 53240) {
+    throw new HttpError(409, 'CLINICAL_DRAFT_PRESCRIPTION', 'Đơn thuốc còn ở bản nháp. Mở kê đơn để phát hành hoặc hủy đơn trước khi hoàn tất.');
+  }
+  if (code === 53271) {
+    throw new HttpError(409, 'CLINICAL_SERVICE_NOT_PAID', 'Chỉ định chưa được quầy ghi nhận thanh toán.');
   }
   if (code === 51002 || [53219, 53222, 53224, 53226, 53230, 53236, 53241, 53249,
     53259, 53260, 53261, 53264].includes(code ?? 0)) {
@@ -39,7 +57,7 @@ function mapError(error: unknown): never {
     throw new HttpError(404, 'CLINICAL_RESOURCE_NOT_FOUND', 'Không tìm thấy lượt khám hoặc tài nguyên lâm sàng.');
   }
   if ([2601, 2627, 53220, 53223, 53225, 53227, 53228, 53231, 53234, 53235, 53237,
-    53238, 53239, 53240, 53244, 53245, 53246, 53247, 53250, 53251, 53262, 53263,
+    53244, 53245, 53246, 53247, 53250, 53251, 53262, 53263,
     52031, 52032, 52033, 52035, 52036, 52037].includes(code ?? 0)) {
     throw new HttpError(409, 'CLINICAL_STATE_CONFLICT', 'Trạng thái hồ sơ vừa thay đổi hoặc chưa đủ điều kiện.');
   }
@@ -58,8 +76,17 @@ export class ClinicalService {
   async list(actor: ClinicPrincipal, branchPublicId: string, statuses: EncounterStatus[], requestId: string) {
     try { return await this.repository.list(actor, branchPublicId, statuses, requestId); } catch (error) { mapError(error); }
   }
+  async nextQueueTicket(actor: ClinicPrincipal, branchPublicId: string, requestId: string) {
+    try { return await this.repository.nextQueueTicket(actor, branchPublicId, requestId); }
+    catch (error) { mapError(error); }
+  }
   async get(actor: ClinicPrincipal, encounterPublicId: string, requestId: string) {
     try { return await this.repository.get(actor, encounterPublicId, requestId); } catch (error) { mapError(error); }
+  }
+  async queueAction(actor: ClinicPrincipal, encounterPublicId: string, action: 'SKIP' | 'RECALL',
+    reason: string, requestId: string) {
+    try { return await this.repository.queueAction(actor, encounterPublicId, action, reason, requestId); }
+    catch (error) { mapError(error); }
   }
   async start(actor: ClinicPrincipal, encounterPublicId: string, roomPublicId: string | null,
     queueBypassReason: string | null, requestId: string) {

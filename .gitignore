@@ -5,6 +5,13 @@ coverage/
 .turbo/
 *.tsbuildinfo
 
+# Python tool caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
 # Environment and secrets
 .env
 .env.*
@@ -21,6 +28,7 @@ fe/mobile/.expo-template-git/
 
 # Runtime files
 .runtime/
+/.chart-data-*/
 logs/
 *.log
 npm-debug.log*

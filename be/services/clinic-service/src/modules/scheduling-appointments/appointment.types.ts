@@ -123,6 +123,20 @@ export type SchedulingData = {
   }>;
 };
 
+export type ScheduleSlot = {
+  publicId: string;
+  schedulePublicId: string;
+  doctorPublicId: string;
+  doctorName: string;
+  roomPublicId: string;
+  roomName: string;
+  serviceDateLocal: string;
+  startTimeLocal: string;
+  endTimeLocal: string;
+  status: 'OPEN' | 'BOOKED' | 'BLOCKED' | 'CANCELLED';
+  blockedReason: string | null;
+};
+
 export type BookAppointmentInput = {
   patientPublicId: string;
   slotPublicId: string;
@@ -138,7 +152,11 @@ export interface AppointmentRepository {
   adminAvailability(actor: ClinicPrincipal, branchPublicId: string, servicePublicId: string,
     serviceDate: string, requestId: string): Promise<AvailabilitySlot[]>;
   scheduling(actor: ClinicPrincipal, branchPublicId: string, requestId: string): Promise<SchedulingData>;
+  listScheduleSlots(actor: ClinicPrincipal, branchPublicId: string, serviceDate: string, requestId: string): Promise<ScheduleSlot[]>;
   createSchedule(actor: ClinicPrincipal, input: CreateScheduleInput, requestId: string): Promise<string>;
+  updateSchedule(actor: ClinicPrincipal, publicId: string, rowVersion: string,
+    input: Omit<CreateScheduleInput, 'branchPublicId'>, requestId: string): Promise<void>;
+  deleteSchedule(actor: ClinicPrincipal, publicId: string, rowVersion: string, requestId: string): Promise<void>;
   listMySchedules(actor: ClinicPrincipal, requestId: string): Promise<DoctorWorkingSchedule[]>;
   decideSchedule(actor: ClinicPrincipal, schedulePublicId: string, decision: 'CONFIRM' | 'REJECT',
     reason: string | null, requestId: string): Promise<void>;

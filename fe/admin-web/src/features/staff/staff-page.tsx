@@ -10,7 +10,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { useAuth } from '../auth/auth-context'
+import { PasswordInput } from '../auth/password-input'
 import { apiClient } from '../../shared/api/client'
+import { CollapsiblePanel } from '../../shared/ui/collapsible-panel'
 
 const employeeLabels: Record<EmployeeType, string> = {
   DOCTOR: 'Bác sĩ',
@@ -117,7 +119,7 @@ function CreateStaffForm({
           {errors.username && <span className="field-error">Tối thiểu 3 ký tự.</span>}
         </label>
         <label>Mật khẩu tạm
-          <input type="password" autoComplete="new-password"
+          <PasswordInput autoComplete="new-password"
             {...register('temporaryPassword', { required: 'Bắt buộc', minLength: 12 })} />
           {errors.temporaryPassword && <span className="field-error">Tối thiểu 12 ký tự.</span>}
         </label>
@@ -333,8 +335,8 @@ function StaffDetail({
         <button type="submit" disabled={busy}>Lưu hồ sơ</button>
       </form>
 
+      <CollapsiblePanel title="Tài khoản và phân quyền" detail={`${staff.roles.length} vai trò`} defaultOpen={false}>
       <div className="security-actions">
-        <h3>Tài khoản và phân quyền</h3>
         <label>Lý do thao tác
           <input value={reason} onChange={(event) => setReason(event.target.value)}
             placeholder="Bắt buộc khi khóa, mở khóa hoặc thu hồi role" />
@@ -372,7 +374,7 @@ function StaffDetail({
             <button type="button" disabled={busy || !roleCode} onClick={() => grant.mutate()}>Gán role</button>
           </div>
         )}
-      </div>
+      </div></CollapsiblePanel>
       {serverError && <div className="form-error" role="alert">{serverError}</div>}
     </section>
   )

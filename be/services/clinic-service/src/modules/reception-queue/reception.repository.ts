@@ -1,8 +1,8 @@
 import { executeCommand, sql } from '../../infrastructure/database/sql-database.js';
 import type { ClinicPrincipal } from '../identity/index.js';
 import type {
-  CheckInCandidate, QueueActionResult, QueueCommandResult, QueueTicket, ReceptionPatient, ReceptionRepository,
-  ReceptionWorkspace, WalkInInput,
+  CheckInCandidate, QueueActionResult, QueueCommandResult, QueueSessionResult, QueueTicket, ReceptionPatient, ReceptionRepository,
+  ReceptionWorkspace, PublicQueueBoard, WalkInInput,
 } from './reception.types.js';
 
 type Row = Record<string, unknown>;
@@ -66,6 +66,23 @@ function command(result: Awaited<ReturnType<typeof executeCommand>>): QueueComma
 }
 
 export class SqlReceptionRepository implements ReceptionRepository {
+  async publicQueueBoard(branchPublicId: string, requestId: string): Promise<PublicQueueBoard> {
+    const result = await executeCommand<Row>('dbo.sp_clinic_public_queue_board', [
+      { name: 'branch_public_id', type: sql.UniqueIdentifier, value: branchPublicId },
+    ], { requestId });
+    const sets = result.recordsets as unknown as Row[][];
+    const branch = sets[0]?.[0];
+    if (!branch) throw new Error('Public queue board returned no branch.');
+    return {
+      branch: { publicId: String(branch.publicId), name: String(branch.name), businessDate: dateOnly(branch.businessDate) },
+      tickets: (sets[1] ?? []).map((row) => ({
+        displayNumber: String(row.displayNumber), status: row.status as 'WAITING' | 'CALLED' | 'SERVING',
+        roomName: nullableText(row.roomName), calledAtUtc: nullableUtc(row.calledAtUtc),
+        stage: row.stage as 'RECEPTION' | 'EXAM',
+      })),
+    };
+  }
+
   async branches(actor: ClinicPrincipal, requestId: string) {
     const result = await executeCommand<Row>('dbo.sp_clinic_reception_branches', [
       { name: 'actor_user_id', type: sql.BigInt, value: actor.userId },
@@ -83,6 +100,9 @@ export class SqlReceptionRepository implements ReceptionRepository {
     if (!branchRow) throw new Error('Reception procedure returned no branch.');
     return {
       branch: { ...branchMetadata(branchRow), businessDate: dateOnly(branchRow.businessDate),
+        queueSessionStatus: branchRow.queueSessionStatus as ReceptionWorkspace['branch']['queueSessionStatus'],
+        queueLastNumber: Number(branchRow.queueLastNumber), openTicketCount: Number(branchRow.openTicketCount),
+        activeAppointmentCount: Number(branchRow.activeAppointmentCount),
         checkInEarlyMinutes: Number(branchRow.checkInEarlyMinutes), checkInLateMinutes: Number(branchRow.checkInLateMinutes),
         walkInMaxWaitMinutes: Number(branchRow.walkInMaxWaitMinutes) },
       queue: (sets[1] ?? []).map(ticket), appointments: (sets[2] ?? []).map(candidate),
@@ -164,6 +184,20 @@ export class SqlReceptionRepository implements ReceptionRepository {
     return { queueTicketPublicId: String(row.queueTicketPublicId),
       encounterPublicId: String(row.encounterPublicId), displayNumber: String(row.displayNumber),
       status: row.status as QueueActionResult['status'] };
+  }
+
+  async changeQueueSessionStatus(actor: ClinicPrincipal, branchPublicId: string, action: 'CLOSE' | 'REOPEN',
+    reason: string, requestId: string): Promise<QueueSessionResult> {
+    const result = await executeCommand<Row>('dbo.sp_clinic_change_queue_session_status', [
+      { name: 'actor_user_id', type: sql.BigInt, value: actor.userId },
+      { name: 'branch_public_id', type: sql.UniqueIdentifier, value: branchPublicId },
+      { name: 'action', type: sql.VarChar(10), value: action },
+      { name: 'reason', type: sql.NVarChar(500), value: reason },
+    ], { requestId, actorUserId: actor.userId });
+    const row = result.recordset[0];
+    if (!row) throw new Error('Queue session command returned no session.');
+    return { publicId: String(row.publicId), businessDate: dateOnly(row.businessDate),
+      status: row.status as QueueSessionResult['status'], lastNumber: Number(row.lastNumber) };
   }
 
   async cancelEncounter(actor: ClinicPrincipal, encounterPublicId: string, reason: string, requestId: string) {

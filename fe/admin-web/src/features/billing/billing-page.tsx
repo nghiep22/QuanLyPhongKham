@@ -1,9 +1,11 @@
 import { ApiClientError } from '@clinic/generated-api-client'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { apiClient } from '../../shared/api/client'
 import { clearPendingOperation, executeIdempotent, hasPendingOperation, verifyPendingOperation } from '../../shared/api/idempotent-operation'
 import { invoicePrintDocument, openPrintDocument, paymentReceiptPrintDocument, refundReceiptPrintDocument } from '../../shared/printing'
+import { CollapsiblePanel } from '../../shared/ui/collapsible-panel'
 import { useAuth } from '../auth/auth-context'
 
 function message(error: unknown) {
@@ -49,9 +51,12 @@ function InsuranceEditor({ serverAmount, busy, onSave }: {
 
 export function BillingPage() {
   const { user } = useAuth()
+  const [params] = useSearchParams()
+  const requestedBranchId = params.get('branchId') ?? ''
+  const focusedEncounterId = params.get('encounterId') ?? ''
   const queryClient = useQueryClient()
-  const [branchId, setBranchId] = useState('')
-  const [selectedId, setSelectedId] = useState('')
+  const [branchId, setBranchId] = useState(requestedBranchId)
+  const [selectedOverrideId, setSelectedId] = useState('')
   const [busy, setBusy] = useState('')
   const [error, setError] = useState<unknown>(null)
   const [notice, setNotice] = useState('')
@@ -68,12 +73,18 @@ export function BillingPage() {
   const [transactionId, setTransactionId] = useState('')
 
   const branches = useQuery({ queryKey: ['billing-branches'], queryFn: () => apiClient.billing.branches() })
-  const selectedBranch = branchId || branches.data?.data[0]?.publicId || ''
+  const selectedBranch = branches.data?.data.some((branch) => branch.publicId === branchId)
+    ? branchId : branches.data?.data[0]?.publicId || ''
+  const workspace = useQuery({ queryKey: ['billing-workspace', selectedBranch],
+    queryFn: () => apiClient.billing.workspace(selectedBranch), enabled: Boolean(selectedBranch) })
+  const focusedInvoice = focusedEncounterId && (!requestedBranchId || requestedBranchId === selectedBranch)
+    ? workspace.data?.data.invoices.find((item) => item.encounterPublicId === focusedEncounterId)?.publicId
+      ?? workspace.data?.data.encounters.find((item) => item.publicId === focusedEncounterId)?.activeInvoicePublicId
+    : null
+  const selectedId = selectedOverrideId || focusedInvoice || ''
   const currentContext = useRef({ branchId: selectedBranch, invoiceId: selectedId })
   useLayoutEffect(() => { currentContext.current = { branchId: selectedBranch, invoiceId: selectedId } },
     [selectedBranch, selectedId])
-  const workspace = useQuery({ queryKey: ['billing-workspace', selectedBranch],
-    queryFn: () => apiClient.billing.workspace(selectedBranch), enabled: Boolean(selectedBranch) })
   const invoice = useQuery({ queryKey: ['billing-invoice', selectedId],
     queryFn: () => apiClient.billing.get(selectedId), enabled: Boolean(selectedId) })
 
@@ -173,8 +184,19 @@ export function BillingPage() {
     {workspace.isLoading ? <section className="panel page-state">Đang tải dữ liệu thu ngân…</section>
       : workspace.error ? <section className="panel error-state page-state">{message(workspace.error)}</section>
         : data && <>
-          <section className="panel"><h2>Lượt khám có thể lập hóa đơn</h2>
-            <div className="clinical-list-grid">{data.encounters.map((encounter) => <article className="clinical-record" key={encounter.publicId}>
+          {focusedEncounterId && (!requestedBranchId || requestedBranchId === selectedBranch)
+            && <div className="panel workflow-context" role="status">
+            <strong>Lượt khám được chuyển đến thu ngân</strong>
+            {data.encounters.some((item) => item.publicId === focusedEncounterId)
+              || data.invoices.some((item) => item.encounterPublicId === focusedEncounterId)
+              ? <span>Lượt được đánh dấu bên dưới. Hóa đơn đã có sẽ mở tự động.</span>
+              : <span>Chưa thấy lượt này trong phạm vi lập hóa đơn. Tải lại sau khi hoàn tất công việc lâm sàng và cấp thuốc.</span>}
+          </div>}
+          <CollapsiblePanel title="Lượt khám có thể lập hóa đơn" detail={`${data.encounters.length} lượt`}>
+            <div className="clinical-list-grid">{data.encounters.map((encounter) => <article
+              className={`clinical-record${encounter.publicId === focusedEncounterId
+                && (!requestedBranchId || requestedBranchId === selectedBranch) ? ' workflow-focused' : ''}`}
+              key={encounter.publicId}>
               <strong>{encounter.patientName} · {encounter.patientCode}</strong>
               <p>{encounter.code} · <span className="status">{encounter.status}</span></p>
               {encounter.activeInvoicePublicId
@@ -182,7 +204,7 @@ export function BillingPage() {
                   Mở hóa đơn {encounter.activeInvoiceStatus}</button>
                 : <button type="button" disabled={Boolean(busy)} onClick={() => void create(encounter.publicId)}>Tạo hóa đơn</button>}
             </article>)}</div>
-            {!data.encounters.length && <p>Chưa có lượt khám trong phạm vi lập hóa đơn.</p>}</section>
+            {!data.encounters.length && <p>Chưa có lượt khám trong phạm vi lập hóa đơn.</p>}</CollapsiblePanel>
           <div className="clinical-workspace"><section className="panel clinical-list"><h2>Hóa đơn gần đây</h2>
             {data.invoices.map((entry) => <button type="button" key={entry.publicId}
               className={`clinical-list-item ${selectedId === entry.publicId ? 'selected' : ''}`}
@@ -236,7 +258,7 @@ export function BillingPage() {
                         {paymentMethod !== 'CASH' && <label>Mã giao dịch<input required maxLength={150} value={transactionId}
                           onChange={(event) => setTransactionId(event.target.value)} /></label>}
                         <button type="submit" disabled={Boolean(busy)}>Ghi nhận thanh toán</button></form></section>}
-                    {!!bill.payments.length && <section className="panel"><h2>Thanh toán & hoàn tiền</h2>
+                    {!!bill.payments.length && <CollapsiblePanel title="Thanh toán & hoàn tiền" detail={`${bill.payments.length} lần thu · ${bill.refunds.length} lần hoàn`} defaultOpen={false}>
                       {bill.payments.map((payment) => <article className="clinical-record" key={payment.publicId}>
                         <strong>{payment.number} · {money(payment.amount)}</strong><p>{methodName[payment.method] ?? payment.method}</p>
                         <small>Còn có thể hoàn {money(payment.refundableAmount)}</small>
@@ -249,7 +271,7 @@ export function BillingPage() {
                         <p>Hoàn {entry.number}: {money(entry.amount)} · {entry.reason}</p>
                         {entry.status === 'SUCCEEDED' && <button type="button" className="secondary"
                           onClick={() => openPrintDocument(refundReceiptPrintDocument(branch, bill, entry, user?.displayName ?? null))}>
-                          In phiếu hoàn tiền</button>}</article>)}</section>}
+                          In phiếu hoàn tiền</button>}</article>)}</CollapsiblePanel>}
                   </>}</div></div>
         </>}
   </>

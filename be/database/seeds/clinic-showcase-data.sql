@@ -1,9 +1,12 @@
 /*
   Synthetic clinic showcase data for local development only.
-  10 doctors, 20 services, 30 patients, 40 medicines, 40 batches and balances,
-  30 appointment slots and 20 confirmed appointments. Codes use the D26 prefix.
+  40 doctors alternating morning/evening shifts in 20 dedicated rooms,
+  20 services, 30 patients, 40 medicines, 1680 hourly slots and 14 confirmed appointments
+  over seven days starting today.
+  Codes use the D26 prefix.
   No real patient identifiers, registration numbers, manufacturers or credentials.
-  Run with sqlcmd -b -f 65001. Re-running checks natural keys and adds missing rows.
+  Run via refresh-clinic-showcase-week.sql with sqlcmd -b -f 65001.
+  Re-running this seed within the same day checks natural keys and adds missing rows.
 */
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
@@ -21,9 +24,7 @@ IF OBJECT_ID(N'dbo.medicines', N'U') IS NULL
     THROW 54101, N'Chưa có schema phòng khám.', 1;
 
 DECLARE @today date = CONVERT(date, GETDATE());
-DECLARE @slot_date date;
--- Keep the appointment date between 14 and 20 days ahead, on a Monday.
-SET @slot_date = DATEADD(day, 14 + ((7 - DATEDIFF(day, CONVERT(date,'19000101'), @today) % 7) % 7), @today);
+DECLARE @slot_date date = @today;
 DECLARE @branch_id bigint = (SELECT branch_id FROM dbo.branches WHERE branch_code='MAIN');
 DECLARE @actor_id bigint = (SELECT TOP (1) u.user_id FROM dbo.users u
     JOIN dbo.user_roles ur ON ur.user_id=u.user_id AND ur.is_active=1
@@ -72,7 +73,49 @@ INSERT @doctors VALUES
     (3,N'Lê Thu Hà',3),(4,N'Phạm Đức Long',4),
     (5,N'Võ Thanh Tâm',5),(6,N'Đặng Ngọc Mai',1),
     (7,N'Bùi Gia Huy',1),(8,N'Hoàng Khánh Linh',1),
-    (9,N'Đỗ Hữu Phước',2),(10,N'Ngô Phương Thảo',4);
+    (9,N'Đỗ Hữu Phước',2),(10,N'Ngô Phương Thảo',4),
+    (11,N'Võ Thu Trang',3),(12,N'Phan Minh Quân',5),
+    (13,N'Nguyễn Hải Đăng',1),(14,N'Trần Bảo Châu',2),
+    (15,N'Lê Minh Khôi',4),(16,N'Phạm Thùy Dương',1),
+    (17,N'Võ Quốc Hưng',1),(18,N'Đặng Hà Linh',1),
+    (19,N'Bùi Đức Thành',1),(20,N'Hoàng Mỹ Anh',1),
+    (21,N'Đỗ Thanh Tùng',2),(22,N'Ngô Bích Ngọc',4),
+    (23,N'Nguyễn Văn Khoa',1),(24,N'Trần Thu Uyên',1),
+    (25,N'Lê Quốc Duy',1),(26,N'Phạm Ngọc Trinh',1),
+    (27,N'Võ Minh Nhật',1),(28,N'Đặng Khánh Hòa',1),
+    (29,N'Bùi Thanh Phong',1),(30,N'Hoàng Ngọc Diệp',1),
+    (31,N'Đỗ Gia Bảo',1),(32,N'Ngô Thanh Hà',1),
+    (33,N'Nguyễn Đức Tín',1),(34,N'Trần Minh Thư',1),
+    (35,N'Lê Nhật Nam',1),(36,N'Phạm Hà My',1),
+    (37,N'Võ Quang Vũ',5),(38,N'Đặng Anh Thư',5),
+    (39,N'Bùi Minh Trí',1),(40,N'Hoàng Thảo Vy',1);
+
+-- Each service owns one room and has a distinct doctor on each shift.
+DECLARE @service_staff TABLE (service_no int PRIMARY KEY,
+    day_doctor_no int UNIQUE, evening_doctor_no int UNIQUE);
+INSERT @service_staff VALUES
+    (1,1,13),(2,2,14),(3,3,11),(4,4,15),(5,5,12),
+    (6,6,16),(7,17,18),(8,19,20),(9,9,21),(10,10,22),
+    (11,23,24),(12,25,26),(13,27,28),(14,29,30),(15,31,32),
+    (16,33,34),(17,35,36),(18,37,38),(19,39,40),(20,7,8);
+DECLARE @room_coverage TABLE (room_no int PRIMARY KEY, room_name nvarchar(150),
+    room_type varchar(30), day_doctor_no int, evening_doctor_no int);
+INSERT @room_coverage
+SELECT s.n,
+    CASE s.n
+      WHEN 1 THEN N'Phòng khám nội tổng quát' WHEN 2 THEN N'Phòng nhi khoa'
+      WHEN 3 THEN N'Phòng tai mũi họng' WHEN 4 THEN N'Phòng da liễu'
+      WHEN 5 THEN N'Phòng tim mạch' WHEN 6 THEN N'Phòng tư vấn dinh dưỡng'
+      WHEN 7 THEN N'Phòng khám sức khỏe định kỳ' WHEN 8 THEN N'Phòng tái khám nội khoa'
+      WHEN 9 THEN N'Phòng tái khám nhi khoa' WHEN 10 THEN N'Phòng tái khám da liễu'
+      WHEN 18 THEN N'Phòng điện tâm đồ' WHEN 19 THEN N'Phòng siêu âm ổ bụng'
+      WHEN 20 THEN N'Phòng X-quang ngực'
+      ELSE CONCAT(N'Phòng xét nghiệm ',RIGHT(CONCAT('00',s.n),2)) END,
+    CASE WHEN s.kind IN ('LAB','IMAGING','PROCEDURE') THEN s.kind ELSE 'CONSULTATION' END,
+    staff.day_doctor_no,staff.evening_doctor_no
+FROM @services s JOIN @service_staff staff ON staff.service_no=s.n;
+DECLARE @service_rooms TABLE (service_no int PRIMARY KEY, room_no int);
+INSERT @service_rooms SELECT n,n FROM @services;
 
 DECLARE @patients TABLE (n int PRIMARY KEY, full_name nvarchar(200), gender varchar(10));
 INSERT @patients VALUES
@@ -164,10 +207,17 @@ BEGIN TRY
           WHERE p.branch_id=@branch_id AND p.service_id=s.service_id);
 
     INSERT dbo.rooms(branch_id,room_code,room_name,room_type,floor_no,capacity,is_active)
-    SELECT @branch_id,CONCAT('D26-CONS-',RIGHT(CONCAT('00',d.n),2)),
-        CONCAT(N'Phòng khám ',RIGHT(CONCAT('00',d.n),2)),'CONSULTATION',1,1,1
-    FROM @doctors d WHERE NOT EXISTS (SELECT 1 FROM dbo.rooms r
-        WHERE r.branch_id=@branch_id AND r.room_code=CONCAT('D26-CONS-',RIGHT(CONCAT('00',d.n),2)));
+    SELECT @branch_id,CONCAT('D26-CONS-',RIGHT(CONCAT('00',c.room_no),2)),
+        c.room_name,c.room_type,1,1,1
+    FROM @room_coverage c WHERE NOT EXISTS (SELECT 1 FROM dbo.rooms r
+        WHERE r.branch_id=@branch_id
+          AND r.room_code=CONCAT('D26-CONS-',RIGHT(CONCAT('00',c.room_no),2)));
+
+    UPDATE r SET room_name=c.room_name,room_type=c.room_type,capacity=1
+    FROM dbo.rooms r JOIN @room_coverage c
+      ON r.room_code=CONCAT('D26-CONS-',RIGHT(CONCAT('00',c.room_no),2))
+    WHERE r.branch_id=@branch_id
+      AND (r.room_name<>c.room_name OR r.room_type<>c.room_type OR r.capacity<>1);
 
     -- Valid Argon2 hash of an undisclosed random secret: displayable doctors,
     -- with no published sign-in credentials.
@@ -188,7 +238,8 @@ BEGIN TRY
         date_of_birth,gender,hire_date,employment_status,is_active)
     SELECT u.user_id,@branch_id,CONCAT('D26-EMP-',RIGHT(CONCAT('00',d.n),2)),
         'DOCTOR',d.full_name,DATEFROMPARTS(1975+d.n,1+(d.n%12),10),
-        CASE WHEN d.n IN (1,3,6,8,10) THEN 'FEMALE' ELSE 'MALE' END,
+        CASE WHEN d.n IN (1,3,6,8,10,11,14,16,18,20,22,24,26,28,30,32,34,36,38,40)
+          THEN 'FEMALE' ELSE 'MALE' END,
         CONVERT(date,'20250101'),'ACTIVE',1
     FROM @doctors d JOIN dbo.users u
       ON u.username_normalized=CONCAT('d26.doctor.',RIGHT(CONCAT('00',d.n),2))
@@ -221,14 +272,31 @@ BEGIN TRY
     WHERE NOT EXISTS (SELECT 1 FROM dbo.doctor_specialties ds
         WHERE ds.doctor_id=x.doctor_id AND ds.specialty_id=sp.specialty_id);
 
-    INSERT dbo.doctor_services(doctor_id,service_id,custom_duration_min,is_active)
-    SELECT x.doctor_id,s.service_id,30,1
-    FROM @doctors d JOIN dbo.employees e
-      ON e.employee_code=CONCAT('D26-EMP-',RIGHT(CONCAT('00',d.n),2))
+    DECLARE @desired_doctor_services TABLE (doctor_id bigint, service_id bigint,
+        PRIMARY KEY(doctor_id,service_id));
+    INSERT @desired_doctor_services(doctor_id,service_id)
+    SELECT x.doctor_id,s.service_id
+    FROM @service_rooms sr JOIN @room_coverage c ON c.room_no=sr.room_no
+    CROSS APPLY (VALUES(c.day_doctor_no),(c.evening_doctor_no)) pairing(doctor_no)
+    JOIN dbo.employees e ON e.employee_code=CONCAT('D26-EMP-',RIGHT(CONCAT('00',pairing.doctor_no),2))
     JOIN dbo.doctors x ON x.employee_id=e.employee_id
-    JOIN dbo.services s ON s.service_code=CONCAT('D26-SVC-',RIGHT(CONCAT('00',d.n),2))
+    JOIN dbo.services s ON s.service_code=CONCAT('D26-SVC-',RIGHT(CONCAT('00',sr.service_no),2));
+
+    UPDATE ds SET is_active=0
+    FROM dbo.doctor_services ds JOIN dbo.services s ON s.service_id=ds.service_id
+    WHERE s.service_code LIKE 'D26-SVC-%' AND ds.is_active=1
+      AND NOT EXISTS (SELECT 1 FROM @desired_doctor_services wanted
+          WHERE wanted.doctor_id=ds.doctor_id AND wanted.service_id=ds.service_id);
+
+    UPDATE ds SET is_active=1,custom_duration_min=30
+    FROM dbo.doctor_services ds JOIN @desired_doctor_services wanted
+      ON wanted.doctor_id=ds.doctor_id AND wanted.service_id=ds.service_id
+    WHERE ds.is_active=0 OR ds.custom_duration_min IS NULL OR ds.custom_duration_min<>30;
+
+    INSERT dbo.doctor_services(doctor_id,service_id,custom_duration_min,is_active)
+    SELECT wanted.doctor_id,wanted.service_id,30,1 FROM @desired_doctor_services wanted
     WHERE NOT EXISTS (SELECT 1 FROM dbo.doctor_services ds
-        WHERE ds.doctor_id=x.doctor_id AND ds.service_id=s.service_id);
+        WHERE ds.doctor_id=wanted.doctor_id AND ds.service_id=wanted.service_id);
 
     INSERT dbo.patients(patient_code,registration_branch_id,full_name,date_of_birth,gender,
         province,status,created_by_user_id)
@@ -306,72 +374,104 @@ BEGIN TRY
 
     INSERT dbo.doctor_working_schedules(doctor_id,branch_id,room_id,weekday_iso,
         local_start_time,local_end_time,slot_duration_min,booking_horizon_days,
-        effective_from,is_active,workflow_status,published_at_utc,created_by_user_id)
-    SELECT x.doctor_id,@branch_id,r.room_id,1,CONVERT(time,'08:00'),CONVERT(time,'10:00'),
-        30,60,DATEADD(day,-7,@slot_date),1,'PUBLISHED',SYSUTCDATETIME(),@actor_id
-    FROM @doctors d JOIN dbo.employees e
-      ON e.employee_code=CONCAT('D26-EMP-',RIGHT(CONCAT('00',d.n),2))
+        effective_from,effective_to,is_active,workflow_status,published_at_utc,created_by_user_id)
+    SELECT x.doctor_id,@branch_id,r.room_id,
+        (DATEDIFF(day,CONVERT(date,'19000101'),day_of_week.service_date)%7)+1,
+        shift.local_start_time,shift.local_end_time,
+        60,60,day_of_week.service_date,day_of_week.service_date,1,'PUBLISHED',SYSUTCDATETIME(),@actor_id
+    FROM @room_coverage c
+    CROSS APPLY (VALUES
+        (c.day_doctor_no,CONVERT(time,'08:00'),CONVERT(time,'14:00')),
+        (c.evening_doctor_no,CONVERT(time,'14:00'),CONVERT(time,'20:00'))
+    ) shift(doctor_no,local_start_time,local_end_time)
+    JOIN dbo.employees e
+      ON e.employee_code=CONCAT('D26-EMP-',RIGHT(CONCAT('00',shift.doctor_no),2))
     JOIN dbo.doctors x ON x.employee_id=e.employee_id
     JOIN dbo.rooms r ON r.branch_id=@branch_id
-      AND r.room_code=CONCAT('D26-CONS-',RIGHT(CONCAT('00',d.n),2))
+      AND r.room_code=CONCAT('D26-CONS-',RIGHT(CONCAT('00',c.room_no),2))
+    CROSS JOIN (VALUES(0),(1),(2),(3),(4),(5),(6)) day_offset(n)
+    CROSS APPLY (SELECT DATEADD(day,day_offset.n,@slot_date) AS service_date) day_of_week
     WHERE NOT EXISTS (SELECT 1 FROM dbo.doctor_working_schedules w
         WHERE w.doctor_id=x.doctor_id AND w.branch_id=@branch_id
-          AND w.weekday_iso=1 AND w.local_start_time=CONVERT(time,'08:00')
-          AND w.is_active=1);
+          AND w.weekday_iso=(DATEDIFF(day,CONVERT(date,'19000101'),day_of_week.service_date)%7)+1
+          AND w.local_start_time=shift.local_start_time
+          AND w.local_end_time=shift.local_end_time
+          AND w.effective_from=day_of_week.service_date
+          AND w.effective_to=day_of_week.service_date AND w.is_active=1);
 
     INSERT dbo.appointment_slots(working_schedule_id,doctor_id,branch_id,room_id,
         service_date_local,start_time_local,end_time_local,starts_at_utc,ends_at_utc,
         booking_opens_at_utc,booking_closes_at_utc,status)
-    SELECT w.working_schedule_id,w.doctor_id,@branch_id,w.room_id,@slot_date,
-        DATEADD(minute,v.minute_offset,CONVERT(time,'08:00')),
-        DATEADD(minute,v.minute_offset+30,CONVERT(time,'08:00')),
-        DATEADD(minute,60+v.minute_offset,CAST(@slot_date AS datetime2)),
-        DATEADD(minute,90+v.minute_offset,CAST(@slot_date AS datetime2)),
-        DATEADD(day,-30,DATEADD(minute,60+v.minute_offset,CAST(@slot_date AS datetime2))),
-        DATEADD(minute,-120,DATEADD(minute,60+v.minute_offset,CAST(@slot_date AS datetime2))),
+    SELECT w.working_schedule_id,w.doctor_id,@branch_id,w.room_id,day_of_week.service_date,
+        DATEADD(minute,v.minute_offset,w.local_start_time),
+        DATEADD(minute,v.minute_offset+60,w.local_start_time),
+        DATEADD(minute,DATEDIFF(minute,CONVERT(time,'00:00'),w.local_start_time)-420+v.minute_offset,
+            CAST(day_of_week.service_date AS datetime2)),
+        DATEADD(minute,DATEDIFF(minute,CONVERT(time,'00:00'),w.local_start_time)-360+v.minute_offset,
+            CAST(day_of_week.service_date AS datetime2)),
+        DATEADD(day,-30,DATEADD(minute,
+            DATEDIFF(minute,CONVERT(time,'00:00'),w.local_start_time)-420+v.minute_offset,
+            CAST(day_of_week.service_date AS datetime2))),
+        DATEADD(minute,-120,DATEADD(minute,
+            DATEDIFF(minute,CONVERT(time,'00:00'),w.local_start_time)-420+v.minute_offset,
+            CAST(day_of_week.service_date AS datetime2))),
         'OPEN'
     FROM dbo.doctor_working_schedules w
     JOIN dbo.doctors x ON x.doctor_id=w.doctor_id
     JOIN dbo.employees e ON e.employee_id=x.employee_id
-    CROSS JOIN (VALUES(0),(30),(60)) v(minute_offset)
-    WHERE e.employee_code LIKE 'D26-EMP-%' AND w.weekday_iso=1
-      AND w.effective_from<=@slot_date AND (w.effective_to IS NULL OR w.effective_to>=@slot_date)
+    CROSS APPLY (SELECT w.effective_from AS service_date) day_of_week
+    CROSS JOIN (VALUES(0),(60),(120),(180),(240),(300)) v(minute_offset)
+    WHERE e.employee_code LIKE 'D26-EMP-%'
+      AND w.local_start_time IN (CONVERT(time,'08:00'),CONVERT(time,'14:00'))
+      AND w.local_end_time=DATEADD(hour,6,w.local_start_time)
+      AND w.effective_from BETWEEN @slot_date AND DATEADD(day,6,@slot_date)
+      AND w.effective_to=w.effective_from
       AND NOT EXISTS (SELECT 1 FROM dbo.appointment_slots s
-          WHERE s.doctor_id=w.doctor_id AND s.service_date_local=@slot_date
-            AND s.start_time_local=DATEADD(minute,v.minute_offset,CONVERT(time,'08:00')));
+          WHERE s.doctor_id=w.doctor_id AND s.service_date_local=day_of_week.service_date
+             AND s.start_time_local=DATEADD(minute,v.minute_offset,w.local_start_time));
 
     ;WITH ordered_slots AS (
-        SELECT s.slot_id,s.doctor_id,s.starts_at_utc,s.ends_at_utc,
-            ROW_NUMBER() OVER (ORDER BY e.employee_code,s.start_time_local) AS n
+        SELECT s.slot_id,s.doctor_id,s.service_date_local,s.starts_at_utc,s.ends_at_utc,
+            ROW_NUMBER() OVER (PARTITION BY s.service_date_local
+                ORDER BY s.start_time_local,e.employee_code) AS daily_n
         FROM dbo.appointment_slots s JOIN dbo.doctors x ON x.doctor_id=s.doctor_id
         JOIN dbo.employees e ON e.employee_id=x.employee_id
-        WHERE e.employee_code LIKE 'D26-EMP-%' AND s.service_date_local=@slot_date
-          AND s.start_time_local IN (CONVERT(time,'08:00'),CONVERT(time,'08:30'),CONVERT(time,'09:00'))
+        WHERE e.employee_code LIKE 'D26-EMP-%'
+           AND s.service_date_local BETWEEN @slot_date AND DATEADD(day,6,@slot_date)
+           AND s.start_time_local>=CONVERT(time,'08:00')
+           AND s.start_time_local<CONVERT(time,'14:00')
+           AND s.working_schedule_id IN (SELECT w.working_schedule_id FROM dbo.doctor_working_schedules w
+               WHERE w.effective_from=w.effective_to AND w.local_start_time=CONVERT(time,'08:00'))
     )
     INSERT dbo.appointments(appointment_code,branch_id,slot_id,patient_id,doctor_id,
         service_id,booking_channel,status,scheduled_start_utc,scheduled_end_utc,
         chief_complaint,booked_by_user_id,confirmed_by_user_id,confirmed_at_utc,occupies_slot)
-    SELECT CONCAT('D26-APT-',RIGHT(CONCAT('000',s.n),3)),@branch_id,s.slot_id,p.patient_id,
+    SELECT CONCAT('D26-WK-',CONVERT(char(8),s.service_date_local,112),'-',RIGHT(CONCAT('0',s.daily_n),2)),
+        @branch_id,s.slot_id,p.patient_id,
         s.doctor_id,svc.service_id,'COUNTER','CONFIRMED',s.starts_at_utc,s.ends_at_utc,
         N'Đăng ký khám theo lịch',@actor_id,@actor_id,SYSUTCDATETIME(),1
     FROM ordered_slots s JOIN dbo.patients p
-      ON p.patient_code=CONCAT('D26-PAT-',RIGHT(CONCAT('000',s.n),3))
+      ON p.patient_code=CONCAT('D26-PAT-',RIGHT(CONCAT('000',
+           DATEDIFF(day,@slot_date,s.service_date_local)*2+s.daily_n),3))
     JOIN dbo.doctors x ON x.doctor_id=s.doctor_id
     JOIN dbo.employees e ON e.employee_id=x.employee_id
     JOIN dbo.services svc ON svc.service_code=CONCAT('D26-SVC-',RIGHT(e.employee_code,2))
-    WHERE s.n<=20 AND NOT EXISTS (SELECT 1 FROM dbo.appointments a
-        WHERE a.appointment_code=CONCAT('D26-APT-',RIGHT(CONCAT('000',s.n),3)));
+    WHERE s.daily_n<=2 AND NOT EXISTS (SELECT 1 FROM dbo.appointments a
+        WHERE a.appointment_code=CONCAT('D26-WK-',CONVERT(char(8),s.service_date_local,112),
+            '-',RIGHT(CONCAT('0',s.daily_n),2)));
 
     IF (SELECT COUNT(*) FROM dbo.doctors d JOIN dbo.employees e ON e.employee_id=d.employee_id
-        WHERE e.employee_code LIKE 'D26-EMP-%')<>10
+        WHERE e.employee_code LIKE 'D26-EMP-%')<>40
        OR (SELECT COUNT(*) FROM dbo.services WHERE service_code LIKE 'D26-SVC-%')<>20
        OR (SELECT COUNT(*) FROM dbo.patients WHERE patient_code LIKE 'D26-PAT-%')<>30
        OR (SELECT COUNT(*) FROM dbo.medicines WHERE medicine_code LIKE 'D26-MED-%')<>40
-       OR (SELECT COUNT(*) FROM dbo.appointments WHERE appointment_code LIKE 'D26-APT-%')<>20
+       OR (SELECT COUNT(*) FROM dbo.appointments WHERE appointment_code LIKE 'D26-WK-%'
+           AND scheduled_start_utc>=DATEADD(hour,1,CAST(@slot_date AS datetime2))
+           AND scheduled_start_utc<DATEADD(hour,1,DATEADD(day,7,CAST(@slot_date AS datetime2))))<>14
         THROW 54103, N'Số lượng dữ liệu minh họa không đạt mức yêu cầu.', 1;
 
     COMMIT TRANSACTION;
-    PRINT N'Đã đồng bộ dữ liệu minh họa: 10 bác sĩ, 20 dịch vụ, 30 bệnh nhân, 40 thuốc, 20 lịch hẹn.';
+    PRINT N'Đã đồng bộ dữ liệu minh họa: 40 bác sĩ, 20 phòng riêng, 1680 slot và 14 lịch hẹn từ hôm nay.';
 END TRY
 BEGIN CATCH
     IF XACT_STATE()<>0 ROLLBACK TRANSACTION;
@@ -384,5 +484,7 @@ SELECT v.table_name,v.demo_rows FROM (VALUES
     ('patients',(SELECT COUNT(*) FROM dbo.patients WHERE patient_code LIKE 'D26-PAT-%')),
     ('medicines',(SELECT COUNT(*) FROM dbo.medicines WHERE medicine_code LIKE 'D26-MED-%')),
     ('medicine_batches',(SELECT COUNT(*) FROM dbo.medicine_batches WHERE batch_number LIKE 'D26-LOT-%')),
-    ('appointments',(SELECT COUNT(*) FROM dbo.appointments WHERE appointment_code LIKE 'D26-APT-%'))
+    ('appointments',(SELECT COUNT(*) FROM dbo.appointments WHERE appointment_code LIKE 'D26-WK-%'
+         AND scheduled_start_utc>=DATEADD(hour,1,CAST(@slot_date AS datetime2))
+         AND scheduled_start_utc<DATEADD(hour,1,DATEADD(day,7,CAST(@slot_date AS datetime2)))))
 ) v(table_name,demo_rows);

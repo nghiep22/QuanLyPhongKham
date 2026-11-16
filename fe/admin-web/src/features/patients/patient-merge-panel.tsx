@@ -3,6 +3,7 @@ import type { PatientBranch, PatientDetail, PatientMergePreview, PatientSummary 
 import { useQuery } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 import { apiClient } from '../../shared/api/client'
+import { CollapsiblePanel } from '../../shared/ui/collapsible-panel'
 
 function message(error: unknown) {
   if (!(error instanceof ApiClientError)) return 'Không thể kết nối hệ thống. Vui lòng thử lại.'
@@ -52,8 +53,7 @@ export function PatientMergePanel({ source, branches, onMerged }: {
     catch (cause) { setError(message(cause)); setPreview(null); setAcknowledged(false) }
     finally { setBusy(false) }
   }
-  return <section className="panel patient-form-panel">
-    <h3>Gộp hồ sơ trùng</h3>
+  return <CollapsiblePanel title="Gộp hồ sơ trùng" defaultOpen={false} className="patient-form-panel">
     <p>Chỉ quản trị viên toàn cục thực hiện. Hồ sơ đang mở là nguồn; chọn hồ sơ chuẩn để tiếp tục dùng.
       Lịch sử đã ký, đơn thuốc và hóa đơn giữ nguyên định danh gốc để bảo toàn dấu vết.</p>
     <form className="form-grid" onSubmit={(event) => void search(event)}>
@@ -101,5 +101,5 @@ export function PatientMergePanel({ source, branches, onMerged }: {
         <strong>{item.sourceCode} · {item.sourceName}</strong> · {new Date(item.mergedAtUtc).toLocaleString('vi-VN')}
         <p>{item.reason} · {item.performedByName}</p>
       </li>)}</ul> : <p>Chưa có hồ sơ nào được gộp vào.</p>}
-  </section>
+  </CollapsiblePanel>
 }
