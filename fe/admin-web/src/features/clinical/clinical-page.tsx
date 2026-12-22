@@ -12,6 +12,8 @@ import { apiClient } from '../../shared/api/client'
 import { clinicalReportPrintDocument, followUpReferralPrintDocument, openPrintDocument,
   serviceOrderPrintDocument } from '../../shared/printing'
 import { CollapsiblePanel } from '../../shared/ui/collapsible-panel'
+import { WorkListLimit, WorkListSearch } from '../../shared/ui/work-list-search'
+import { hidesOpenWork, useWorkListQuery } from '../../shared/work-list'
 import { workflowUrl } from '../../shared/workflow-url'
 import { getAdminAccess } from '../auth/admin-access'
 import { useAuth } from '../auth/auth-context'
@@ -25,6 +27,7 @@ const queueLabels: Record<string, string> = { WAITING: 'Chờ gọi', CALLED: '�
   SKIPPED: 'Đã bỏ qua', COMPLETED: 'Hoàn tất', CANCELLED: 'Đã hủy' }
 const diagnosisLabels: Record<string, string> = { PROVISIONAL: 'Sơ bộ', DIFFERENTIAL: 'Phân biệt', FINAL: 'Cuối cùng' }
 
+const listedStatuses = 'WAITING,IN_PROGRESS,COMPLETED,SIGNED'
 const encounterOrder: Record<ClinicalEncounterStatus, number> = {
   IN_PROGRESS: 0, WAITING: 1, COMPLETED: 2, SIGNED: 3, CANCELLED: 4,
 }
@@ -80,8 +83,13 @@ function DoctorClinicalPage() {
   const selectedBranchId = branches.data?.data.some((branch) => branch.publicId === branchId)
     ? branchId : branches.data?.data[0]?.publicId || ''
   const encounters = useQuery({ queryKey: ['clinical-encounters', selectedBranchId],
-    queryFn: () => apiClient.clinical.list(selectedBranchId, 'WAITING,IN_PROGRESS,COMPLETED,SIGNED'),
+    queryFn: () => apiClient.clinical.list(selectedBranchId, listedStatuses),
     enabled: Boolean(selectedBranchId), refetchInterval: 10_000 })
+  // Tìm kiếm là danh sách riêng: hàng chờ và số đang gọi luôn tính trên danh sách đầy đủ.
+  const [searchQuery, setSearchQuery] = useWorkListQuery(selectedBranchId)
+  const found = useQuery({ queryKey: ['clinical-encounters', selectedBranchId, 'search', searchQuery],
+    queryFn: () => apiClient.clinical.list(selectedBranchId, listedStatuses, searchQuery),
+    enabled: Boolean(selectedBranchId && searchQuery) })
   const nextQueue = useQuery({ queryKey: ['clinical-next-queue', selectedBranchId],
     queryFn: () => apiClient.clinical.nextQueueTicket(selectedBranchId),
     enabled: Boolean(selectedBranchId && !canManageReception), refetchInterval: 10_000 })
@@ -104,7 +112,10 @@ function DoctorClinicalPage() {
   if (!encounterId && preferred?.publicId) setEncounterId(preferred.publicId)
   const selectedEncounterId = encounterId || preferred?.publicId || ''
   const currentView = view ?? (preferred?.status === 'IN_PROGRESS' ? 'ACTIVE' : 'QUEUE')
-  const displayedEncounters = currentView === 'QUEUE' ? orderedEncounters.filter((item) => item.status === 'WAITING')
+  const listing = searchQuery ? found : encounters
+  const openHidden = hidesOpenWork(Boolean(encounters.data?.meta.truncated), encounters.data?.data ?? [],
+    (item) => item.status !== 'SIGNED')
+  const displayedEncounters = searchQuery ? found.data?.data ?? [] : currentView === 'QUEUE' ? orderedEncounters.filter((item) => item.status === 'WAITING')
     : currentView === 'ACTIVE' ? active : done
   const detail = useQuery({ queryKey: ['clinical-encounter', selectedEncounterId],
     queryFn: () => apiClient.clinical.get(selectedEncounterId), enabled: Boolean(selectedEncounterId), refetchInterval: 10_000 })
@@ -231,23 +242,28 @@ function DoctorClinicalPage() {
           <button type="button" className="secondary" onClick={() => setQueueTarget(null)}>Hủy</button></div></div>}
     </CollapsiblePanel>}
     <div className="clinical-workspace doctor-consultation-workspace">
-      <CollapsiblePanel title="Lượt khám của tôi" detail={`${displayedEncounters.length} lượt trong nhóm`}
+      <CollapsiblePanel title="Lượt khám của tôi" detail={`${displayedEncounters.length} lượt ${searchQuery ? 'khớp từ khóa' : 'trong nhóm'}`}
         scrollable className="compact-list-panel">
-        <div className="clinical-view-tabs" role="group" aria-label="Lọc lượt khám">
+        <WorkListSearch key={selectedBranchId} label="Tìm bệnh nhân hoặc mã lượt khám" query={searchQuery}
+          disabled={Boolean(busy)} onSearch={setSearchQuery} />
+        {!searchQuery && <div className="clinical-view-tabs" role="group" aria-label="Lọc lượt khám">
           {([['QUEUE', `Chờ khám (${waiting.length + skipped.length + (called ? 1 : 0)})`],
             ['ACTIVE', `Đang khám (${active.length})`], ['DONE', `Chờ ký & đã xong (${done.length})`]] as const)
             .map(([value, label]) => <button key={value} type="button" aria-pressed={currentView === value}
               className={currentView === value ? 'selected-choice' : 'secondary'} onClick={() => setView(value)}>{label}</button>)}
-        </div>
-        {encounters.isLoading ? <p>Đang tải lượt khám…</p> : encounters.error
-          ? <div className="form-error">{errorMessage(encounters.error)}</div>
+        </div>}
+        {(searchQuery || openHidden || currentView === 'DONE') && <WorkListLimit truncated={listing.data?.meta.truncated}
+          shown={listing.data?.data.length ?? 0} noun="lượt khám" searching={Boolean(searchQuery)} openHidden={openHidden} />}
+        {listing.isLoading ? <p>Đang tải lượt khám…</p> : listing.error
+          ? <div className="form-error">{errorMessage(listing.error)}</div>
           : displayedEncounters.length ? displayedEncounters.map((item) => <button type="button"
               key={item.publicId} className={`clinical-list-item ${selectedEncounterId === item.publicId ? 'selected' : ''}`}
               disabled={Boolean(busy)} onClick={() => chooseEncounter(item.publicId)}>
               <span className={`status status-${item.status.toLowerCase()}`}>{labels[item.status]}</span>
               <strong>{item.patient.fullName}</strong><small>{item.patient.code} · {item.code}</small>
               <small>{item.queue?.displayNumber ?? 'Chưa cấp số'} · {utc(item.arrivedAtUtc)}</small>
-            </button>) : <p className="empty-column">Không có lượt khám trong nhóm này.</p>}
+            </button>) : <p className="empty-column">{searchQuery
+              ? 'Không có lượt khám nào của bạn khớp từ khóa.' : 'Không có lượt khám trong nhóm này.'}</p>}
       </CollapsiblePanel>
       <div className="clinical-detail">
         {!selectedEncounterId ? <section className="panel page-state">Gọi bệnh nhân kế tiếp để bắt đầu, hoặc chọn một lượt trong danh sách.</section>

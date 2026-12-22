@@ -2459,10 +2459,12 @@ paths:
       operationId: listReceptionServicePrepayments
       summary: List follow-on service orders awaiting or confirming payment at reception
       security: [{ bearerAuth: [] }]
-      parameters: [{ $ref: '#/components/parameters/BranchPublicIdQuery' }]
+      parameters:
+        - $ref: '#/components/parameters/BranchPublicIdQuery'
+        - $ref: '#/components/parameters/WorkListSearchQuery'
       responses:
         '200':
-          description: Service orders and payment confirmation status.
+          description: Up to 200 service orders, unpaid before paid. meta.truncated reports that more rows match.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ServicePrepaymentListResponse' }
@@ -2854,9 +2856,10 @@ paths:
           required: false
           description: Comma-separated encounter statuses.
           schema: { type: string }
+        - $ref: '#/components/parameters/WorkListSearchQuery'
       responses:
         '200':
-          description: Up to 100 encounters, newest first.
+          description: Up to 100 encounters, unfinished before signed. meta.truncated reports that more rows match.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ClinicalEncounterListResponse' }
@@ -3239,10 +3242,13 @@ paths:
       operationId: getPharmacyWorkspace
       summary: Branch-scoped medicines, stock, prescriptions and low-stock alerts
       security: [{ bearerAuth: [] }]
-      parameters: [{ $ref: '#/components/parameters/BranchPublicIdQuery' }]
+      parameters:
+        - $ref: '#/components/parameters/BranchPublicIdQuery'
+        - $ref: '#/components/parameters/WorkListSearchQuery'
+        - $ref: '#/components/parameters/FocusedEncounterQuery'
       responses:
         '200':
-          description: Workspace for the actor's permitted branch and role.
+          description: Workspace for the actor's permitted branch and role, with up to 150 prescriptions, open ones first.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PharmacyWorkspaceResponse' }
@@ -3684,10 +3690,13 @@ paths:
       operationId: getBillingWorkspace
       summary: List billable encounters and recent invoices for one branch
       security: [{ bearerAuth: [] }]
-      parameters: [{ $ref: '#/components/parameters/BranchPublicIdQuery' }]
+      parameters:
+        - $ref: '#/components/parameters/BranchPublicIdQuery'
+        - $ref: '#/components/parameters/WorkListSearchQuery'
+        - $ref: '#/components/parameters/FocusedEncounterQuery'
       responses:
         '200':
-          description: Branch billing workspace.
+          description: Branch billing workspace with up to 300 rows per list, unsettled ones first.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BillingWorkspaceResponse' }
@@ -4215,6 +4224,18 @@ components:
       schema:
         type: string
         pattern: '^"[A-Za-z0-9+/]{11}="$'
+    WorkListSearchQuery:
+      name: query
+      in: query
+      required: false
+      description: Matches part of the patient name, patient code or document code, including rows beyond the list limit.
+      schema: { type: string, maxLength: 100 }
+    FocusedEncounterQuery:
+      name: encounterPublicId
+      in: query
+      required: false
+      description: Encounter whose rows are listed first, so the list limit never hides them.
+      schema: { type: string, format: uuid }
     BranchPublicIdQuery:
       name: branchPublicId
       in: query
@@ -4667,6 +4688,13 @@ components:
         data: { $ref: '#/components/schemas/PatientClinicalSummary' }
         meta: { $ref: '#/components/schemas/ResponseMeta' }
         requestId: { $ref: '#/components/schemas/RequestId' }
+    WorkListMeta:
+      type: object
+      additionalProperties: false
+      required: [limit, truncated]
+      properties:
+        limit: { type: integer, minimum: 1 }
+        truncated: { type: boolean, description: More rows match than were returned. }
     ResponseMeta:
       type: object
       additionalProperties: true
@@ -7307,7 +7335,7 @@ components:
       required: [data, meta, requestId]
       properties:
         data: { type: array, items: { $ref: '#/components/schemas/ServicePrepaymentOrder' } }
-        meta: { $ref: '#/components/schemas/ResponseMeta' }
+        meta: { $ref: '#/components/schemas/WorkListMeta' }
         requestId: { $ref: '#/components/schemas/RequestId' }
     ServicePrepaymentRequest:
       type: object
@@ -7933,7 +7961,7 @@ components:
       required: [data, meta, requestId]
       properties:
         data: { type: array, items: { $ref: '#/components/schemas/ClinicalEncounterSummary' } }
-        meta: { $ref: '#/components/schemas/ResponseMeta' }
+        meta: { $ref: '#/components/schemas/WorkListMeta' }
         requestId: { $ref: '#/components/schemas/RequestId' }
     ClinicalNotesRequest:
       type: object
@@ -8675,8 +8703,9 @@ components:
         itemCount: { type: integer }
     PharmacyWorkspace:
       type: object
-      required: [locations, medicines, batches, prescriptions, lowStock]
+      required: [locations, medicines, batches, prescriptions, prescriptionsTruncated, lowStock]
       properties:
+        prescriptionsTruncated: { type: boolean }
         locations: { type: array, items: { $ref: '#/components/schemas/PharmacyLocation' } }
         medicines: { type: array, items: { $ref: '#/components/schemas/PharmacyMedicine' } }
         batches: { type: array, items: { $ref: '#/components/schemas/PharmacyBatch' } }
@@ -9016,8 +9045,10 @@ components:
         createdAtUtc: { type: string, format: date-time }
     BillingWorkspace:
       type: object
-      required: [encounters, invoices]
+      required: [encounters, encountersTruncated, invoices, invoicesTruncated]
       properties:
+        encountersTruncated: { type: boolean }
+        invoicesTruncated: { type: boolean }
         encounters: { type: array, items: { $ref: '#/components/schemas/BillableEncounter' } }
         invoices: { type: array, items: { $ref: '#/components/schemas/InvoiceSummary' } }
     BillingWorkspaceResponse:

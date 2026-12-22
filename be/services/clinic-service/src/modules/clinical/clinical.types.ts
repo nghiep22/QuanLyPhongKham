@@ -1,4 +1,5 @@
 import type { ClinicPrincipal } from '../identity/index.js';
+import type { LimitedList } from '../../shared/database/limited-rows.js';
 import type { ClinicalResultSchema } from '../organization-catalog/catalog.types.js';
 
 export type EncounterStatus = 'WAITING' | 'IN_PROGRESS' | 'COMPLETED' | 'SIGNED' | 'CANCELLED';
@@ -175,7 +176,8 @@ export type ClinicalCareWorkspace = { role: 'NURSE' | 'LAB_TECH'; branchPublicId
 export interface ClinicalRepository {
   careWorkspace(actor: ClinicPrincipal, requestId: string): Promise<ClinicalCareWorkspace>;
   branches(actor: ClinicPrincipal, requestId: string): Promise<ClinicalBranch[]>;
-  list(actor: ClinicPrincipal, branchPublicId: string, statuses: EncounterStatus[], requestId: string): Promise<ClinicalEncounterSummary[]>;
+  list(actor: ClinicPrincipal, branchPublicId: string, statuses: EncounterStatus[], query: string | undefined,
+    requestId: string): Promise<LimitedList<ClinicalEncounterSummary>>;
   nextQueueTicket(actor: ClinicPrincipal, branchPublicId: string, requestId: string): Promise<DoctorNextQueueTicket | null>;
   get(actor: ClinicPrincipal, encounterPublicId: string, requestId: string): Promise<ClinicalEncounterDetail>;
   queueAction(actor: ClinicPrincipal, encounterPublicId: string, action: 'SKIP' | 'RECALL',

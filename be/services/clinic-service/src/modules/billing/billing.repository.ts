@@ -1,7 +1,8 @@
 import { executeCommand, sql } from '../../infrastructure/database/sql-database.js';
+import { limitedRows } from '../../shared/database/limited-rows.js';
 import type { ClinicPrincipal } from '../identity/index.js';
 import type {
-  BillingRepository, InvoiceDetail, InvoiceSummary, ManualInvoiceItemInput, MedicineReturnRefund, PaymentInput, RefundInput, ServiceRefund,
+  BillingRepository, InvoiceDetail, InvoiceSummary, ManualInvoiceItemInput, MedicineReturnRefund, PaymentInput, RefundInput, ServiceRefund, WorkspaceFilter,
 } from './billing.types.js';
 
 type Row = Record<string, unknown>;
@@ -31,15 +32,19 @@ export class SqlBillingRepository implements BillingRepository {
       email: nullable(r.email), addressLine: id(r.addressLine), ward: nullable(r.ward),
       district: nullable(r.district), province: nullable(r.province) }));
   }
-  async workspace(actor: ClinicPrincipal, branchPublicId: string, requestId: string) {
+  async workspace(actor: ClinicPrincipal, branchPublicId: string, filter: WorkspaceFilter, requestId: string) {
     const sets = rows(await executeCommand<Row>('dbo.sp_clinic_billing_workspace', [actorParam(actor),
-      uid('branch_public_id', branchPublicId)], ctx(actor, requestId)));
+      uid('branch_public_id', branchPublicId),
+      { name: 'query', type: sql.NVarChar(100), value: filter.query || null },
+      uid('encounter_public_id', filter.encounterPublicId ?? null)], ctx(actor, requestId)));
+    const encounters = limitedRows(sets[0] ?? [], 300); const invoices = limitedRows(sets[1] ?? [], 300);
     return {
-      encounters: (sets[0] ?? []).map((r) => ({ publicId: id(r.publicId), code: id(r.code), status: id(r.status),
+      encountersTruncated: encounters.truncated, invoicesTruncated: invoices.truncated,
+      encounters: encounters.items.map((r) => ({ publicId: id(r.publicId), code: id(r.code), status: id(r.status),
         completedAtUtc: utc(r.completedAtUtc), patientPublicId: id(r.patientPublicId),
         patientCode: id(r.patientCode), patientName: id(r.patientName),
         activeInvoicePublicId: nullable(r.activeInvoicePublicId), activeInvoiceStatus: nullable(r.activeInvoiceStatus) })),
-      invoices: (sets[1] ?? []).map(summary),
+      invoices: invoices.items.map(summary),
     };
   }
   async get(actor: ClinicPrincipal, invoicePublicId: string, requestId: string): Promise<InvoiceDetail> {

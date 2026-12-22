@@ -86,8 +86,8 @@ export class ClinicalService {
   async branches(actor: ClinicPrincipal, requestId: string) {
     try { return await this.repository.branches(actor, requestId); } catch (error) { mapError(error); }
   }
-  async list(actor: ClinicPrincipal, branchPublicId: string, statuses: EncounterStatus[], requestId: string) {
-    try { return await this.repository.list(actor, branchPublicId, statuses, requestId); } catch (error) { mapError(error); }
+  async list(actor: ClinicPrincipal, branchPublicId: string, statuses: EncounterStatus[], query: string | undefined, requestId: string) {
+    try { return await this.repository.list(actor, branchPublicId, statuses, query, requestId); } catch (error) { mapError(error); }
   }
   async nextQueueTicket(actor: ClinicPrincipal, branchPublicId: string, requestId: string) {
     try { return await this.repository.nextQueueTicket(actor, branchPublicId, requestId); }

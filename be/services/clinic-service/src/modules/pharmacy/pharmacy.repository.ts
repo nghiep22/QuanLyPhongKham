@@ -1,11 +1,12 @@
 import { executeCommand, sql } from '../../infrastructure/database/sql-database.js';
+import { limitedRows } from '../../shared/database/limited-rows.js';
 import type { ClinicPrincipal } from '../identity/index.js';
-import type { BatchInput, MedicineBatch, MedicineInput, MedicineReturnInput, PharmacyRepository, PrescriptionInput, PrescriptionItemInput } from './pharmacy.types.js';
+import type { BatchInput, MedicineBatch, MedicineInput, MedicineReturnInput, PharmacyRepository, PrescriptionInput, PrescriptionItemInput, WorkspaceFilter } from './pharmacy.types.js';
 
 type Row = Record<string, unknown>;
 const ctx = (actor: ClinicPrincipal, requestId: string) => ({ actorUserId: actor.userId, requestId });
 const actorParam = (actor: ClinicPrincipal) => ({ name: 'actor_user_id', type: sql.BigInt, value: actor.userId });
-const uid = (name: string, value: string) => ({ name, type: sql.UniqueIdentifier, value });
+const uid = (name: string, value: string | null) => ({ name, type: sql.UniqueIdentifier, value });
 const out = (name: string) => ({ name, type: sql.UniqueIdentifier, value: null, direction: 'output' as const });
 const date = (value: unknown) => value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
 const utc = (value: unknown) => value == null ? null : value instanceof Date ? value.toISOString() : String(value);
@@ -29,9 +30,12 @@ export class SqlPharmacyRepository implements PharmacyRepository {
     const result = await executeCommand<Row>('dbo.sp_clinic_pharmacy_branches', [actorParam(actor)], ctx(actor, requestId));
     return result.recordset.map((r) => ({ publicId: id(r.publicId), code: id(r.code), name: id(r.name), timezoneName: id(r.timezoneName) }));
   }
-  async workspace(actor: ClinicPrincipal, branchPublicId: string, requestId: string) {
+  async workspace(actor: ClinicPrincipal, branchPublicId: string, filter: WorkspaceFilter, requestId: string) {
     const sets = rows(await executeCommand<Row>('dbo.sp_clinic_pharmacy_workspace', [actorParam(actor),
-      uid('branch_public_id', branchPublicId)], ctx(actor, requestId)));
+      uid('branch_public_id', branchPublicId),
+      { name: 'query', type: sql.NVarChar(100), value: filter.query || null },
+      uid('encounter_public_id', filter.encounterPublicId ?? null)], ctx(actor, requestId)));
+    const prescriptions = limitedRows(sets[3] ?? [], 150);
     return {
       locations: (sets[0] ?? []).map((r) => ({ publicId: id(r.publicId), code: id(r.code), name: id(r.name),
         type: id(r.type), isDispensing: Boolean(r.isDispensing) })),
@@ -40,7 +44,8 @@ export class SqlPharmacyRepository implements PharmacyRepository {
         dosageForm: id(r.dosageForm), route: id(r.route), baseUnit: id(r.baseUnit),
         salePrice: id(r.salePrice), isActive: Boolean(r.isActive), allergenNames: allergenNames(r.allergensJson) })),
       batches: (sets[2] ?? []).map(mapBatch),
-      prescriptions: (sets[3] ?? []).map((r) => ({ publicId: id(r.publicId), code: id(r.code), status: id(r.status),
+      prescriptionsTruncated: prescriptions.truncated,
+      prescriptions: prescriptions.items.map((r) => ({ publicId: id(r.publicId), code: id(r.code), status: id(r.status),
         encounterPublicId: id(r.encounterPublicId), patientPublicId: id(r.patientPublicId),
         patientCode: id(r.patientCode), patientName: id(r.patientName), issuedAtUtc: utc(r.issuedAtUtc),
         validUntil: r.validUntil == null ? null : date(r.validUntil), itemCount: Number(r.itemCount) })),

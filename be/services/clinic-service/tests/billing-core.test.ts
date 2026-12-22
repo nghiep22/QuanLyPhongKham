@@ -30,7 +30,8 @@ function fixture() {
   const invoice = detail();
   const repository = {
     branches: vi.fn().mockResolvedValue([billingBranch]),
-    workspace: vi.fn().mockResolvedValue({ encounters: [], invoices: [] }),
+    workspace: vi.fn().mockResolvedValue({ encounters: [], invoices: [],
+      encountersTruncated: false, invoicesTruncated: false }),
     get: vi.fn().mockImplementation(async () => invoice), create: vi.fn().mockResolvedValue(invoiceId),
     synchronize: vi.fn().mockResolvedValue(undefined), addManualItem: vi.fn().mockResolvedValue(randomUUID()),
     setInsurance: vi.fn().mockResolvedValue(undefined), issue: vi.fn().mockImplementation(async () => { invoice.status = 'ISSUED'; }),
@@ -52,6 +53,15 @@ describe('billing API', () => {
     expect(result.body.data[0]).not.toHaveProperty('branchId');
     expect((await request(app).get('/api/v1/billing/workspace')
       .query({ branchPublicId: result.body.data[0].publicId }).set(authorization)).status).toBe(200);
+  });
+  it('forwards the workspace search and the encounter to keep in view', async () => {
+    const { app, repository } = fixture();
+    const query = { branchPublicId: billingBranch.publicId, query: ' HD-01 ', encounterPublicId: encounterId };
+    expect((await request(app).get('/api/v1/billing/workspace').query(query).set(authorization)).status).toBe(200);
+    expect(vi.mocked(repository.workspace).mock.calls[0]?.slice(1, 3)).toEqual([billingBranch.publicId,
+      { query: 'HD-01', encounterPublicId: encounterId }]);
+    expect((await request(app).get('/api/v1/billing/workspace')
+      .query({ ...query, encounterPublicId: 'sai' }).set(authorization)).status).toBe(400);
   });
   it('creates, synchronizes and issues an invoice with an idempotency key', async () => {
     const { app, repository } = fixture(); const key = randomUUID();

@@ -14,6 +14,8 @@ import { useAuth } from '../auth/auth-context'
 import { getAdminAccess } from '../auth/admin-access'
 import { MedicineRefundPanel } from './medicine-refund-panel'
 import { ServiceRefundPanel } from './service-refund-panel'
+import { WorkListLimit, WorkListSearch } from '../../shared/ui/work-list-search'
+import { hidesOpenWork, useWorkListQuery } from '../../shared/work-list'
 import { workflowUrl } from '../../shared/workflow-url'
 
 function message(error: unknown) {
@@ -29,6 +31,7 @@ const methodName: Record<string, string> = {
 const issueBlockerCodes = ['BILLING_ENCOUNTER_NOT_COMPLETE', 'BILLING_SERVICES_NOT_COMPLETE',
   'BILLING_DRAFT_PRESCRIPTION', 'BILLING_OPEN_DISPENSATION',
   'BILLING_PREPAYMENT_EXCEEDS_PAYABLE', 'BILLING_INSURANCE_EXCEEDS_TOTAL']
+const isUnsettled = (status: string | null) => status === null || ['DRAFT', 'ISSUED', 'PARTIALLY_PAID'].includes(status)
 const isIssueBlocker = (error: ApiClientError) => error.status === 409 && issueBlockerCodes.includes(error.code)
 
 function InsuranceEditor({ serverAmount, busy, onSave }: {
@@ -88,8 +91,13 @@ export function BillingPage() {
   const [branchId, setBranchId] = useWorkingBranch(branches.data?.data)
   const selectedBranch = branches.data?.data.some((branch) => branch.publicId === branchId)
     ? branchId : branches.data?.data[0]?.publicId || ''
-  const workspace = useQuery({ queryKey: ['billing-workspace', selectedBranch],
-    queryFn: () => apiClient.billing.workspace(selectedBranch), enabled: Boolean(selectedBranch) })
+  const [listQuery, setListQuery] = useWorkListQuery(selectedBranch)
+  const listFilter = { ...(listQuery ? { query: listQuery } : {}), ...(focusedEncounterId ? { encounterPublicId: focusedEncounterId } : {}) }
+  const workspaceKey = ['billing-workspace', selectedBranch, listFilter]
+  const workspace = useQuery({ queryKey: workspaceKey,
+    queryFn: () => apiClient.billing.workspace(selectedBranch, listFilter), enabled: Boolean(selectedBranch),
+    // Giữ màn đang mở trong lúc tìm; không mượn dữ liệu của chi nhánh khác.
+    placeholderData: (previous, previousQuery) => previousQuery?.queryKey[1] === selectedBranch ? previous : undefined })
   const focusedInvoice = focusedEncounterId && (!requestedBranchId || requestedBranchId === selectedBranch)
     ? workspace.data?.data.invoices.find((item) => item.encounterPublicId === focusedEncounterId)?.publicId
       ?? workspace.data?.data.encounters.find((item) => item.publicId === focusedEncounterId)?.activeInvoicePublicId
@@ -144,14 +152,14 @@ export function BillingPage() {
     try {
       const verified = await verifyPendingOperation(pending.scope, () => stillCurrent(pending), async () => {
         await Promise.all([
-          queryClient.cancelQueries({ queryKey: ['billing-workspace', branchId], exact: true }),
+          queryClient.cancelQueries({ queryKey: ['billing-workspace', branchId] }),
           queryClient.cancelQueries({ queryKey: ['billing-invoice', entityId], exact: true }),
         ])
         const [workspaceResult, invoiceResult] = await Promise.all([
-          apiClient.billing.workspace(branchId), apiClient.billing.get(entityId),
+          apiClient.billing.workspace(branchId, listFilter), apiClient.billing.get(entityId),
         ])
         if (!stillCurrent(pending)) return
-        queryClient.setQueryData(['billing-workspace', branchId], workspaceResult)
+        queryClient.setQueryData(workspaceKey, workspaceResult)
         queryClient.setQueryData(['billing-invoice', entityId], invoiceResult)
       })
       if (!verified) return
@@ -240,7 +248,12 @@ export function BillingPage() {
       disabled={Boolean(busy) || reconciling}
       onChange={(event) => { setBranchId(event.target.value); selectInvoice('') }}>
       {branches.data.data.map((branch) => <option key={branch.publicId} value={branch.publicId}>{branch.name}</option>)}</select></label>
-      <button type="button" className="secondary" onClick={refresh}>Tải lại</button></section>
+      <button type="button" className="secondary" onClick={refresh}>Tải lại</button>
+      <WorkListSearch key={selectedBranch} label="Tìm bệnh nhân, mã lượt khám hoặc số hóa đơn" query={listQuery}
+        disabled={Boolean(busy) || reconciling} onSearch={(next) => {
+          if (selectedId) setSelectedId(selectedId) // Giữ hóa đơn đang mở dù không khớp từ khóa.
+          setListQuery(next)
+        }} /></section>
     {notice && <div className="form-success" role="status">{notice}</div>}
     {Boolean(error) && <div className="form-error" role="alert">{message(error)}</div>}
     <PendingOperationPanel operations={pendingState.operations} legacyCount={pendingState.legacyCount} branches={branches.data.data}
@@ -260,7 +273,7 @@ export function BillingPage() {
     {workspace.isLoading ? <section className="panel page-state">Đang tải dữ liệu thu ngân…</section>
       : workspace.error ? <section className="panel error-state page-state">{message(workspace.error)}</section>
         : data && <>
-          {focusedEncounterId && (!requestedBranchId || requestedBranchId === selectedBranch)
+          {focusedEncounterId && !listQuery && (!requestedBranchId || requestedBranchId === selectedBranch)
             && <div className="panel workflow-context" role="status">
             <strong>Lượt khám được chuyển đến thu ngân</strong>
             {data.encounters.some((item) => item.publicId === focusedEncounterId)
@@ -269,7 +282,9 @@ export function BillingPage() {
               : <span>Chưa thấy lượt này trong phạm vi lập hóa đơn. Tải lại sau khi hoàn tất công việc lâm sàng và cấp thuốc.</span>}
           </div>}
           <CollapsiblePanel title="Lượt khám có thể lập hóa đơn" detail={`${data.encounters.length} lượt`}
-            defaultOpen={Boolean(focusedEncounterId) || !data.invoices.length} scrollable>
+            defaultOpen={Boolean(focusedEncounterId) || Boolean(listQuery) || !data.invoices.length} scrollable>
+            <WorkListLimit truncated={data.encountersTruncated} shown={data.encounters.length} noun="lượt khám" searching={Boolean(listQuery)}
+              openHidden={hidesOpenWork(data.encountersTruncated, data.encounters, (item) => isUnsettled(item.activeInvoiceStatus))} />
             <div className="clinical-list-grid">{data.encounters.map((encounter) => <article
               className={`clinical-record${encounter.publicId === focusedEncounterId
                 && (!requestedBranchId || requestedBranchId === selectedBranch) ? ' workflow-focused' : ''}`}
@@ -281,15 +296,17 @@ export function BillingPage() {
                   Mở hóa đơn {encounter.activeInvoiceStatus}</button>
                 : <button type="button" disabled={Boolean(busy)} onClick={() => void create(encounter.publicId)}>Tạo hóa đơn</button>}
             </article>)}</div>
-            {!data.encounters.length && <p>Chưa có lượt khám trong phạm vi lập hóa đơn.</p>}</CollapsiblePanel>
-          <div className="clinical-workspace"><CollapsiblePanel title="Hóa đơn gần đây" detail={`${data.invoices.length} hóa đơn`}
+            {!data.encounters.length && <p>{listQuery ? 'Không có lượt khám nào khớp từ khóa.' : 'Chưa có lượt khám trong phạm vi lập hóa đơn.'}</p>}</CollapsiblePanel>
+          <div className="clinical-workspace"><CollapsiblePanel title="Hóa đơn" detail={`${data.invoices.length} hóa đơn`}
             scrollable className="compact-list-panel">
+            <WorkListLimit truncated={data.invoicesTruncated} shown={data.invoices.length} noun="hóa đơn" searching={Boolean(listQuery)}
+              openHidden={hidesOpenWork(data.invoicesTruncated, data.invoices, (item) => isUnsettled(item.status))} />
             {data.invoices.map((entry) => <button type="button" key={entry.publicId}
               className={`clinical-list-item ${selectedId === entry.publicId ? 'selected' : ''}`}
               disabled={Boolean(busy) || reconciling} onClick={() => selectInvoice(entry.publicId)}><span className="status">{entry.status}</span>
               <strong>{entry.patientName}</strong><small>{entry.number} · {entry.encounterCode}</small>
               <small>Còn thu {money(entry.balanceDue)}</small></button>)}
-            {!data.invoices.length && <p>Chưa có hóa đơn tại chi nhánh.</p>}</CollapsiblePanel>
+            {!data.invoices.length && <p>{listQuery ? 'Không có hóa đơn nào khớp từ khóa.' : 'Chưa có hóa đơn tại chi nhánh.'}</p>}</CollapsiblePanel>
             <div className="clinical-detail">{!selectedId ? <section className="panel page-state">Chọn hóa đơn để thao tác.</section>
               : invoice.isLoading ? <section className="panel page-state">Đang tải hóa đơn…</section>
                 : invoice.error ? <section className="panel error-state page-state">{message(invoice.error)}</section>

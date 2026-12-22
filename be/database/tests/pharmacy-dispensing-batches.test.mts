@@ -36,7 +36,7 @@ try {
       INSERT dbo.user_roles(user_id,role_id,branch_id,granted_by_user_id)
       SELECT @doctor_user_id,role_id,@qa_other_branch_id,@admin_id FROM dbo.roles WHERE role_code='PHARMACIST';
 
-      -- Push the two target lots beyond the branch workspace's 500-row limit.
+      -- More than 500 earlier lots: the branch workspace used to cut the target lots off here.
       WITH digits AS (SELECT n FROM (VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) AS d(n))
       INSERT dbo.medicine_batches(medicine_id,batch_number,expiry_date,purchase_price,sale_price,origin_branch_id)
       SELECT @qa_other_med_id,CONCAT(N'QA-DECOY-',100*a.n+10*b.n+c.n),DATEADD(DAY,1,@business_date),1000,2000,@branch_id
@@ -84,16 +84,15 @@ try {
     END CATCH;
   `);
   const sets = result.recordsets as unknown as Array<Record<string, string | number | Date>[]>;
-  const workspaceLots = sets.find((rows) => rows.length === 500 && rows[0]?.batchNumber);
+  const workspaceLots = sets.find((rows) => rows.length > 500 && rows[0]?.batchNumber);
   const lots = sets.at(-3);
   const ids = sets.at(-2)?.[0];
   assert.ok(workspaceLots && lots && ids);
-  assert.equal(workspaceLots.length, 500);
-  assert.equal(workspaceLots.some((lot) => lot.publicId === ids.oldId), false);
+  assert.ok(workspaceLots.some((lot) => lot.publicId === ids.oldId));
   assert.deepEqual(lots.map((lot) => lot.publicId), [ids.oldId, ids.tiedId, ids.laterId]);
   assert.ok(lots.every((lot) => lot.locationPublicId === ids.locationId && lot.medicinePublicId === ids.medicineId && lot.availableQuantity === '2.000'));
   assert.deepEqual(sets.at(-1)?.[0], { forbidden: 51002, wrongLine: 53914 });
-  console.log('PASS scoped FEFO batches beyond the workspace limit, ordered ties and cross-branch denial');
+  console.log('PASS complete workspace lots, scoped FEFO batches, ordered ties and cross-branch denial');
 } finally {
   await closeSqlPool();
 }

@@ -11,8 +11,9 @@ export type MedicineBatch = { publicId: string; medicinePublicId: string; locati
 export type PrescriptionSummary = { publicId: string; code: string; status: string; encounterPublicId: string;
   patientPublicId: string; patientCode: string; patientName: string; issuedAtUtc: string | null;
   validUntil: string | null; itemCount: number };
+export type WorkspaceFilter = { query?: string | undefined; encounterPublicId?: string | undefined };
 export type PharmacyWorkspace = { locations: PharmacyLocation[]; medicines: Medicine[]; batches: MedicineBatch[];
-  prescriptions: PrescriptionSummary[]; lowStock: Array<{ medicinePublicId: string; medicineName: string;
+  prescriptions: PrescriptionSummary[]; prescriptionsTruncated: boolean; lowStock: Array<{ medicinePublicId: string; medicineName: string;
     availableQuantity: string; reorderLevel: string }> };
 export type PrescriptionDetail = PrescriptionSummary & {
   branch: { publicId: string; code: string; name: string; timezoneName: string;
@@ -50,7 +51,7 @@ export type PrescriptionItemInput = { medicinePublicId: string; prescribedQuanti
 
 export interface PharmacyRepository {
   branches(actor: ClinicPrincipal, requestId: string): Promise<PharmacyBranch[]>;
-  workspace(actor: ClinicPrincipal, branchPublicId: string, requestId: string): Promise<PharmacyWorkspace>;
+  workspace(actor: ClinicPrincipal, branchPublicId: string, filter: WorkspaceFilter, requestId: string): Promise<PharmacyWorkspace>;
   listDispensingBatches(actor: ClinicPrincipal, dispensationId: string, prescriptionItemId: string,
     requestId: string): Promise<MedicineBatch[]>;
   get(actor: ClinicPrincipal, publicId: string, requestId: string): Promise<PrescriptionDetail>;

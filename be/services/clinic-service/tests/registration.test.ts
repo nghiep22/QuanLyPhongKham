@@ -18,6 +18,16 @@ function appWith(service: Partial<RegistrationService>) {
 }
 
 describe('registration routes', () => {
+  it('returns the service prepayment rows with the limit state', async () => {
+    const servicePrepayments = vi.fn().mockResolvedValue({ items: [], limit: 200, truncated: true });
+    const branchPublicId = randomUUID();
+    const result = await request(appWith({ servicePrepayments })).get('/api/v1/reception/service-prepayments')
+      .set('Authorization', 'Bearer demo').query({ branchPublicId, query: ' D0001 ' });
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ data: [], meta: { limit: 200, truncated: true } });
+    expect(servicePrepayments.mock.calls[0]?.slice(1, 3)).toEqual([branchPublicId, 'D0001']);
+  });
+
   it.each([-1, '180000', 1e15])('rejects an invalid staff-confirmed amount: %j', async (expectedAmount) => {
     const register = vi.fn(); const recordServicePrepayment = vi.fn();
     const server = appWith({ register, recordServicePrepayment });

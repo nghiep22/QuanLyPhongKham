@@ -11,6 +11,8 @@ import { apiClient } from '../../shared/api/client'
 import { clearPendingOperation, executeIdempotent, verifyPendingOperation, type PendingOperation } from '../../shared/api/idempotent-operation'
 import { openPrintDocument, prescriptionPrintDocument } from '../../shared/printing'
 import { CollapsiblePanel } from '../../shared/ui/collapsible-panel'
+import { WorkListLimit, WorkListSearch } from '../../shared/ui/work-list-search'
+import { hidesOpenWork, useWorkListQuery } from '../../shared/work-list'
 import { workflowUrl } from '../../shared/workflow-url'
 import { dispensingLots, dispensingLimit } from './dispensing-rules'
 import { MedicineHandoverPanel } from './medicine-handover-panel'
@@ -51,8 +53,13 @@ export function PharmacyPage() {
   const [branchId, setBranchId] = useWorkingBranch(branches.data?.data)
   const selectedBranch = branches.data?.data.some((branch) => branch.publicId === branchId)
     ? branchId : branches.data?.data[0]?.publicId || ''
-  const workspace = useQuery({ queryKey: ['pharmacy-workspace', selectedBranch],
-    queryFn: () => apiClient.pharmacy.workspace(selectedBranch), enabled: Boolean(selectedBranch) })
+  const [listQuery, setListQuery] = useWorkListQuery(selectedBranch)
+  const listFilter = { ...(listQuery ? { query: listQuery } : {}), ...(requestedEncounterId ? { encounterPublicId: requestedEncounterId } : {}) }
+  const workspaceKey = ['pharmacy-workspace', selectedBranch, listFilter]
+  const workspace = useQuery({ queryKey: workspaceKey,
+    queryFn: () => apiClient.pharmacy.workspace(selectedBranch, listFilter), enabled: Boolean(selectedBranch),
+    // Giữ màn đang mở trong lúc tìm; không mượn dữ liệu của chi nhánh khác.
+    placeholderData: (previous, previousQuery) => previousQuery?.queryKey[1] === selectedBranch ? previous : undefined })
   const selectedId = selectedOverrideId || (requestedEncounterId
     && (!requestedBranchId || requestedBranchId === selectedBranch)
     ? workspace.data?.data.prescriptions.find((item) => item.encounterPublicId === requestedEncounterId)?.publicId ?? ''
@@ -166,12 +173,12 @@ export function PharmacyPage() {
     const { branchId, entityId, kind } = pending.context
     try {
       const verified = await verifyPendingOperation(pending.scope, () => stillCurrent(pending), async () => {
-        await queryClient.cancelQueries({ queryKey: ['pharmacy-workspace', branchId], exact: true })
+        await queryClient.cancelQueries({ queryKey: ['pharmacy-workspace', branchId] })
         if (kind === 'pharmacy-dispense') await queryClient.cancelQueries({ queryKey: ['pharmacy-prescription', entityId], exact: true })
-        const workspaceResult = await apiClient.pharmacy.workspace(branchId)
+        const workspaceResult = await apiClient.pharmacy.workspace(branchId, listFilter)
         const prescriptionResult = kind === 'pharmacy-dispense' ? await apiClient.pharmacy.getPrescription(entityId) : null
         if (!stillCurrent(pending)) return
-        queryClient.setQueryData(['pharmacy-workspace', branchId], workspaceResult)
+        queryClient.setQueryData(workspaceKey, workspaceResult)
         if (prescriptionResult) queryClient.setQueryData(['pharmacy-prescription', entityId], prescriptionResult)
         void queryClient.invalidateQueries({ queryKey: ['pharmacy-dispensing-batches', branchId] })
       })
@@ -291,7 +298,12 @@ export function PharmacyPage() {
     <section className="panel clinical-toolbar"><label>Chi nhánh<select value={selectedBranch}
       disabled={Boolean(busy) || reconciling} onChange={(event) => selectBranch(event.target.value)}>
       {branches.data.data.map((branch) => <option key={branch.publicId} value={branch.publicId}>{branch.name}</option>)}</select></label>
-      <button type="button" className="secondary" onClick={refresh}>Tải lại</button></section>
+      <button type="button" className="secondary" onClick={refresh}>Tải lại</button>
+      <WorkListSearch key={selectedBranch} label="Tìm đơn theo bệnh nhân hoặc mã đơn" query={listQuery}
+        disabled={Boolean(busy) || reconciling} onSearch={(next) => {
+          if (selectedId) setSelectedId(selectedId) // Giữ đơn đang mở dù không khớp từ khóa.
+          setListQuery(next)
+        }} /></section>
     {notice && <div className="form-success" role="status">{notice}</div>}
     {Boolean(error) && <div className="form-error" role="alert">{message(error)}</div>}
     <PendingOperationPanel operations={pendingState.operations} legacyCount={pendingState.legacyCount} branches={branches.data.data}
@@ -322,7 +334,10 @@ export function PharmacyPage() {
               <button type="submit" disabled={Boolean(busy)}>Tạo đơn DRAFT</button></form></CollapsiblePanel>}
           <div className="clinical-workspace"><CollapsiblePanel title="Đơn thuốc" detail={`${data.prescriptions.length} đơn`}
             scrollable className="compact-list-panel">
-            {!data.prescriptions.length && <p>Chưa có đơn thuốc trong phạm vi này.</p>}
+            <WorkListLimit truncated={data.prescriptionsTruncated} shown={data.prescriptions.length} noun="đơn thuốc" searching={Boolean(listQuery)}
+              openHidden={hidesOpenWork(data.prescriptionsTruncated, data.prescriptions,
+                (item) => ['DRAFT', 'ISSUED', 'PARTIALLY_DISPENSED'].includes(item.status))} />
+            {!data.prescriptions.length && <p>{listQuery ? 'Không có đơn thuốc nào khớp từ khóa.' : 'Chưa có đơn thuốc trong phạm vi này.'}</p>}
             {data.prescriptions.map((entry) => <button type="button" key={entry.publicId}
               className={`clinical-list-item ${selectedId === entry.publicId ? 'selected' : ''}`}
               disabled={Boolean(busy) || reconciling} onClick={() => selectPrescription(entry.publicId)}><span className="status">{prescriptionStatuses[entry.status]}</span>

@@ -1,4 +1,5 @@
 import { executeCommand, sql } from '../../infrastructure/database/sql-database.js';
+import { limitedRows, type LimitedList } from '../../shared/database/limited-rows.js';
 import type { ClinicPrincipal } from '../identity/index.js';
 import type { Arrival, ArrivalChannel, ArrivalReceipt, IssueArrivalInput, RegisterArrivalInput, RegistrationReceipt,
   ServicePrepaymentOrder, MedicinePaymentOrder } from './registration.types.js';
@@ -61,12 +62,14 @@ export class SqlRegistrationRepository {
     ], { requestId, actorUserId: actor.userId });
     return { status: 'HANDED_OVER' as const };
   }
-  async servicePrepayments(actor: ClinicPrincipal, branchPublicId: string, requestId: string): Promise<ServicePrepaymentOrder[]> {
+  async servicePrepayments(actor: ClinicPrincipal, branchPublicId: string, query: string | undefined,
+    requestId: string): Promise<LimitedList<ServicePrepaymentOrder>> {
     const result = await executeCommand<Row>('dbo.sp_clinic_list_service_prepayments', [
       { name: 'actor_user_id', type: sql.BigInt, value: actor.userId },
       { name: 'branch_public_id', type: sql.UniqueIdentifier, value: branchPublicId },
+      { name: 'query', type: sql.NVarChar(100), value: query || null },
     ], { requestId, actorUserId: actor.userId });
-    return result.recordset.map((row) => ({ publicId: String(row.publicId),
+    return limitedRows(result.recordset.map((row) => ({ publicId: String(row.publicId),
       encounterPublicId: String(row.encounterPublicId), encounterCode: String(row.encounterCode),
       patientName: String(row.patientName), patientCode: String(row.patientCode),
       destinationRoom: row.destinationRoomPublicId == null ? null : { publicId: String(row.destinationRoomPublicId),
@@ -74,7 +77,7 @@ export class SqlRegistrationRepository {
       serviceName: String(row.serviceName), serviceCode: String(row.serviceCode), amount: String(row.amount),
       status: row.status as ServicePrepaymentOrder['status'], displayNumber: maybe(row.displayNumber),
       doctorName: String(row.doctorName), paymentNumber: maybe(row.paymentNumber),
-      paidAtUtc: row.paidAtUtc == null ? null : utc(row.paidAtUtc) }));
+      paidAtUtc: row.paidAtUtc == null ? null : utc(row.paidAtUtc) })), 200);
   }
   async recordServicePrepayment(actor: ClinicPrincipal, servicePublicId: string,
     input: { method: RegisterArrivalInput['paymentMethod']; externalTransactionId?: string | null; expectedAmount?: number },

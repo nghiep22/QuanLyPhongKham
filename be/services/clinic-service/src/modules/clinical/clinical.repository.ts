@@ -1,4 +1,5 @@
 import { executeCommand, sql } from '../../infrastructure/database/sql-database.js';
+import { limitedRows } from '../../shared/database/limited-rows.js';
 import type { ClinicPrincipal } from '../identity/index.js';
 import type {
   AmendmentInput, ClinicalCareWorkspace, ClinicalEncounterDetail, ClinicalEncounterSummary,
@@ -165,11 +166,12 @@ export class SqlClinicalRepository implements ClinicalRepository {
       phone: nullable(row.phone), email: nullable(row.email), addressLine: String(row.addressLine),
       ward: nullable(row.ward), district: nullable(row.district), province: nullable(row.province) }));
   }
-  async list(actor: ClinicPrincipal, branchPublicId: string, statuses: EncounterStatus[], requestId: string) {
+  async list(actor: ClinicPrincipal, branchPublicId: string, statuses: EncounterStatus[], query: string | undefined, requestId: string) {
     const result = await executeCommand<Row>('dbo.sp_clinic_list_encounters', [actorParam(actor),
       { name: 'branch_public_id', type: sql.UniqueIdentifier, value: branchPublicId },
-      { name: 'statuses', type: sql.VarChar(200), value: statuses.join(',') }], context(actor, requestId));
-    return result.recordset.map(summary);
+      { name: 'statuses', type: sql.VarChar(200), value: statuses.join(',') },
+      { name: 'query', type: sql.NVarChar(100), value: query || null }], context(actor, requestId));
+    return limitedRows(result.recordset.map(summary), 100);
   }
   async nextQueueTicket(actor: ClinicPrincipal, branchPublicId: string, requestId: string): Promise<DoctorNextQueueTicket | null> {
     const result = await executeCommand<Row>('dbo.sp_clinic_preview_doctor_next_queue_ticket', [actorParam(actor),

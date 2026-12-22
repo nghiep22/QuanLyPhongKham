@@ -10,7 +10,9 @@ export type InvoiceSummary = { publicId: string; number: string; status: string;
   encounterCode: string; patientPublicId: string; patientCode: string; patientName: string; currency: 'VND';
   patientPayableAmount: string; paidAmount: string; refundedAmount: string; balanceDue: string;
   issuedAtUtc: string | null; createdAtUtc: string };
-export type BillingWorkspace = { encounters: BillableEncounter[]; invoices: InvoiceSummary[] };
+export type WorkspaceFilter = { query?: string | undefined; encounterPublicId?: string | undefined };
+export type BillingWorkspace = { encounters: BillableEncounter[]; invoices: InvoiceSummary[];
+  encountersTruncated: boolean; invoicesTruncated: boolean };
 export type InvoiceItem = { publicId: string; type: string; code: string | null; name: string;
   quantity: string; unitPrice: string; discountAmount: string; taxRatePercent: string; lineTotal: string };
 export type PaymentAllocation = { publicId: string; paymentPublicId: string; number: string; amount: string;
@@ -46,7 +48,7 @@ export interface BillingRepository {
   refundService(actor: ClinicPrincipal, servicePublicId: string, input: RefundInput,
     idempotencyKey: string, requestId: string): Promise<string>;
   branches(actor: ClinicPrincipal, requestId: string): Promise<BillingBranch[]>;
-  workspace(actor: ClinicPrincipal, branchPublicId: string, requestId: string): Promise<BillingWorkspace>;
+  workspace(actor: ClinicPrincipal, branchPublicId: string, filter: WorkspaceFilter, requestId: string): Promise<BillingWorkspace>;
   get(actor: ClinicPrincipal, invoicePublicId: string, requestId: string): Promise<InvoiceDetail>;
   create(actor: ClinicPrincipal, encounterPublicId: string, supersedesInvoicePublicId: string | null,
     requestId: string): Promise<string>;

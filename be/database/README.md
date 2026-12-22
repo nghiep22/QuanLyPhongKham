@@ -1,5 +1,20 @@
 # Database
 
+## Giới hạn danh sách công việc
+
+Áp dụng sau `20261222_medicine_returns.sql` và trước khi chạy bản API mới, vì API gửi thêm tham số tìm kiếm. Baseline đã chứa thay đổi.
+
+```powershell
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -I -f 65001 -i .\be\database\migrations\20261222_work_list_limits.sql
+npx tsx be/database/tests/work-list-limits.test.mts
+```
+
+- Lượt khám (100), phiếu chỉ định chờ thu (200), đơn thuốc (150), lượt khám và hóa đơn ở thu ngân (300): việc chưa xong xếp trước lịch sử. Thủ tục trả dư một dòng để API báo còn dữ liệu.
+- Tham số `@query` tìm theo tên, mã bệnh nhân hoặc mã chứng từ, kể cả mục ngoài giới hạn. `@encounter_public_id` giữ lượt khám đang mở ở đầu danh sách nhà thuốc và thu ngân.
+- Danh mục thuốc và lô còn tồn hoặc còn hạn không bị cắt. Lô vừa hết hạn vừa hết tồn không còn trong danh sách lô.
+
+`PREVIEW_MIGRATION=1` nạp thử migration trong transaction rồi rollback. Trước khi chạy file rollback, triển khai lại API bản cũ.
+
 ## Trả thuốc sau khi giao và hoàn tiền
 
 Áp dụng sau `20261222_service_result_correction.sql` và trước khi chạy bản API mới, vì API gọi các thủ tục mới. Baseline đã chứa thay đổi.

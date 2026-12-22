@@ -8,6 +8,7 @@ import { money } from '../../shared/http/decimal-amounts.js';
 
 const uuid = z.string().regex(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i);
 const branch = z.object({ branchPublicId: uuid }).strict();
+const branchSearch = branch.extend({ query: z.string().trim().max(100).optional() }).strict();
 const callNext = branch.extend({ arrivalChannel: z.enum(['DIRECT', 'ONLINE']) }).strict();
 const issue = branch.extend({ appointmentPublicId: uuid.nullable().optional(),
   displayName: z.string().trim().min(2).max(200).nullable().optional(),
@@ -52,8 +53,8 @@ function key(request: Request) {
   if (!value) throw new HttpError(400, 'IDEMPOTENCY_KEY_REQUIRED', 'Yêu cầu Idempotency-Key.');
   return validate(uuid, value);
 }
-function success(response: Response, data: unknown) {
-  response.set('Cache-Control', 'no-store').json({ data, meta: {}, requestId: response.locals.requestId });
+function success(response: Response, data: unknown, meta: object = {}) {
+  response.set('Cache-Control', 'no-store').json({ data, meta, requestId: response.locals.requestId });
 }
 
 export function createRegistrationRouter(auth: PrincipalAuthenticator, service: RegistrationService) {
@@ -80,9 +81,10 @@ export function createRegistrationRouter(auth: PrincipalAuthenticator, service: 
       input.receiptNumber, response.locals.requestId, input.allergyOverrideReason));
   }));
   router.get('/reception/service-prepayments', asyncRoute(async (request, response) => {
-    const input = validate(branch, request.query);
-    success(response, await service.servicePrepayments(await actor(request, auth), input.branchPublicId,
-      response.locals.requestId));
+    const input = validate(branchSearch, request.query);
+    const { items, limit, truncated } = await service.servicePrepayments(await actor(request, auth), input.branchPublicId,
+      input.query, response.locals.requestId);
+    success(response, items, { limit, truncated });
   }));
   router.post('/reception/service-prepayments/:serviceId/pay', asyncRoute(async (request, response) => {
     const input = validate(servicePayment, request.body);

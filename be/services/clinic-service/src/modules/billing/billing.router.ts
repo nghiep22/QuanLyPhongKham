@@ -11,6 +11,8 @@ const uuid = z.uuid();
 const positiveMoney = money.refine((value) => value > 0);
 const method = z.enum(['CASH', 'CARD', 'BANK_TRANSFER', 'EWALLET', 'OTHER']);
 const branchQuery = z.object({ branchPublicId: guid }).strict();
+const workspaceQuery = branchQuery.extend({ query: z.string().trim().max(100).optional(),
+  encounterPublicId: guid.optional() }).strict();
 const createInvoice = z.object({ supersedesInvoicePublicId: guid.nullable().optional() }).strict();
 const manualItem = z.object({ code: z.string().trim().max(40).nullable().optional(), name: z.string().trim().min(2).max(300),
   quantity, unitPrice: money, discountAmount: money.optional(), taxRatePercent: z.number().min(0).max(100).optional() }).strict();
@@ -55,8 +57,8 @@ export function createBillingRouter(auth: PrincipalAuthenticator, service: Billi
     const current = await actor(req, auth); success(res, await service.run(() => db.branches(current, res.locals.requestId)));
   }));
   router.get('/billing/workspace', route(async (req, res) => {
-    const { branchPublicId } = validate(branchQuery, req.query); const current = await actor(req, auth);
-    success(res, await service.run(() => db.workspace(current, branchPublicId, res.locals.requestId)));
+    const { branchPublicId, ...filter } = validate(workspaceQuery, req.query); const current = await actor(req, auth);
+    success(res, await service.run(() => db.workspace(current, branchPublicId, filter, res.locals.requestId)));
   }));
   router.get('/billing/service-refunds', route(async (req, res) => {
     const { branchPublicId } = validate(branchQuery, req.query); const current = await actor(req, auth);

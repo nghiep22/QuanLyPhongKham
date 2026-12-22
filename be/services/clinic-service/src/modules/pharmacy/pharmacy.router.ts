@@ -11,6 +11,8 @@ const guid = z.guid();
 const uuid = z.uuid();
 const reason = z.string().trim().min(5).max(500);
 const branchQuery = z.object({ branchPublicId: guid }).strict();
+const workspaceQuery = branchQuery.extend({ query: z.string().trim().max(100).optional(),
+  encounterPublicId: guid.optional() }).strict();
 const medicine = z.object({ code: z.string().trim().min(1).max(30), genericName: z.string().trim().min(2).max(250),
   activeIngredient: z.string().trim().min(2).max(500), strength: z.string().trim().min(1).max(100),
   dosageForm: z.string().trim().min(1).max(100), route: z.string().trim().min(1).max(100),
@@ -77,8 +79,8 @@ export function createPharmacyRouter(auth: PrincipalAuthenticator, service: Phar
     success(res, await service.run(() => db.branches(current, res.locals.requestId)));
   }));
   router.get('/pharmacy/workspace', route(async (req, res) => {
-    const { branchPublicId } = validate(branchQuery, req.query); const current = await actor(req, auth);
-    success(res, await service.run(() => db.workspace(current, branchPublicId, res.locals.requestId)));
+    const { branchPublicId, ...filter } = validate(workspaceQuery, req.query); const current = await actor(req, auth);
+    success(res, await service.run(() => db.workspace(current, branchPublicId, filter, res.locals.requestId)));
   }));
   router.get('/pharmacy/reconciliation', route(async (req, res) => {
     const { branchPublicId } = validate(branchQuery, req.query); const current = await actor(req, auth);

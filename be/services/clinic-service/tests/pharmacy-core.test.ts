@@ -34,7 +34,8 @@ function fixture() {
   const repository = {
     branches: vi.fn().mockResolvedValue([{ publicId: branchId, code: 'MAIN', name: 'Chi nhánh chính',
       timezoneName: 'SE Asia Standard Time' }]),
-    workspace: vi.fn().mockResolvedValue({ locations: [], medicines: [], batches: [], prescriptions: [], lowStock: [] }),
+    workspace: vi.fn().mockResolvedValue({ locations: [], medicines: [], batches: [], prescriptions: [],
+      prescriptionsTruncated: false, lowStock: [] }),
     listDispensingBatches: vi.fn().mockResolvedValue([]),
     get: vi.fn().mockImplementation(async () => rx),
     createPrescription: vi.fn().mockResolvedValue(prescriptionId),
@@ -86,6 +87,12 @@ describe('pharmacy API', () => {
     expect(result.body.data[0]).not.toHaveProperty('branchId');
     expect((await request(app).get('/api/v1/pharmacy/workspace')
       .query({ branchPublicId: result.body.data[0].publicId }).set(authorization)).status).toBe(200);
+  });
+  it('forwards the workspace search', async () => {
+    const { app, repository } = fixture();
+    expect((await request(app).get('/api/v1/pharmacy/workspace')
+      .query({ branchPublicId: branchId, query: ' DT-01 ' }).set(authorization)).status).toBe(200);
+    expect(vi.mocked(repository.workspace).mock.calls[0]?.slice(1, 3)).toEqual([branchId, { query: 'DT-01' }]);
   });
   it('loads batches for the requested session and prescription item', async () => {
     const { app, repository } = fixture();

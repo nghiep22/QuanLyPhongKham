@@ -54,9 +54,13 @@ class MemoryClinical implements ClinicalRepository {
     timezoneName: 'SE Asia Standard Time', medicalLicenseNo: 'GPHĐ-001', phone: '02812345678',
     email: 'main@clinic.test', addressLine: '1 Nguyễn Huệ', ward: 'Bến Nghé', district: 'Quận 1',
     province: 'TP.HCM' }]); }
-  list(_actor: ClinicPrincipal, _branchId: string, statuses: EncounterStatus[]) {
+  listTruncated = false;
+  lastListQuery: string | undefined;
+  list(_actor: ClinicPrincipal, _branchId: string, statuses: EncounterStatus[], query: string | undefined) {
+    this.lastListQuery = query;
     if (this.denied) return Promise.reject({ number: 51002 });
-    return Promise.resolve(statuses.includes(this.item.status) ? [this.item] : []);
+    return Promise.resolve({ items: statuses.includes(this.item.status) ? [this.item] : [], limit: 100,
+      truncated: this.listTruncated });
   }
   nextQueueTicket() {
     if (this.denied) return Promise.reject({ number: 51002 });
@@ -203,6 +207,17 @@ describe('clinical core API', () => {
     expect(branches.body.data[0]).toMatchObject({ medicalLicenseNo: 'GPHĐ-001', addressLine: '1 Nguyễn Huệ' });
     expect(list.body.data[0].publicId).toBe(encounterId);
     expect(list.body.data[0]).not.toHaveProperty('encounterId');
+    expect(list.body.meta).toEqual({ limit: 100, truncated: false });
+  });
+
+  it('passes the search text through and reports a truncated list', async () => {
+    repository.listTruncated = true;
+    const list = await request(app(repository)).get('/api/v1/encounters').set(auth)
+      .query({ branchPublicId: branchId, query: '  LK-0001 ' });
+    expect(repository.lastListQuery).toBe('LK-0001');
+    expect(list.body.meta).toEqual({ limit: 100, truncated: true });
+    expect((await request(app(repository)).get('/api/v1/encounters').set(auth)
+      .query({ branchPublicId: branchId, query: 'x'.repeat(101) })).status).toBe(400);
   });
 
   it('rejects invalid status filters and branch-scoped permission denial', async () => {

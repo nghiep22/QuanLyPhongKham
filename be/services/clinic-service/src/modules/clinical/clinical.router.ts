@@ -10,7 +10,7 @@ const uuid = z.string().regex(/^[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]
 const nullableText = (max: number) => z.string().trim().max(max).nullable().optional();
 const optionalNumber = (min: number, max: number) => z.number().min(min).max(max).nullable().optional();
 const optionalInteger = (min: number, max: number) => z.number().int().min(min).max(max).nullable().optional();
-const listQuery = z.object({ branchPublicId: uuid,
+const listQuery = z.object({ branchPublicId: uuid, query: z.string().trim().max(100).optional(),
   status: z.string().optional().transform((value, context) => {
     const statuses = value?.split(',').filter(Boolean) ?? ['WAITING', 'IN_PROGRESS', 'COMPLETED'];
     const allowed = new Set(['WAITING', 'IN_PROGRESS', 'COMPLETED', 'SIGNED', 'CANCELLED']);
@@ -72,8 +72,8 @@ async function actor(request: Request, auth: PrincipalAuthenticator) {
   if (!authorization?.startsWith('Bearer ')) throw new HttpError(401, 'ACCESS_TOKEN_REQUIRED', 'Yêu cầu access token.');
   return auth.authenticate(authorization.slice(7));
 }
-function success(response: Response, data: unknown, status = 200) {
-  response.status(status).set('Cache-Control', 'no-store').json({ data, meta: {}, requestId: response.locals.requestId });
+function success(response: Response, data: unknown, status = 200, meta: object = {}) {
+  response.status(status).set('Cache-Control', 'no-store').json({ data, meta, requestId: response.locals.requestId });
 }
 
 export function createClinicalRouter(auth: PrincipalAuthenticator, service: ClinicalService) {
@@ -84,7 +84,9 @@ export function createClinicalRouter(auth: PrincipalAuthenticator, service: Clin
     await service.branches(await actor(request, auth), response.locals.requestId))));
   router.get('/encounters', asyncRoute(async (request, response) => {
     const input = validate(listQuery, request.query);
-    success(response, await service.list(await actor(request, auth), input.branchPublicId, input.status, response.locals.requestId));
+    const { items, limit, truncated } = await service.list(await actor(request, auth), input.branchPublicId, input.status,
+      input.query, response.locals.requestId);
+    success(response, items, 200, { limit, truncated });
   }));
   router.get('/clinical/queues/next', asyncRoute(async (request, response) => {
     const input = validate(branchQuery, request.query);

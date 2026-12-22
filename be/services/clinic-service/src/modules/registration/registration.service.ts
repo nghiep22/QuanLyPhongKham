@@ -72,8 +72,8 @@ export class RegistrationService {
   async handoverMedicine(...args: Parameters<SqlRegistrationRepository['handoverMedicine']>) {
     try { return await this.repository.handoverMedicine(...args); } catch (error) { mapError(error); }
   }
-  async servicePrepayments(actor: ClinicPrincipal, branchPublicId: string, requestId: string) {
-    try { return await this.repository.servicePrepayments(actor, branchPublicId, requestId); }
+  async servicePrepayments(actor: ClinicPrincipal, branchPublicId: string, query: string | undefined, requestId: string) {
+    try { return await this.repository.servicePrepayments(actor, branchPublicId, query, requestId); }
     catch (error) { mapError(error); }
   }
   async recordServicePrepayment(actor: ClinicPrincipal, servicePublicId: string,

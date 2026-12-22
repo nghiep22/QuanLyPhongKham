@@ -244,6 +244,14 @@ export type PatientClinicalSummaryResponse = {
     requestId: RequestId;
 };
 
+export type WorkListMeta = {
+    limit: number;
+    /**
+     * More rows match than were returned.
+     */
+    truncated: boolean;
+};
+
 export type ResponseMeta = {
     [key: string]: unknown;
 };
@@ -1678,7 +1686,7 @@ export type ServicePrepaymentOrder = {
 
 export type ServicePrepaymentListResponse = {
     data: Array<ServicePrepaymentOrder>;
-    meta: ResponseMeta;
+    meta: WorkListMeta;
     requestId: RequestId;
 };
 
@@ -2126,7 +2134,7 @@ export type ClinicalEncounterSummary = {
 
 export type ClinicalEncounterListResponse = {
     data: Array<ClinicalEncounterSummary>;
-    meta: ResponseMeta;
+    meta: WorkListMeta;
     requestId: RequestId;
 };
 
@@ -2572,6 +2580,7 @@ export type PharmacyPrescriptionSummary = {
 };
 
 export type PharmacyWorkspace = {
+    prescriptionsTruncated: boolean;
     locations: Array<PharmacyLocation>;
     medicines: Array<PharmacyMedicine>;
     batches: Array<PharmacyBatch>;
@@ -2851,6 +2860,8 @@ export type InvoiceSummary = {
 };
 
 export type BillingWorkspace = {
+    encountersTruncated: boolean;
+    invoicesTruncated: boolean;
     encounters: Array<BillableEncounter>;
     invoices: Array<InvoiceSummary>;
 };
@@ -3170,6 +3181,16 @@ export type CatalogIfMatch = string;
  * Strong ETag containing the Base64 encounter rowversion.
  */
 export type ClinicalIfMatch = string;
+
+/**
+ * Matches part of the patient name, patient code or document code, including rows beyond the list limit.
+ */
+export type WorkListSearchQuery = string;
+
+/**
+ * Encounter whose rows are listed first, so the list limit never hides them.
+ */
+export type FocusedEncounterQuery = string;
 
 export type BranchPublicIdQuery = string;
 
@@ -7193,6 +7214,10 @@ export type ListReceptionServicePrepaymentsData = {
     path?: never;
     query: {
         branchPublicId: string;
+        /**
+         * Matches part of the patient name, patient code or document code, including rows beyond the list limit.
+         */
+        query?: string;
     };
     url: '/api/v1/reception/service-prepayments';
 };
@@ -7212,7 +7237,7 @@ export type ListReceptionServicePrepaymentsError = ListReceptionServicePrepaymen
 
 export type ListReceptionServicePrepaymentsResponses = {
     /**
-     * Service orders and payment confirmation status.
+     * Up to 200 service orders, unpaid before paid. meta.truncated reports that more rows match.
      */
     200: ServicePrepaymentListResponse;
 };
@@ -7945,6 +7970,10 @@ export type ListClinicalEncountersData = {
          * Comma-separated encounter statuses.
          */
         status?: string;
+        /**
+         * Matches part of the patient name, patient code or document code, including rows beyond the list limit.
+         */
+        query?: string;
     };
     url: '/api/v1/encounters';
 };
@@ -7968,7 +7997,7 @@ export type ListClinicalEncountersError = ListClinicalEncountersErrors[keyof Lis
 
 export type ListClinicalEncountersResponses = {
     /**
-     * Up to 100 encounters, newest first.
+     * Up to 100 encounters, unfinished before signed. meta.truncated reports that more rows match.
      */
     200: ClinicalEncounterListResponse;
 };
@@ -8705,6 +8734,14 @@ export type GetPharmacyWorkspaceData = {
     path?: never;
     query: {
         branchPublicId: string;
+        /**
+         * Matches part of the patient name, patient code or document code, including rows beyond the list limit.
+         */
+        query?: string;
+        /**
+         * Encounter whose rows are listed first, so the list limit never hides them.
+         */
+        encounterPublicId?: string;
     };
     url: '/api/v1/pharmacy/workspace';
 };
@@ -8728,7 +8765,7 @@ export type GetPharmacyWorkspaceError = GetPharmacyWorkspaceErrors[keyof GetPhar
 
 export type GetPharmacyWorkspaceResponses = {
     /**
-     * Workspace for the actor's permitted branch and role.
+     * Workspace for the actor's permitted branch and role, with up to 150 prescriptions, open ones first.
      */
     200: PharmacyWorkspaceResponse;
 };
@@ -9531,6 +9568,14 @@ export type GetBillingWorkspaceData = {
     path?: never;
     query: {
         branchPublicId: string;
+        /**
+         * Matches part of the patient name, patient code or document code, including rows beyond the list limit.
+         */
+        query?: string;
+        /**
+         * Encounter whose rows are listed first, so the list limit never hides them.
+         */
+        encounterPublicId?: string;
     };
     url: '/api/v1/billing/workspace';
 };
@@ -9550,7 +9595,7 @@ export type GetBillingWorkspaceError = GetBillingWorkspaceErrors[keyof GetBillin
 
 export type GetBillingWorkspaceResponses = {
     /**
-     * Branch billing workspace.
+     * Branch billing workspace with up to 300 rows per list, unsettled ones first.
      */
     200: BillingWorkspaceResponse;
 };

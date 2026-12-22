@@ -348,9 +348,9 @@ export function createApiClient(options: ApiClientOptions) {
         request<import('@clinic/generated-api-types').MedicinePaymentActionResponse>(
           `/api/v1/reception/medicine-payments/${encodeURIComponent(dispensationId)}/refund`,
           { method: 'POST', headers: { 'idempotency-key': idempotencyKey }, body: JSON.stringify(body) }),
-      servicePrepayments: (branchPublicId: string) =>
+      servicePrepayments: (branchPublicId: string, query?: string) =>
         request<import('@clinic/generated-api-types').ServicePrepaymentListResponse>(
-          `/api/v1/reception/service-prepayments?${new URLSearchParams({ branchPublicId })}`,
+          `/api/v1/reception/service-prepayments?${new URLSearchParams({ branchPublicId, ...(query ? { query } : {}) })}`,
         ),
       payService: (serviceId: string, body: import('@clinic/generated-api-types').ServicePrepaymentRequest,
         idempotencyKey: string) =>
@@ -431,8 +431,9 @@ export function createApiClient(options: ApiClientOptions) {
         request<import('@clinic/generated-api-types').MedicinePaymentActionResponse>(
           `/api/v1/dispensations/${encodeURIComponent(dispensationId)}/handover`, { method: 'POST', body: JSON.stringify(body) }),
       branches: () => request<import('@clinic/generated-api-types').PharmacyBranchListResponse>('/api/v1/pharmacy/branches'),
-      workspace: (branchPublicId: string) => request<import('@clinic/generated-api-types').PharmacyWorkspaceResponse>(
-        `/api/v1/pharmacy/workspace?${new URLSearchParams({ branchPublicId })}`),
+      workspace: (branchPublicId: string, filter: { query?: string; encounterPublicId?: string } = {}) => request<import('@clinic/generated-api-types').PharmacyWorkspaceResponse>(
+        `/api/v1/pharmacy/workspace?${new URLSearchParams({ branchPublicId, ...(filter.query ? { query: filter.query } : {}),
+          ...(filter.encounterPublicId ? { encounterPublicId: filter.encounterPublicId } : {}) })}`),
       listDispensingBatches: (dispensationId: string, prescriptionItemId: string, signal?: AbortSignal) =>
         request<import('@clinic/generated-api-types').DispensingBatchListResponse>(
           `/api/v1/dispensations/${encodeURIComponent(dispensationId)}/items/${encodeURIComponent(prescriptionItemId)}/batches`,
@@ -495,8 +496,9 @@ export function createApiClient(options: ApiClientOptions) {
     billing: {
       branches: () => request<import('@clinic/generated-api-types').BillingBranchListResponse>(
         '/api/v1/billing/branches'),
-      workspace: (branchPublicId: string) => request<import('@clinic/generated-api-types').BillingWorkspaceResponse>(
-        `/api/v1/billing/workspace?${new URLSearchParams({ branchPublicId })}`),
+      workspace: (branchPublicId: string, filter: { query?: string; encounterPublicId?: string } = {}) => request<import('@clinic/generated-api-types').BillingWorkspaceResponse>(
+        `/api/v1/billing/workspace?${new URLSearchParams({ branchPublicId, ...(filter.query ? { query: filter.query } : {}),
+          ...(filter.encounterPublicId ? { encounterPublicId: filter.encounterPublicId } : {}) })}`),
       medicineRefunds: (branchPublicId: string) => request<import('@clinic/generated-api-types').MedicineReturnRefundListResponse>(
         `/api/v1/billing/medicine-return-refunds?${new URLSearchParams({ branchPublicId })}`),
       refundMedicineReturn: (dispensationId: string, body: import('@clinic/generated-api-types').MedicineReturnRefundRequest,
@@ -564,8 +566,8 @@ export function createApiClient(options: ApiClientOptions) {
         request<import('@clinic/generated-api-types').DoctorNextQueueTicketResponse>(
           `/api/v1/clinical/queues/next?${new URLSearchParams({ branchPublicId })}`,
         ),
-      list: (branchPublicId: string, status?: string) => request<import('@clinic/generated-api-types').ClinicalEncounterListResponse>(
-        `/api/v1/encounters?${new URLSearchParams({ branchPublicId, ...(status ? { status } : {}) })}`,
+      list: (branchPublicId: string, status?: string, query?: string) => request<import('@clinic/generated-api-types').ClinicalEncounterListResponse>(
+        `/api/v1/encounters?${new URLSearchParams({ branchPublicId, ...(status ? { status } : {}), ...(query ? { query } : {}) })}`,
       ),
       get: (encounterId: string) => request<import('@clinic/generated-api-types').ClinicalEncounterResponse>(
         `/api/v1/encounters/${encodeURIComponent(encounterId)}`,

@@ -23,7 +23,8 @@ export function ClinicalPrescriptionPanel({ encounterId, branchId, editable, bus
   const { user } = useAuth()
   const client = useQueryClient()
   const workspaceKey = ['clinical-prescriptions', user?.publicId, branchId, encounterId]
-  const workspace = useQuery({ queryKey: workspaceKey, queryFn: () => apiClient.pharmacy.workspace(branchId) })
+  const workspace = useQuery({ queryKey: workspaceKey,
+    queryFn: () => apiClient.pharmacy.workspace(branchId, { encounterPublicId: encounterId }) })
   const entries = prescriptionsForEncounter(workspace.data?.data.prescriptions ?? [], encounterId)
   const [chosenId, setChosenId] = useState('')
   const selectedId = entries.find((entry) => entry.publicId === chosenId)?.publicId ?? entries[0]?.publicId ?? ''
