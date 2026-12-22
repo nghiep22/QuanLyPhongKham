@@ -41,7 +41,11 @@
   "overrides": {
     "react": "19.2.3",
     "react-dom": "19.2.3",
-    "js-yaml": "4.3.2"
+    "js-yaml": "4.3.2",
+    "cross-spawn": "^7.1.2",
+    "@hey-api/shared": {
+      "semver": "^7.8.6"
+    }
   },
   "allowScripts": {
     "argon2@0.44.0": true,
