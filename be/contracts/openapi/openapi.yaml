@@ -3021,6 +3021,33 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '428':
           description: If-Match is required.
+  /api/v1/encounters/{encounterId}/services/{serviceId}/cancel:
+    post:
+      operationId: cancelClinicalServiceOrder
+      summary: Cancel one service order that has no result, with an audited reason
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/EncounterId' }
+        - { $ref: '#/components/parameters/ClinicalIfMatch' }
+        - { name: serviceId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ClinicalServiceCancellationRequest' }
+      responses:
+        '200':
+          description: Updated encounter. Repeating the call for an order already cancelled succeeds without changes.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClinicalEncounterResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '428':
+          description: If-Match is required.
   /api/v1/encounters/{encounterId}/services:
     post:
       operationId: orderClinicalService
@@ -3508,6 +3535,51 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/BillingBranchListResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/v1/billing/service-refunds:
+    get:
+      operationId: listServiceRefunds
+      summary: List prepaid orders cancelled by the doctor that await a refund or were refunded in the last day
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/BranchPublicIdQuery' }]
+      responses:
+        '200':
+          description: Cancelled orders, oldest pending refund first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceRefundListResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/billing/service-refunds/{serviceId}:
+    post:
+      operationId: refundServicePrepayment
+      summary: Refund the full remaining prepayment of a cancelled service order
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+        - { name: serviceId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ServiceRefundRequest' }
+      responses:
+        '201':
+          description: Refund recorded or replayed idempotently.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingResourceResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422':
+          description: Confirmed amount differs from the remaining amount; no refund was recorded.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiErrorResponse' }
   /api/v1/billing/workspace:
     get:
       operationId: getBillingWorkspace
@@ -7025,6 +7097,50 @@ components:
         data: { type: array, items: { $ref: '#/components/schemas/Arrival' } }
         meta: { $ref: '#/components/schemas/ResponseMeta' }
         requestId: { $ref: '#/components/schemas/RequestId' }
+    ClinicalServiceCancellationRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 10, maxLength: 500 }
+    ServiceRefund:
+      type: object
+      additionalProperties: false
+      required: [publicId, encounterCode, patientCode, patientName, serviceCode, serviceName, cancellationReason,
+        cancelledAtUtc, paymentNumber, paymentMethod, paidAtUtc, paidAmount, refundableAmount, refundNumber, refundedAtUtc]
+      properties:
+        publicId: { type: string, format: uuid }
+        encounterCode: { type: string }
+        patientCode: { type: string }
+        patientName: { type: string }
+        serviceCode: { type: string }
+        serviceName: { type: string }
+        cancellationReason: { type: string }
+        cancelledAtUtc: { type: string, format: date-time }
+        paymentNumber: { type: string }
+        paymentMethod: { type: string, enum: [CASH, CARD, BANK_TRANSFER, EWALLET, OTHER] }
+        paidAtUtc: { type: string, format: date-time }
+        paidAmount: { type: string }
+        refundableAmount: { type: string }
+        refundNumber: { type: [string, 'null'] }
+        refundedAtUtc: { type: [string, 'null'], format: date-time }
+    ServiceRefundListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta, requestId]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/ServiceRefund' } }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+        requestId: { $ref: '#/components/schemas/RequestId' }
+    ServiceRefundRequest:
+      type: object
+      additionalProperties: false
+      required: [amount, method, reason]
+      properties:
+        amount: { type: number, exclusiveMinimum: 0, maximum: 999999999999, multipleOf: 0.01 }
+        method: { type: string, enum: [CASH, CARD, BANK_TRANSFER, EWALLET, OTHER] }
+        externalTransactionId: { type: [string, 'null'], minLength: 1, maxLength: 150 }
+        reason: { type: string, minLength: 10, maxLength: 500 }
     ServicePrepaymentOrder:
       type: object
       additionalProperties: false

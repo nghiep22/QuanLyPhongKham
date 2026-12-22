@@ -49,7 +49,7 @@ const draftInvoice = (insurance: number) => `
   EXEC dbo.sp_clinic_set_invoice_insurance @actor_user_id=@admin_id,@invoice_public_id=@invoice,@insurance_amount=${insurance};`;
 const issueInvoice = `EXEC dbo.sp_clinic_issue_invoice @actor_user_id=@admin_id,@invoice_public_id=@invoice,@idempotency_key=@issue_key;`;
 const prepared = issuePrescription + openDispensation + dispense + completeDispensation;
-// Tiền chỉ định chưa có đường hoàn (NV-01), nên bỏ khoản thu mẫu để thử riêng việc hủy.
+// Fixture thu công khám như chỉ định; bỏ khoản thu mẫu để thử riêng việc hủy lượt.
 const withoutConsultPayment = `DELETE dbo.encounter_service_prepayments WHERE payment_id=@qa_initial_payment;`;
 const cancel = `EXEC dbo.sp_clinic_cancel_encounter @actor_user_id=@admin_id,@encounter_public_id=@encounter_public_id,
   @reason=N'Bệnh nhân xin dừng lượt khám';`;

@@ -37,7 +37,8 @@ function errorMessage(error: unknown) {
   if (error.code === 'CLINICAL_QUEUE_ORDER_CONFLICT') return 'Còn lượt ưu tiên hoặc FIFO đứng trước. Không thể bắt đầu ngoại lệ.'
   if (error.code === 'CLINICAL_QUEUE_STATE_CONFLICT') return 'Số đã đổi trạng thái. Hãy tải lại hàng chờ.'
   if (error.code === 'CLINICAL_VERSION_CONFLICT') return 'Nội dung khám đã đổi ở phiên khác. Đối chiếu bản mới trước khi lưu.'
-  if (['CLINICAL_PRIMARY_DIAGNOSIS_REQUIRED', 'CLINICAL_SERVICES_INCOMPLETE', 'CLINICAL_DRAFT_PRESCRIPTION'].includes(error.code)) return error.message
+  if (['CLINICAL_PRIMARY_DIAGNOSIS_REQUIRED', 'CLINICAL_SERVICES_INCOMPLETE', 'CLINICAL_DRAFT_PRESCRIPTION',
+    'ENCOUNTER_BILLING_BUSY', 'SERVICE_ORDER_NOT_CANCELLABLE', 'SERVICE_PAID_AT_REGISTRATION'].includes(error.code)) return error.message
   if (error.status === 409) return 'Trạng thái hồ sơ vừa thay đổi hoặc còn công việc chưa hoàn tất. Hãy tải lại.'
   return error.message
 }
@@ -721,7 +722,8 @@ function EncounterEditor({ item, branch, printedBy, busy, run, canBypassQueue, c
     {canPrescribe && <ClinicalPrescriptionPanel key={`${branch.publicId}:${item.publicId}`} encounterId={item.publicId}
       branchId={branch.publicId} editable={open} busy={busy} run={run} onProgressChange={setPrescriptionProgress} />}
     <CollapsiblePanel id="clinical-services" title="Chỉ định & kết quả" detail={`${item.services.length} dịch vụ`}>
-      {item.services.map((service) => <ClinicalServiceResultRow key={service.publicId} service={service} open={open} busy={busy} run={run} onDirtyChange={trackResultDraft} />)}
+      {item.services.map((service) => <ClinicalServiceResultRow key={service.publicId} service={service} open={open} busy={busy} run={run} onDirtyChange={trackResultDraft}
+        onCancel={(reason) => run('Hủy chỉ định', () => apiClient.clinical.cancelServiceOrder(item.publicId, service.publicId, { reason }, item.rowVersion))} />)}
       {!item.services.length && <p>Chưa có dịch vụ.</p>}
       {open && nextCare === 'SAME' && <form className="clinical-form-grid" onSubmit={(event) => void orderService(event)}>
         <label>Dịch vụ<select required value={serviceId} onChange={(event) => setServiceId(event.target.value)}>

@@ -185,3 +185,9 @@ Truy vấn kiểm chứng trực tiếp định nghĩa procedure trong SQL khôn
 ## Cập nhật sau đợt sửa 1
 
 Đã bổ sung mã sửa chẩn đoán (NV-02), quyền hoàn thuốc (NV-05) và tải lại công việc/chi tiết (NV-06). 385 test, typecheck, lint, OpenAPI lint và build Admin Web đạt. Hai migration chưa áp dụng và SQL integration chưa chạy do kết nối SQL local bị từ chối; chưa đánh dấu các mục này nghiệm thu. NV-01, NV-03, NV-04 và NV-07–10 còn mở. Xem `be/database/migrations/20261208_WORKFLOW_FIXES.md` để biết thay đổi và lệnh triển khai.
+
+## Cập nhật 22/12/2026
+
+- NV-02, NV-05: hai migration ngày 08/12 đã áp dụng trên database local, test SQL đạt. Chưa nghiệm thu trên giao diện.
+- NV-01: đã có mã hủy từng chỉ định (màn khám) và hoàn tiền chỉ định đã hủy (Thu ngân). Migration `20261222_service_order_cancellation.sql` đã áp dụng trên database local, test SQL đạt. Giao diện đã thử với phản hồi giả lập và ca bị từ chối; chưa hủy, hoàn một chỉ định thật từ đầu đến cuối.
+- Còn mở: NV-03, NV-04, NV-07–10.

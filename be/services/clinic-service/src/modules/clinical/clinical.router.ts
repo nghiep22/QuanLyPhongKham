@@ -125,6 +125,13 @@ export function createClinicalRouter(auth: PrincipalAuthenticator, service: Clin
   router.post('/encounters/:encounterId/services', asyncRoute(async (request, response) => success(response,
     await service.orderService(await actor(request, auth), validate(uuid, request.params.encounterId),
       validate(orderService, request.body), response.locals.requestId), 201)));
+  router.post('/encounters/:encounterId/services/:serviceId/cancel', asyncRoute(async (request, response) => {
+    const input = validate(z.object({ reason: z.string().trim().min(10).max(500) }).strict(), request.body);
+    const encounterId = validate(uuid, request.params.encounterId); const current = await actor(request, auth);
+    await service.cancelServiceOrder(current, encounterId, validate(uuid, request.params.serviceId), input.reason,
+      ifMatch(request), response.locals.requestId);
+    success(response, await service.get(current, encounterId, response.locals.requestId));
+  }));
   router.post('/clinical/services/:serviceId/results/finalize', asyncRoute(async (request, response) => success(response,
     await service.finalizeResult(await actor(request, auth), validate(uuid, request.params.serviceId),
       validate(finalize, request.body), response.locals.requestId), 201)));

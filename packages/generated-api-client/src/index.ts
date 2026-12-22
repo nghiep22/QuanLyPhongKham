@@ -493,6 +493,12 @@ export function createApiClient(options: ApiClientOptions) {
         '/api/v1/billing/branches'),
       workspace: (branchPublicId: string) => request<import('@clinic/generated-api-types').BillingWorkspaceResponse>(
         `/api/v1/billing/workspace?${new URLSearchParams({ branchPublicId })}`),
+      serviceRefunds: (branchPublicId: string) => request<import('@clinic/generated-api-types').ServiceRefundListResponse>(
+        `/api/v1/billing/service-refunds?${new URLSearchParams({ branchPublicId })}`),
+      refundService: (serviceId: string, body: import('@clinic/generated-api-types').ServiceRefundRequest,
+        idempotencyKey: string) => request<import('@clinic/generated-api-types').BillingResourceResponse>(
+        `/api/v1/billing/service-refunds/${encodeURIComponent(serviceId)}`,
+        { method: 'POST', headers: { 'idempotency-key': idempotencyKey }, body: JSON.stringify(body) }),
       get: (invoiceId: string) => request<import('@clinic/generated-api-types').InvoiceDetailResponse>(
         `/api/v1/invoices/${encodeURIComponent(invoiceId)}`),
       create: (encounterId: string, body: import('@clinic/generated-api-types').CreateInvoiceRequest = {}) =>
@@ -585,6 +591,12 @@ export function createApiClient(options: ApiClientOptions) {
         request<import('@clinic/generated-api-types').ClinicalEncounterResponse>(
           `/api/v1/encounters/${encodeURIComponent(encounterId)}/diagnoses/${encodeURIComponent(diagnosisId)}`,
           { method: 'PATCH', headers: { 'if-match': `"${rowVersion}"` }, body: JSON.stringify(body) },
+        ),
+      cancelServiceOrder: (encounterId: string, serviceId: string,
+        body: import('@clinic/generated-api-types').ClinicalServiceCancellationRequest, rowVersion: string) =>
+        request<import('@clinic/generated-api-types').ClinicalEncounterResponse>(
+          `/api/v1/encounters/${encodeURIComponent(encounterId)}/services/${encodeURIComponent(serviceId)}/cancel`,
+          { method: 'POST', headers: { 'if-match': `"${rowVersion}"` }, body: JSON.stringify(body) },
         ),
       orderService: (encounterId: string, body: import('@clinic/generated-api-types').ClinicalOrderServiceRequest) =>
         request<import('@clinic/generated-api-types').ClinicalCommandResponse>(

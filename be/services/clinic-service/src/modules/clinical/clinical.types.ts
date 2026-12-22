@@ -188,6 +188,8 @@ export interface ClinicalRepository {
     requestId: string): Promise<ClinicalCommandResult>;
   updateDiagnosis(actor: ClinicPrincipal, encounterPublicId: string, diagnosisPublicId: string,
     input: DiagnosisInput & { reason: string }, expectedRowVersion: string, requestId: string): Promise<void>;
+  cancelServiceOrder(actor: ClinicPrincipal, encounterPublicId: string, servicePublicId: string,
+    reason: string, expectedRowVersion: string, requestId: string): Promise<void>;
   orderService(actor: ClinicPrincipal, encounterPublicId: string, input: OrderServiceInput,
     requestId: string): Promise<ClinicalCommandResult>;
   finalizeResult(actor: ClinicPrincipal, encounterServicePublicId: string, input: FinalizeResultInput,

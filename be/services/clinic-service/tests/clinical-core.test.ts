@@ -110,6 +110,10 @@ class MemoryClinical implements ClinicalRepository {
     Object.assign(diagnosis, input); this.item.rowVersion = 'AAAAAAAAAAM=';
     return Promise.resolve();
   }
+  cancelServiceOrder(_actor: ClinicPrincipal, _encounterId: string, _serviceId: string, _reason: string, version: string) {
+    if (this.item.rowVersion !== version) return Promise.reject({ number: 53930 });
+    this.item.rowVersion = 'AAAAAAAAAAM='; return Promise.resolve();
+  }
   orderService(_actor: ClinicPrincipal, _id: string, _input: OrderServiceInput) {
     return Promise.resolve({ publicId: randomUUID() });
   }
@@ -273,6 +277,27 @@ describe('clinical core API', () => {
       .set(auth).set('If-Match', '"AAAAAAAAAAE="').send({ code: 'R51', name: 'Headache', reason: 'Correction with explanation' });
     expect(response.status).toBe(status);
   });
+
+  it('requires a reason and If-Match before cancelling one service order', async () => {
+    const cancel = vi.spyOn(repository, 'cancelServiceOrder'); const serviceId = randomUUID();
+    const endpoint = `/api/v1/encounters/${encounterId}/services/${serviceId}/cancel`; const server = app(repository);
+    const reason = 'Bệnh nhân từ chối xét nghiệm';
+    expect((await request(server).post(endpoint).set(auth).send({ reason })).status).toBe(428);
+    expect((await request(server).post(endpoint).set(auth).set('If-Match', '"AAAAAAAAAAE="').send({ reason: '  ngắn     ' })).status).toBe(400);
+    expect(cancel).not.toHaveBeenCalled();
+    const cancelled = await request(server).post(endpoint).set(auth).set('If-Match', '"AAAAAAAAAAE="').send({ reason: ` ${reason} ` });
+    expect(cancelled.status).toBe(200); expect(cancelled.body.data.rowVersion).toBe('AAAAAAAAAAM=');
+    expect(cancel).toHaveBeenCalledWith(principal, encounterId, serviceId, reason, 'AAAAAAAAAAE=', expect.any(String));
+  });
+
+  it.each([[53226, 403, 'CLINICAL_FORBIDDEN'], [53803, 404, null], [53227, 409, null], [53930, 409, 'CLINICAL_VERSION_CONFLICT'],
+    [53282, 409, 'ENCOUNTER_BILLING_BUSY'], [53283, 409, 'SERVICE_ORDER_NOT_CANCELLABLE'], [53284, 409, 'SERVICE_PAID_AT_REGISTRATION']])(
+    'maps service cancellation SQL rejection %i', async (number, status, code) => {
+      vi.spyOn(repository, 'cancelServiceOrder').mockRejectedValueOnce({ number });
+      const response = await request(app(repository)).post(`/api/v1/encounters/${encounterId}/services/${randomUUID()}/cancel`)
+        .set(auth).set('If-Match', '"AAAAAAAAAAE="').send({ reason: 'Chỉ định nhầm dịch vụ' });
+      expect(response.status).toBe(status); if (code) expect(response.body.error.code).toBe(code);
+    });
 
   it('requires If-Match and rejects a stale clinical note edit from a second session', async () => {
     const server = app(repository); const endpoint = `/api/v1/encounters/${encounterId}/clinical-notes`;

@@ -1,5 +1,22 @@
 # Database
 
+## Hủy riêng một chỉ định và hoàn tiền chỉ định
+
+Áp dụng sau `20261222_insurance_and_cancelled_prescriptions.sql`. Baseline đã chứa thay đổi.
+
+```powershell
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -I -f 65001 -i .\be\database\migrations\20261222_service_order_cancellation.sql
+npx tsx be/database/tests/service-order-cancellation.test.mts
+```
+
+- Bác sĩ phụ trách hủy được từng chỉ định chưa có kết quả khi đang khám, bắt buộc lý do và If-Match. Công khám không hủy riêng.
+- Tiền đã thu của chỉ định đã hủy được hoàn đủ một lần tại Thu ngân, cần quyền `PAYMENT_REFUND`.
+- Khoản chưa hoàn chặn hủy lượt khám. Khi phát hành hóa đơn, khoản đó được đối trừ vào các chi phí khác; nếu vượt tiền phải trả thì phải hoàn trước.
+- Dịch vụ thu cùng phí tiếp nhận phải hoàn phí tiếp nhận trước khi hủy.
+
+Đặt `PREVIEW_MIGRATION=1` khi chạy test để nạp thử migration trong transaction rồi rollback, không thay đổi database.
+Dùng `20261222_service_order_cancellation.rollback.sql` để khôi phục.
+
 ## Hóa đơn có bảo hiểm và đơn thuốc của lượt khám đã hủy
 
 Áp dụng sau `20261215_separate_reception_number_issue.sql`. Chạy từ thư mục gốc dự án; baseline đã chứa thay đổi.

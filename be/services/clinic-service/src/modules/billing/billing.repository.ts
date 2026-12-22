@@ -1,7 +1,7 @@
 import { executeCommand, sql } from '../../infrastructure/database/sql-database.js';
 import type { ClinicPrincipal } from '../identity/index.js';
 import type {
-  BillingRepository, InvoiceDetail, InvoiceSummary, ManualInvoiceItemInput, PaymentInput, RefundInput,
+  BillingRepository, InvoiceDetail, InvoiceSummary, ManualInvoiceItemInput, PaymentInput, RefundInput, ServiceRefund,
 } from './billing.types.js';
 
 type Row = Record<string, unknown>;
@@ -116,6 +116,26 @@ export class SqlBillingRepository implements BillingRepository {
       { name: 'refund_method', type: sql.VarChar(20), value: input.method },
       { name: 'external_transaction_id', type: sql.NVarChar(150), value: input.externalTransactionId ?? null },
       uid('idempotency_key', idempotencyKey), { name: 'reason', type: sql.NVarChar(500), value: input.reason },
+    ], 'refund_public_id', requestId);
+  }
+  async serviceRefunds(actor: ClinicPrincipal, branchPublicId: string, requestId: string): Promise<ServiceRefund[]> {
+    const result = await executeCommand<Row>('dbo.sp_clinic_list_service_refunds', [actorParam(actor),
+      uid('branch_public_id', branchPublicId)], ctx(actor, requestId));
+    return result.recordset.map((r) => ({ publicId: id(r.publicId), encounterCode: id(r.encounterCode),
+      patientCode: id(r.patientCode), patientName: id(r.patientName), serviceCode: id(r.serviceCode),
+      serviceName: id(r.serviceName), cancellationReason: id(r.cancellationReason), cancelledAtUtc: utc(r.cancelledAtUtc)!,
+      paymentNumber: id(r.paymentNumber), paymentMethod: r.paymentMethod as ServiceRefund['paymentMethod'],
+      paidAtUtc: utc(r.paidAtUtc)!, paidAmount: id(r.paidAmount), refundableAmount: id(r.refundableAmount),
+      refundNumber: nullable(r.refundNumber), refundedAtUtc: utc(r.refundedAtUtc) }));
+  }
+  async refundService(actor: ClinicPrincipal, servicePublicId: string, input: RefundInput,
+    idempotencyKey: string, requestId: string) {
+    return this.output(actor, 'dbo.sp_clinic_refund_service_prepayment', [
+      uid('service_public_id', servicePublicId),
+      { name: 'amount', type: sql.Decimal(19, 2), value: input.amount },
+      { name: 'refund_method', type: sql.VarChar(20), value: input.method },
+      { name: 'external_transaction_id', type: sql.NVarChar(150), value: input.externalTransactionId ?? null },
+      { name: 'reason', type: sql.NVarChar(500), value: input.reason }, uid('idempotency_key', idempotencyKey),
     ], 'refund_public_id', requestId);
   }
   async voidInvoice(actor: ClinicPrincipal, invoicePublicId: string, reason: string, requestId: string) {

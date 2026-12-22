@@ -13044,8 +13044,10 @@ BEGIN
         IF EXISTS (SELECT 1 FROM dbo.encounter_service_prepayments esp
                    JOIN dbo.encounter_services es ON es.encounter_service_id=esp.encounter_service_id
                    JOIN dbo.payments p ON p.payment_id=esp.payment_id AND p.status='SUCCEEDED'
-                   WHERE es.encounter_id=@encounter_id)
-            THROW 53255,N'Lượt khám có chỉ định đã thu tiền; cần xử lý hoàn tiền trước khi hủy.',1;
+                   OUTER APPLY (SELECT SUM(pr.amount) AS amount FROM dbo.payment_refunds pr
+            WHERE pr.payment_id=p.payment_id AND pr.status='SUCCEEDED') service_refunds
+                   WHERE es.encounter_id=@encounter_id AND p.amount>COALESCE(service_refunds.amount,0))
+            THROW 53255,N'Lượt khám có chỉ định đã thu tiền; cần hủy chỉ định và hoàn tiền trước khi hủy lượt.',1;
         IF EXISTS
         (
             SELECT 1 FROM dbo.dispensation_prepayments dp
@@ -18223,10 +18225,12 @@ BEGIN
                 ON pr.payment_refund_id=rr.payment_refund_id AND pr.status='SUCCEEDED'
             WHERE rr.registration_prepayment_id=rp.registration_prepayment_id) refunds
         WHERE rp.encounter_id=@encounter_id AND rp.applied_invoice_id IS NULL;
-        SELECT @prepaid=@prepaid+COALESCE(SUM(p.amount),0)
+        SELECT @prepaid=@prepaid+COALESCE(SUM(p.amount-COALESCE(service_refunds.amount,0)),0)
         FROM dbo.encounter_service_prepayments esp WITH (UPDLOCK,HOLDLOCK)
         JOIN dbo.encounter_services es ON es.encounter_service_id=esp.encounter_service_id
         JOIN dbo.payments p ON p.payment_id=esp.payment_id AND p.status='SUCCEEDED'
+        OUTER APPLY (SELECT SUM(pr.amount) AS amount FROM dbo.payment_refunds pr
+            WHERE pr.payment_id=p.payment_id AND pr.status='SUCCEEDED') service_refunds
         WHERE es.encounter_id=@encounter_id AND esp.applied_invoice_id IS NULL;
         SELECT @prepaid=@prepaid+COALESCE(SUM(p.amount-COALESCE(refunds.amount,0)),0)
         FROM dbo.dispensation_prepayments dp WITH(UPDLOCK,HOLDLOCK)
@@ -18248,11 +18252,14 @@ BEGIN
         WHERE rp.encounter_id=@encounter_id AND rp.applied_invoice_id IS NULL
           AND p.amount>COALESCE(refunds.refunded,0);
         INSERT dbo.payment_allocations(payment_id,invoice_id,allocated_amount)
-        SELECT esp.payment_id,@invoice_id,p.amount
+        SELECT esp.payment_id,@invoice_id,p.amount-COALESCE(service_refunds.amount,0)
         FROM dbo.encounter_service_prepayments esp
         JOIN dbo.encounter_services es ON es.encounter_service_id=esp.encounter_service_id
         JOIN dbo.payments p ON p.payment_id=esp.payment_id AND p.status='SUCCEEDED'
-        WHERE es.encounter_id=@encounter_id AND esp.applied_invoice_id IS NULL;
+        OUTER APPLY (SELECT SUM(pr.amount) AS amount FROM dbo.payment_refunds pr
+            WHERE pr.payment_id=p.payment_id AND pr.status='SUCCEEDED') service_refunds
+        WHERE es.encounter_id=@encounter_id AND esp.applied_invoice_id IS NULL
+          AND p.amount>COALESCE(service_refunds.amount,0);
         INSERT dbo.payment_allocations(payment_id,invoice_id,allocated_amount)
         SELECT dp.payment_id,@invoice_id,p.amount-COALESCE(refunds.amount,0)
         FROM dbo.dispensation_prepayments dp JOIN dbo.dispensations d ON d.dispensation_id=dp.dispensation_id
@@ -18337,9 +18344,11 @@ BEGIN
             WHERE rr.registration_prepayment_id=rp.registration_prepayment_id) refunds
         WHERE rp.encounter_id=i.encounter_id AND rp.applied_invoice_id IS NULL
         UNION ALL
-        SELECT p.amount FROM dbo.encounter_service_prepayments esp
+        SELECT p.amount-COALESCE(service_refunds.amount,0) FROM dbo.encounter_service_prepayments esp
         JOIN dbo.encounter_services es ON es.encounter_service_id=esp.encounter_service_id
         JOIN dbo.payments p ON p.payment_id=esp.payment_id AND p.status='SUCCEEDED'
+        OUTER APPLY (SELECT SUM(pr.amount) AS amount FROM dbo.payment_refunds pr
+            WHERE pr.payment_id=p.payment_id AND pr.status='SUCCEEDED') service_refunds
         WHERE es.encounter_id=i.encounter_id AND esp.applied_invoice_id IS NULL
         UNION ALL
         SELECT p.amount-COALESCE(refunds.amount,0)
@@ -18807,4 +18816,161 @@ BEGIN
 END;
 GO
 GRANT EXECUTE ON dbo.sp_clinic_update_diagnosis TO clinic_api_executor;
+GO
+
+-- Hủy riêng một chỉ định và hoàn khoản đã thu của chỉ định đó.
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_cancel_service_order
+    @actor_user_id bigint,@encounter_public_id uniqueidentifier,@service_public_id uniqueidentifier,
+    @expected_row_ver varbinary(8),@reason nvarchar(500)
+AS
+BEGIN
+    SET NOCOUNT ON; SET XACT_ABORT ON;
+    SET @reason=TRIM(@reason);
+    IF LEN(COALESCE(@reason,N''))<10 OR @expected_row_ver IS NULL
+        THROW 53229,N'Lý do hủy chỉ định phải có ít nhất 10 ký tự.',1;
+    DECLARE @encounter_id bigint,@branch_id bigint,@doctor_user_id bigint,@service_id bigint;
+    SELECT @encounter_id=e.encounter_id,@branch_id=e.branch_id,@doctor_user_id=emp.user_id
+    FROM dbo.encounters e JOIN dbo.doctors d ON d.doctor_id=e.attending_doctor_id
+    JOIN dbo.employees emp ON emp.employee_id=d.employee_id WHERE e.public_id=@encounter_public_id;
+    IF @encounter_id IS NULL THROW 53802,N'Lượt khám không tồn tại.',1;
+    EXEC dbo.sp_assert_permission @actor_user_id,'ENCOUNTERS_CLINICAL',@branch_id;
+    IF @doctor_user_id IS NULL OR @doctor_user_id<>@actor_user_id
+        THROW 53226,N'Chỉ bác sĩ phụ trách được hủy chỉ định.',1;
+    BEGIN TRY
+        BEGIN TRANSACTION;
+        DECLARE @lock int,@resource nvarchar(255)=CONCAT(N'encounter-billing:',@encounter_id);
+        EXEC @lock=sys.sp_getapplock @Resource=@resource,@LockMode='Exclusive',@LockOwner='Transaction',@LockTimeout=10000;
+        IF @lock<0 THROW 53282,N'Lượt khám đang được nhà thuốc hoặc thu ngân xử lý; hãy thử lại.',1;
+        DECLARE @status varchar(20),@type varchar(30),@encounter_status varchar(20),@row_ver binary(8);
+        SELECT @service_id=es.encounter_service_id,@status=es.status,@type=es.service_type_snapshot,
+               @encounter_status=e.status,@row_ver=e.row_ver
+        FROM dbo.encounter_services es WITH (UPDLOCK,HOLDLOCK)
+        JOIN dbo.encounters e WITH (UPDLOCK,HOLDLOCK) ON e.encounter_id=es.encounter_id
+        WHERE es.public_id=@service_public_id AND es.encounter_id=@encounter_id;
+        IF @service_id IS NULL THROW 53803,N'Chỉ định không thuộc lượt khám.',1;
+        -- Gửi lại sau khi mất phản hồi: đã hủy thì coi như xong, không ghi audit lần hai.
+        IF @status='CANCELLED' BEGIN COMMIT TRANSACTION; RETURN; END;
+        IF @encounter_status<>'IN_PROGRESS' THROW 53227,N'Chỉ được hủy chỉ định khi đang khám.',1;
+        IF @row_ver<>@expected_row_ver THROW 53930,N'Hồ sơ đã thay đổi. Tải lại để đối chiếu.',1;
+        IF @type='CONSULTATION' OR @status NOT IN ('ORDERED','IN_PROGRESS')
+           OR EXISTS (SELECT 1 FROM dbo.service_results WHERE encounter_service_id=@service_id)
+            THROW 53283,N'Chỉ hủy được chỉ định chưa có kết quả; không hủy riêng công khám.',1;
+        -- Dịch vụ thu cùng phí tiếp nhận không có khoản thu riêng để hoàn theo chỉ định.
+        IF dbo.fn_clinic_service_payment_number(@service_id) IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM dbo.encounter_service_prepayments WHERE encounter_service_id=@service_id)
+            THROW 53284,N'Dịch vụ đã thu cùng phí tiếp nhận; cần hoàn phí tiếp nhận trước.',1;
+        UPDATE dbo.encounter_services
+           SET status='CANCELLED',cancelled_by_user_id=@actor_user_id,
+               cancelled_at_utc=SYSUTCDATETIME(),cancellation_reason=@reason
+         WHERE encounter_service_id=@service_id;
+        UPDATE dbo.encounters SET updated_at_utc=SYSUTCDATETIME() WHERE encounter_id=@encounter_id;
+        DECLARE @entity_id varchar(100)=CONVERT(varchar(36),@service_public_id),
+                @audit_json nvarchar(max)=CONCAT(N'{"reason":"',STRING_ESCAPE(@reason,'json'),N'"}');
+        EXEC dbo.sp_write_audit @actor_user_id,@branch_id,'SERVICE_ORDER_CANCELLED',
+             'ENCOUNTER_SERVICE',@entity_id,NULL,@audit_json;
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH IF XACT_STATE()<>0 ROLLBACK TRANSACTION; THROW; END CATCH;
+END;
+GO
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_list_service_refunds
+    @actor_user_id bigint,@branch_public_id uniqueidentifier
+AS
+BEGIN
+    SET NOCOUNT ON;
+    DECLARE @branch_id bigint=(SELECT branch_id FROM dbo.branches WHERE public_id=@branch_public_id AND is_active=1);
+    IF @branch_id IS NULL THROW 54001,N'Chi nhánh không tồn tại.',1;
+    EXEC dbo.sp_assert_permission @actor_user_id,'PAYMENT_REFUND',@branch_id;
+    -- Khoản chờ hoàn cũ nhất lên đầu; khoản đã hoàn giữ một ngày để đối chiếu.
+    SELECT CONVERT(varchar(36),es.public_id) AS publicId,e.encounter_code AS encounterCode,
+           pat.patient_code AS patientCode,pat.full_name AS patientName,
+           es.service_code_snapshot AS serviceCode,es.service_name_snapshot AS serviceName,
+           es.cancellation_reason AS cancellationReason,es.cancelled_at_utc AS cancelledAtUtc,
+           p.payment_number AS paymentNumber,p.payment_method AS paymentMethod,p.paid_at_utc AS paidAtUtc,
+           CONVERT(varchar(30),p.amount) AS paidAmount,CONVERT(varchar(30),p.amount-r.refunded) AS refundableAmount,
+           last_refund.refund_number AS refundNumber,last_refund.refunded_at_utc AS refundedAtUtc
+    FROM dbo.encounter_service_prepayments esp
+    JOIN dbo.encounter_services es ON es.encounter_service_id=esp.encounter_service_id AND es.status='CANCELLED'
+    JOIN dbo.encounters e ON e.encounter_id=es.encounter_id AND e.branch_id=@branch_id
+    JOIN dbo.patients pat ON pat.patient_id=e.patient_id
+    JOIN dbo.payments p ON p.payment_id=esp.payment_id AND p.status='SUCCEEDED'
+    CROSS APPLY (SELECT COALESCE(SUM(pr.amount),0) AS refunded FROM dbo.payment_refunds pr
+                 WHERE pr.payment_id=p.payment_id AND pr.status='SUCCEEDED') r
+    OUTER APPLY (SELECT TOP(1) pr.refund_number,pr.refunded_at_utc FROM dbo.payment_refunds pr
+                 WHERE pr.payment_id=p.payment_id AND pr.status='SUCCEEDED' ORDER BY pr.payment_refund_id DESC) last_refund
+    WHERE (p.amount>r.refunded AND esp.applied_invoice_id IS NULL)
+       OR (p.amount<=r.refunded AND last_refund.refunded_at_utc>=DATEADD(DAY,-1,SYSUTCDATETIME()))
+    ORDER BY CASE WHEN p.amount>r.refunded THEN 0 ELSE 1 END,es.cancelled_at_utc,es.encounter_service_id;
+END;
+GO
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_refund_service_prepayment
+    @actor_user_id bigint,@service_public_id uniqueidentifier,@amount decimal(19,2),
+    @refund_method varchar(20),@external_transaction_id nvarchar(150)=NULL,@reason nvarchar(500),
+    @idempotency_key uniqueidentifier,@refund_public_id uniqueidentifier OUTPUT
+AS
+BEGIN
+    SET NOCOUNT ON; SET XACT_ABORT ON;
+    SET @refund_public_id=NULL;
+    SELECT @external_transaction_id=NULLIF(TRIM(@external_transaction_id),N''),@reason=TRIM(@reason);
+    IF @amount IS NULL OR @amount<=0 OR @idempotency_key IS NULL OR LEN(COALESCE(@reason,N''))<10
+       OR @refund_method IS NULL OR @refund_method NOT IN ('CASH','CARD','BANK_TRANSFER','EWALLET','OTHER')
+       OR (@refund_method<>'CASH' AND @external_transaction_id IS NULL)
+        THROW 53415,N'Thông tin hoàn tiền không hợp lệ.',1;
+    DECLARE @service_id bigint,@encounter_id bigint,@branch_id bigint,@payment_id bigint,@paid decimal(19,2);
+    SELECT @service_id=es.encounter_service_id,@encounter_id=e.encounter_id,@branch_id=e.branch_id,
+           @payment_id=p.payment_id,@paid=p.amount
+    FROM dbo.encounter_services es JOIN dbo.encounters e ON e.encounter_id=es.encounter_id
+    JOIN dbo.encounter_service_prepayments esp ON esp.encounter_service_id=es.encounter_service_id
+    JOIN dbo.payments p ON p.payment_id=esp.payment_id AND p.status='SUCCEEDED'
+    WHERE es.public_id=@service_public_id;
+    IF @payment_id IS NULL THROW 54003,N'Không có khoản thu của chỉ định này.',1;
+    EXEC dbo.sp_assert_permission @actor_user_id,'PAYMENT_REFUND',@branch_id;
+    BEGIN TRY
+        BEGIN TRANSACTION;
+        DECLARE @lock int,@resource nvarchar(255)=CONCAT(N'encounter-billing:',@encounter_id);
+        EXEC @lock=sys.sp_getapplock @Resource=@resource,@LockMode='Exclusive',@LockOwner='Transaction',@LockTimeout=10000;
+        IF @lock<0 THROW 53419,N'Khoản thu đang được xử lý; hãy thử lại.',1;
+        SELECT @refund_public_id=public_id FROM dbo.payment_refunds WITH (UPDLOCK,HOLDLOCK)
+        WHERE idempotency_key=@idempotency_key;
+        IF @refund_public_id IS NOT NULL
+        BEGIN
+            IF NOT EXISTS (SELECT 1 FROM dbo.payment_refunds WHERE idempotency_key=@idempotency_key
+                AND payment_id=@payment_id AND amount=@amount AND refund_method=@refund_method AND reason=@reason
+                AND COALESCE(external_transaction_id,N'')=COALESCE(@external_transaction_id,N'')
+                AND refunded_by_user_id=@actor_user_id)
+                THROW 53416,N'Khóa hoàn tiền đã dùng với dữ liệu khác.',1;
+            COMMIT TRANSACTION; RETURN;
+        END;
+        IF NOT EXISTS (SELECT 1 FROM dbo.encounter_services WITH (UPDLOCK,HOLDLOCK)
+                       WHERE encounter_service_id=@service_id AND status='CANCELLED')
+            THROW 53433,N'Chỉ hoàn tiền sau khi bác sĩ hủy chỉ định.',1;
+        IF EXISTS (SELECT 1 FROM dbo.encounter_service_prepayments WITH (UPDLOCK,HOLDLOCK)
+                   WHERE encounter_service_id=@service_id AND applied_invoice_id IS NOT NULL)
+            THROW 53434,N'Khoản thu đã đối trừ vào hóa đơn; hoàn theo hóa đơn.',1;
+        DECLARE @remaining decimal(19,2)=@paid-(SELECT COALESCE(SUM(amount),0) FROM dbo.payment_refunds WITH (UPDLOCK,HOLDLOCK)
+                                                WHERE payment_id=@payment_id AND status='SUCCEEDED');
+        IF @remaining<=0 THROW 53435,N'Khoản thu của chỉ định đã được hoàn.',1;
+        -- Chỉ định đã hủy toàn bộ nên luôn hoàn hết phần còn lại.
+        IF @amount<>@remaining THROW 53436,N'Số tiền hoàn phải đúng bằng số còn lại của chỉ định đã hủy.',1;
+        DECLARE @business_date date,@number varchar(40);
+        EXEC dbo.sp_get_branch_business_date @branch_id,NULL,@business_date OUTPUT;
+        EXEC dbo.sp_next_document_number @branch_id,'REFUND',@business_date,'HT',@number OUTPUT;
+        INSERT dbo.payment_refunds(refund_number,payment_id,amount,refund_method,status,external_transaction_id,
+            idempotency_key,reason,refunded_by_user_id)
+        VALUES(@number,@payment_id,@amount,@refund_method,'SUCCEEDED',@external_transaction_id,
+            @idempotency_key,@reason,@actor_user_id);
+        SELECT @refund_public_id=public_id FROM dbo.payment_refunds WHERE payment_refund_id=SCOPE_IDENTITY();
+        DECLARE @entity_id varchar(100)=CONVERT(varchar(36),@refund_public_id),
+                @audit_json nvarchar(max)=CONCAT(N'{"servicePublicId":"',CONVERT(varchar(36),@service_public_id),
+                    N'","amount":"',CONVERT(varchar(30),@amount),N'","reason":"',STRING_ESCAPE(@reason,'json'),N'"}');
+        EXEC dbo.sp_write_audit @actor_user_id,@branch_id,'SERVICE_PREPAYMENT_REFUNDED',
+             'PAYMENT_REFUND',@entity_id,NULL,@audit_json;
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH IF XACT_STATE()<>0 ROLLBACK TRANSACTION; THROW; END CATCH;
+END;
+GO
+GRANT EXECUTE ON dbo.sp_clinic_cancel_service_order TO clinic_api_executor;
+GRANT EXECUTE ON dbo.sp_clinic_list_service_refunds TO clinic_api_executor;
+GRANT EXECUTE ON dbo.sp_clinic_refund_service_prepayment TO clinic_api_executor;
 GO

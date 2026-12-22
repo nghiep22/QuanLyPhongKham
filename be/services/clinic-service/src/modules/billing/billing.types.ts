@@ -30,7 +30,15 @@ export type PaymentInput = { amount: number; method: 'CASH' | 'CARD' | 'BANK_TRA
 export type RefundInput = { amount: number; method: 'CASH' | 'CARD' | 'BANK_TRANSFER' | 'EWALLET' | 'OTHER';
   externalTransactionId?: string | null; reason: string };
 
+export type ServiceRefund = { publicId: string; encounterCode: string; patientCode: string; patientName: string;
+  serviceCode: string; serviceName: string; cancellationReason: string; cancelledAtUtc: string; paymentNumber: string;
+  paymentMethod: RefundInput['method']; paidAtUtc: string; paidAmount: string; refundableAmount: string;
+  refundNumber: string | null; refundedAtUtc: string | null };
+
 export interface BillingRepository {
+  serviceRefunds(actor: ClinicPrincipal, branchPublicId: string, requestId: string): Promise<ServiceRefund[]>;
+  refundService(actor: ClinicPrincipal, servicePublicId: string, input: RefundInput,
+    idempotencyKey: string, requestId: string): Promise<string>;
   branches(actor: ClinicPrincipal, requestId: string): Promise<BillingBranch[]>;
   workspace(actor: ClinicPrincipal, branchPublicId: string, requestId: string): Promise<BillingWorkspace>;
   get(actor: ClinicPrincipal, invoicePublicId: string, requestId: string): Promise<InvoiceDetail>;

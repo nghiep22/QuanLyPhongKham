@@ -49,6 +49,9 @@ function mapError(error: unknown): never {
   if (code === 53240) {
     throw new HttpError(409, 'CLINICAL_DRAFT_PRESCRIPTION', 'Đơn thuốc còn ở bản nháp. Mở kê đơn để phát hành hoặc hủy đơn trước khi hoàn tất.');
   }
+  if (code === 53282) throw new HttpError(409, 'ENCOUNTER_BILLING_BUSY', 'Nhà thuốc hoặc thu ngân đang xử lý lượt khám này. Hãy thử lại.');
+  if (code === 53283) throw new HttpError(409, 'SERVICE_ORDER_NOT_CANCELLABLE', 'Chỉ hủy được chỉ định chưa có kết quả; công khám không hủy riêng. Hãy tải lại hồ sơ.');
+  if (code === 53284) throw new HttpError(409, 'SERVICE_PAID_AT_REGISTRATION', 'Dịch vụ này đã thu cùng phí tiếp nhận. Cần hoàn phí tiếp nhận trước khi hủy.');
   if (code === 53281) throw new HttpError(422, 'SERVICE_ROOM_UNAVAILABLE', 'Phòng mặc định của dịch vụ không còn khả dụng. Liên hệ quản lý danh mục trước khi chỉ định.');
   if (code === 53271) {
     throw new HttpError(409, 'CLINICAL_SERVICE_NOT_PAID', 'Chỉ định chưa được quầy ghi nhận thanh toán.');
@@ -118,6 +121,11 @@ export class ClinicalService {
   }
   async orderService(actor: ClinicPrincipal, encounterPublicId: string, input: OrderServiceInput, requestId: string) {
     try { return await this.repository.orderService(actor, encounterPublicId, input, requestId); } catch (error) { mapError(error); }
+  }
+  async cancelServiceOrder(actor: ClinicPrincipal, encounterPublicId: string, servicePublicId: string,
+    reason: string, expectedRowVersion: string, requestId: string) {
+    try { await this.repository.cancelServiceOrder(actor, encounterPublicId, servicePublicId, reason, expectedRowVersion, requestId); }
+    catch (error) { mapError(error); }
   }
   async finalizeResult(actor: ClinicPrincipal, servicePublicId: string, input: FinalizeResultInput, requestId: string) {
     try { return await this.repository.finalizeResult(actor, servicePublicId, input, requestId); } catch (error) { mapError(error); }

@@ -239,6 +239,13 @@ export class SqlClinicalRepository implements ClinicalRepository {
       { name: 'reason', type: sql.NVarChar(500), value: input.reason },
       { name: 'notes', type: sql.NVarChar(1000), value: input.notes ?? null }], context(actor, requestId));
   }
+  async cancelServiceOrder(actor: ClinicPrincipal, encounterPublicId: string, servicePublicId: string,
+    reason: string, expectedRowVersion: string, requestId: string) {
+    await executeCommand('dbo.sp_clinic_cancel_service_order', [actorParam(actor), encounterParam(encounterPublicId),
+      { name: 'service_public_id', type: sql.UniqueIdentifier, value: servicePublicId },
+      { name: 'expected_row_ver', type: sql.VarBinary(8), value: Buffer.from(expectedRowVersion, 'base64') },
+      { name: 'reason', type: sql.NVarChar(500), value: reason }], context(actor, requestId));
+  }
   async orderService(actor: ClinicPrincipal, encounterPublicId: string, input: OrderServiceInput, requestId: string) {
     const result = await executeCommand('dbo.sp_clinic_order_encounter_service', [actorParam(actor), encounterParam(encounterPublicId),
       { name: 'service_public_id', type: sql.UniqueIdentifier, value: input.servicePublicId },

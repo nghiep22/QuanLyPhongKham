@@ -1589,6 +1589,41 @@ export type ArrivalListResponse = {
     requestId: RequestId;
 };
 
+export type ClinicalServiceCancellationRequest = {
+    reason: string;
+};
+
+export type ServiceRefund = {
+    publicId: string;
+    encounterCode: string;
+    patientCode: string;
+    patientName: string;
+    serviceCode: string;
+    serviceName: string;
+    cancellationReason: string;
+    cancelledAtUtc: string;
+    paymentNumber: string;
+    paymentMethod: 'CASH' | 'CARD' | 'BANK_TRANSFER' | 'EWALLET' | 'OTHER';
+    paidAtUtc: string;
+    paidAmount: string;
+    refundableAmount: string;
+    refundNumber: string | null;
+    refundedAtUtc: string | null;
+};
+
+export type ServiceRefundListResponse = {
+    data: Array<ServiceRefund>;
+    meta: ResponseMeta;
+    requestId: RequestId;
+};
+
+export type ServiceRefundRequest = {
+    amount: number;
+    method: 'CASH' | 'CARD' | 'BANK_TRANSFER' | 'EWALLET' | 'OTHER';
+    externalTransactionId?: string | null;
+    reason: string;
+};
+
 export type ServicePrepaymentOrder = {
     destinationRoom?: ServiceRoomDestination;
     publicId: string;
@@ -8180,6 +8215,60 @@ export type UpdateClinicalDiagnosisResponses = {
 
 export type UpdateClinicalDiagnosisResponse = UpdateClinicalDiagnosisResponses[keyof UpdateClinicalDiagnosisResponses];
 
+export type CancelClinicalServiceOrderData = {
+    body: ClinicalServiceCancellationRequest;
+    headers: {
+        /**
+         * Strong ETag containing the Base64 encounter rowversion.
+         */
+        'If-Match': string;
+    };
+    path: {
+        encounterId: string;
+        serviceId: string;
+    };
+    query?: never;
+    url: '/api/v1/encounters/{encounterId}/services/{serviceId}/cancel';
+};
+
+export type CancelClinicalServiceOrderErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The requested resource does not exist in the caller's scope.
+     */
+    404: ApiErrorResponse;
+    /**
+     * The operation conflicts with uniqueness, concurrency, or account safety rules.
+     */
+    409: ApiErrorResponse;
+    /**
+     * If-Match is required.
+     */
+    428: unknown;
+};
+
+export type CancelClinicalServiceOrderError = CancelClinicalServiceOrderErrors[keyof CancelClinicalServiceOrderErrors];
+
+export type CancelClinicalServiceOrderResponses = {
+    /**
+     * Updated encounter. Repeating the call for an order already cancelled succeeds without changes.
+     */
+    200: ClinicalEncounterResponse;
+};
+
+export type CancelClinicalServiceOrderResponse = CancelClinicalServiceOrderResponses[keyof CancelClinicalServiceOrderResponses];
+
 export type OrderClinicalServiceData = {
     body: ClinicalOrderServiceRequest;
     path: {
@@ -9095,6 +9184,98 @@ export type ListBillingBranchesResponses = {
 };
 
 export type ListBillingBranchesResponse = ListBillingBranchesResponses[keyof ListBillingBranchesResponses];
+
+export type ListServiceRefundsData = {
+    body?: never;
+    path?: never;
+    query: {
+        branchPublicId: string;
+    };
+    url: '/api/v1/billing/service-refunds';
+};
+
+export type ListServiceRefundsErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The requested resource does not exist in the caller's scope.
+     */
+    404: ApiErrorResponse;
+};
+
+export type ListServiceRefundsError = ListServiceRefundsErrors[keyof ListServiceRefundsErrors];
+
+export type ListServiceRefundsResponses = {
+    /**
+     * Cancelled orders, oldest pending refund first.
+     */
+    200: ServiceRefundListResponse;
+};
+
+export type ListServiceRefundsResponse = ListServiceRefundsResponses[keyof ListServiceRefundsResponses];
+
+export type RefundServicePrepaymentData = {
+    body: ServiceRefundRequest;
+    headers: {
+        /**
+         * UUID that makes retries with the same operation payload return the original result.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        serviceId: string;
+    };
+    query?: never;
+    url: '/api/v1/billing/service-refunds/{serviceId}';
+};
+
+export type RefundServicePrepaymentErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The requested resource does not exist in the caller's scope.
+     */
+    404: ApiErrorResponse;
+    /**
+     * The operation conflicts with uniqueness, concurrency, or account safety rules.
+     */
+    409: ApiErrorResponse;
+    /**
+     * Confirmed amount differs from the remaining amount; no refund was recorded.
+     */
+    422: ApiErrorResponse;
+};
+
+export type RefundServicePrepaymentError = RefundServicePrepaymentErrors[keyof RefundServicePrepaymentErrors];
+
+export type RefundServicePrepaymentResponses = {
+    /**
+     * Refund recorded or replayed idempotently.
+     */
+    201: BillingResourceResponse;
+};
+
+export type RefundServicePrepaymentResponse = RefundServicePrepaymentResponses[keyof RefundServicePrepaymentResponses];
 
 export type GetBillingWorkspaceData = {
     body?: never;

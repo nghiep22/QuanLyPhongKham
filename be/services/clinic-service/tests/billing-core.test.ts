@@ -75,6 +75,27 @@ describe('billing API', () => {
     expect(vi.mocked(repository.recordPayment).mock.calls[0]?.[3]).toBe(key);
     expect(vi.mocked(repository.refund).mock.calls[0]?.[3]).toBe(key);
   });
+  it('validates and forwards a refund for a cancelled service order', async () => {
+    const { app, repository } = fixture(); const key = randomUUID(); const serviceId = randomUUID();
+    repository.refundService = vi.fn().mockResolvedValue(refundId);
+    const url = `/api/v1/billing/service-refunds/${serviceId}`;
+    const body = { amount: 321000, method: 'CASH', reason: 'Hoàn tiền chỉ định đã hủy' };
+    for (const invalid of [{ ...body, method: 'CARD' }, { ...body, reason: 'ngắn' }, { ...body, amount: 0 }])
+      expect((await request(app).post(url).set(authorization).set('Idempotency-Key', key).send(invalid)).status).toBe(400);
+    expect((await request(app).post(url).set(authorization).send(body)).status).toBe(400);
+    expect(repository.refundService).not.toHaveBeenCalled();
+    const refunded = await request(app).post(url).set(authorization).set('Idempotency-Key', key).send(body);
+    expect(refunded.status).toBe(201); expect(refunded.body.data.publicId).toBe(refundId);
+    expect(vi.mocked(repository.refundService).mock.calls[0]?.slice(1, 4)).toEqual([serviceId, body, key]);
+  });
+  it.each([[53433, 409, 'SERVICE_REFUND_ORDER_ACTIVE'], [53434, 409, 'SERVICE_REFUND_INVOICED'], [53435, 409, 'SERVICE_REFUND_DONE'],
+    [53436, 422, 'SERVICE_REFUND_AMOUNT_CHANGED'], [51002, 403, 'BILLING_FORBIDDEN'], [54003, 404, 'BILLING_NOT_FOUND']])(
+    'maps service refund SQL rejection %i', async (number, status, code) => {
+      const { app, repository } = fixture(); repository.refundService = vi.fn().mockRejectedValue({ number });
+      const response = await request(app).post(`/api/v1/billing/service-refunds/${randomUUID()}`).set(authorization)
+        .set('Idempotency-Key', randomUUID()).send({ amount: 1000, method: 'CASH', reason: 'Hoàn tiền chỉ định đã hủy' });
+      expect(response.status).toBe(status); expect(response.body.error.code).toBe(code);
+    });
   it('forwards fractional invoice quantities and monetary amounts exactly as submitted', async () => {
     const { app, repository } = fixture();
     const item = { name: 'Khoản thu kiểm thử', quantity: 1.001, unitPrice: 0.29, discountAmount: 0.07 };

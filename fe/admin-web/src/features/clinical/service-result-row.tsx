@@ -3,9 +3,10 @@ import type { ClinicalEncounterDetail } from '@clinic/generated-api-types'
 import { apiClient } from '../../shared/api/client'
 type Action = (label: string, operation: () => Promise<unknown>) => Promise<boolean>
 
-export function ClinicalServiceResultRow({ service, open, busy, run, onDirtyChange }: {
+export function ClinicalServiceResultRow({ service, open, busy, run, onDirtyChange, onCancel }: {
   service: ClinicalEncounterDetail['services'][number]; open: boolean; busy: string; run: Action
   onDirtyChange: (id: string, dirty: boolean) => void
+  onCancel?: (reason: string) => Promise<unknown>
 }) {
   const [summary, setSummary] = useState(''); const [conclusion, setConclusion] = useState('')
   const [checkedReceipt, setCheckedReceipt] = useState('')
@@ -30,12 +31,22 @@ export function ClinicalServiceResultRow({ service, open, busy, run, onDirtyChan
       ...(Object.keys(result).length ? { result } : {}),
     }))) { setSummary(''); setConclusion(''); setStructuredValues({}) }
   }
+  const cancelled = service.status === 'CANCELLED'
+  const cancelOrder = () => {
+    if (!onCancel) return
+    const reason = window.prompt(`Lý do hủy chỉ định ${service.name} (tối thiểu 10 ký tự):`)
+    if (reason == null) return
+    if (reason.trim().length < 10) { window.alert('Chưa hủy chỉ định: lý do cần ít nhất 10 ký tự.'); return }
+    void onCancel(reason.trim())
+  }
   return <article className="clinical-service"><div className="detail-heading"><div><strong>{service.name}</strong>
     <p>{service.code} · {Number(service.quantity).toLocaleString('vi-VN')} × {Number(service.unitPrice).toLocaleString('vi-VN')} ₫</p></div>
     <span className="status">{service.status}</span></div>
     {service.destinationRoom && <p className="workflow-hint">Phòng thực hiện: {service.destinationRoom.name}
       {' · '}{service.destinationRoom.location ?? 'Hỏi quầy tiếp nhận vị trí phòng'}</p>}
-    {paymentRequired && <p className={service.prepaymentNumber ? 'form-success' : 'workflow-hint'}>
+    {cancelled && open && service.prepaymentNumber && <p className="workflow-hint">
+      Đã thu theo phiếu {service.prepaymentNumber}. Hướng dẫn bệnh nhân đến Thu ngân để hoàn tiền.</p>}
+    {paymentRequired && !cancelled && <p className={service.prepaymentNumber ? 'form-success' : 'workflow-hint'}>
       {service.prepaymentNumber ? `Đã thanh toán · phiếu thu ${service.prepaymentNumber}`
         : 'Chờ quầy tiếp nhận ghi nhận tiền và đóng dấu phiếu chỉ định.'}</p>}
     {service.result && <div className="clinical-record">Kết quả đã xác nhận · phiên bản {service.result.version}: {' '}
@@ -70,6 +81,8 @@ export function ClinicalServiceResultRow({ service, open, busy, run, onDirtyChan
           Đã đối chiếu phiếu {service.prepaymentNumber} có dấu đỏ đã thanh toán tại lễ tân</label>}
         <button type="submit" disabled={Boolean(busy) || (paymentRequired && (!service.prepaymentNumber || checkedReceipt !== service.prepaymentNumber))
           || !service.resultSchema && !summary.trim() && !conclusion.trim()}>Lưu kết quả</button>
+        {onCancel && <button type="button" className="secondary" disabled={Boolean(busy) || dirty} onClick={cancelOrder}
+          title={dirty ? 'Xóa kết quả đang nhập trước khi hủy chỉ định' : undefined}>Hủy chỉ định</button>}
       </form>}
   </article>
 }
