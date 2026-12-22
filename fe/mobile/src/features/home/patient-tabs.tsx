@@ -71,7 +71,7 @@ export function PatientTabs({ user, onLogout, onOpenSecurity, initialBookingInte
       {(props) => <DiscoveryNavigator onBook={(intent) => props.navigation.navigate('Booking', intent)} />}
     </Tab.Screen>
     <Tab.Screen name="Booking" initialParams={initialBookingIntent}>
-      {({ route }) => <AppointmentScreen bookingIntent={route.params} onBookingIntentHandled={onBookingIntentHandled} />}
+      {({ route }) => <AppointmentScreen userId={user.publicId} bookingIntent={route.params} onBookingIntentHandled={onBookingIntentHandled} />}
     </Tab.Screen>
     <Tab.Screen name="Records" component={MedicalRecordsScreen} />
     <Tab.Screen name="Profiles" component={PatientAccessScreen} />

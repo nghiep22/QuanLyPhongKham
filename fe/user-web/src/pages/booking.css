@@ -63,6 +63,8 @@
   align-items: stretch;
 }
 
+.booking-attempt { margin-bottom: 22px; }
+
 .booking-surface {
   min-width: 0;
   padding: clamp(17px, 2.35vw, 30px);

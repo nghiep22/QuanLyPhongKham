@@ -1,6 +1,7 @@
 import { ApiClientError } from '@clinic/generated-api-client';
 import type { Appointment, AvailabilitySlot, PatientAccessLink, PublicBranch, PublicService } from '@clinic/generated-api-types';
-import { appointmentStatusLabels, canChangeAppointment, isUpcomingAppointment, patientAppointmentStatus } from '@clinic/patient-appointments';
+import { appointmentStatusLabels, BookingAttemptError, canChangeAppointment, findBookedAppointment, isUpcomingAppointment,
+  patientAppointmentStatus, type BookingAttempt, type BookingRequest } from '@clinic/patient-appointments';
 import { useFocusEffect } from '@react-navigation/native';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -8,17 +9,12 @@ import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleS
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { apiClient } from '../../shared/api/client';
 import type { BookingIntent } from '../discovery/discovery-screens';
+import { bookingAttempts, sendBooking } from './booking-attempts';
 import { useAppointmentClock } from './use-appointment-clock';
 
 const changeUnavailable = 'Lịch không còn tự đổi hoặc hủy được. Hãy tải lại danh sách hoặc liên hệ phòng khám.';
 type ServiceCatalog = { branchId: string; services: PublicService[] };
 
-function key() {
-  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (character) => {
-    const random = Math.floor(Math.random() * 16); return (character === 'x' ? random : (random % 4) + 8).toString(16);
-  });
-}
 function localDate(offset = 0) {
   const value = new Date(); value.setDate(value.getDate() + offset);
   return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
@@ -29,6 +25,7 @@ function validDate(value: string) {
   return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value;
 }
 function message(error: unknown) {
+  if (error instanceof BookingAttemptError) return error.message;
   if (!(error instanceof ApiClientError)) return 'Không thể kết nối hệ thống. Vui lòng thử lại.';
   const messages: Record<string, string> = {
     SLOT_CONFLICT: 'Khung giờ vừa được người khác giữ. Hãy chọn giờ khác.',
@@ -42,7 +39,8 @@ function message(error: unknown) {
 }
 function money(value: string) { return `${Number(value).toLocaleString('vi-VN')} ₫`; }
 
-export function AppointmentScreen({ bookingIntent, onBookingIntentHandled }: {
+export function AppointmentScreen({ userId, bookingIntent, onBookingIntentHandled }: {
+  userId: string;
   bookingIntent?: BookingIntent;
   onBookingIntentHandled?: () => void;
 }) {
@@ -71,7 +69,12 @@ export function AppointmentScreen({ bookingIntent, onBookingIntentHandled }: {
   const [bookingError, setBookingError] = useState<string | null>(null);
   const [bookingErrorSlotId, setBookingErrorSlotId] = useState<string | null>(null);
   const [serviceError, setServiceError] = useState<string | null>(null);
-  const retry = useRef<{ payload: string; key: string } | null>(null);
+  const [pending, setPending] = useState<BookingAttempt | null>(null);
+  const [attemptError, setAttemptError] = useState<string | null>(null);
+  const [reconciled, setReconciled] = useState(false);
+  const [attemptBusy, setAttemptBusy] = useState(false);
+  const attemptScope = `patient-${userId}`;
+  const page = useRef<ScrollView>(null);
   const bookingInFlight = useRef(false);
   const loadRequest = useRef(0);
   const slotRequest = useRef(0);
@@ -94,24 +97,34 @@ export function AppointmentScreen({ bookingIntent, onBookingIntentHandled }: {
 
   useEffect(() => { setBookingError(null); setBookingErrorSlotId(null); }, [slotFilter]);
 
+  const readAttempt = useCallback(() => bookingAttempts.load(attemptScope).catch(() => null), [attemptScope]);
   const load = useCallback(async (refresh = false) => {
     const requestNumber = ++loadRequest.current;
     if (refresh) setRefreshing(true);
     else setLoading(true);
     setError(null);
     try {
+      if (!bookingInFlight.current) setPending(await readAttempt());
       const [access, branchResponse, appointmentResponse] = await Promise.all([
         apiClient.patientAccess.get(), apiClient.publicCatalog.branches(), apiClient.appointments.list(),
       ]);
-      if (requestNumber !== loadRequest.current) return;
+      if (requestNumber !== loadRequest.current) return false;
+      const attempt = bookingInFlight.current ? null : await readAttempt();
+      const booked = attempt && findBookedAppointment(attempt.request, appointmentResponse.data);
+      if (booked) {
+        await bookingAttempts.clear(attemptScope);
+        setPending(null); setReconciled(false); setAttemptError(null); setRescheduling(null); setSlots([]); setSlotsFor('');
+        setNotice(`Yêu cầu trước đã thành công: lịch ${booked.code}, ${booked.serviceDateLocal} lúc ${booked.startTimeLocal}.`);
+      }
       const allowed = access.data.links.filter((item) => item.bookingAllowed);
       setProfiles(allowed); setBranches(branchResponse.data); setAppointments(appointmentResponse.data);
       setProfileId((current) => allowed.some((item) => item.patient.publicId === current)
         ? current : allowed[0]?.patient.publicId || '');
       setBranchId((current) => current || branchResponse.data[0]?.publicId || '');
-    } catch (cause) { if (requestNumber === loadRequest.current) setError(message(cause)); }
+      return true;
+    } catch (cause) { if (requestNumber === loadRequest.current) setError(message(cause)); return false; }
     finally { if (requestNumber === loadRequest.current) { setLoading(false); setRefreshing(false); } }
-  }, []);
+  }, [attemptScope, readAttempt]);
   useFocusEffect(useCallback(() => {
     void load();
     return () => { loadRequest.current++; };
@@ -172,7 +185,7 @@ export function AppointmentScreen({ bookingIntent, onBookingIntentHandled }: {
   };
 
   const chooseSlot = async (slot: AvailabilitySlot) => {
-    if (bookingInFlight.current) return;
+    if (bookingInFlight.current || pending) return;
     setBookingErrorSlotId(slot.publicId);
     if (!canSearchSlots || slotsFor !== slotFilter || !visibleSlots.some((item) => item.publicId === slot.publicId)
       || slot.serviceDateLocal !== date || slot.branch.publicId !== branchId
@@ -184,32 +197,54 @@ export function AppointmentScreen({ bookingIntent, onBookingIntentHandled }: {
       setBookingError('Hồ sơ không còn quyền đặt lịch. Hãy tải lại danh sách hồ sơ.'); return;
     }
     if (!profileId && !rescheduling) { setBookingError('Chọn hồ sơ bệnh nhân trước khi đặt lịch.'); return; }
-    const body = rescheduling
-      ? { newSlotPublicId: slot.publicId, newServicePublicId: serviceId, reason: 'Bệnh nhân chủ động đổi lịch trên ứng dụng' }
-      : { patientPublicId: profileId, slotPublicId: slot.publicId, servicePublicId: serviceId,
-        ...(complaint.trim() ? { chiefComplaint: complaint.trim() } : {}) };
-    const payload = JSON.stringify([rescheduling?.publicId ?? null, body]);
-    if (rescheduling && retry.current?.payload !== payload
-      && (!reschedulingAppointment || !canChange(reschedulingAppointment, Date.now()))) {
+    if (rescheduling && (!reschedulingAppointment || !canChange(reschedulingAppointment, Date.now()))) {
       setBookingError(changeUnavailable); return;
     }
-    if (!retry.current || retry.current.payload !== payload) retry.current = { payload, key: key() };
-    bookingInFlight.current = true; setSubmittingSlotId(slot.publicId); setBookingError(null);
+    const request: BookingRequest = rescheduling
+      ? { type: 'reschedule', appointmentPublicId: rescheduling.publicId, body: { newSlotPublicId: slot.publicId,
+        newServicePublicId: serviceId, reason: 'Bệnh nhân chủ động đổi lịch trên ứng dụng' } }
+      : { type: 'book', body: { patientPublicId: profileId, slotPublicId: slot.publicId, servicePublicId: serviceId,
+        ...(complaint.trim() ? { chiefComplaint: complaint.trim() } : {}) } };
+    const subject = rescheduling ? `Đổi lịch ${rescheduling.code} sang`
+      : `Đặt lịch cho ${profiles.find((item) => item.patient.publicId === profileId)?.patient.fullName},`;
+    setSubmittingSlotId(slot.publicId);
+    await submitBooking({ request, summary: `${subject} ${slot.serviceDateLocal} lúc ${slot.startTimeLocal} · ${slot.service.name}` });
+  };
+
+  const submitBooking = async (draft: Omit<BookingAttempt, 'key'> & { key?: string }) => {
+    if (bookingInFlight.current) return;
+    bookingInFlight.current = true; setAttemptBusy(true); setAttemptError(null); setReconciled(false);
+    setBookingError(null); setNotice(null);
     try {
-      const response = rescheduling ? await apiClient.appointments.reschedule(rescheduling.publicId, body as {
-        newSlotPublicId: string; newServicePublicId: string; reason: string }, retry.current.key)
-        : await apiClient.appointments.book(body as {
-          patientPublicId: string; slotPublicId: string; servicePublicId: string; chiefComplaint?: string }, retry.current.key);
-      retry.current = null; setSlots([]); setSlotsFor(''); setComplaint(''); setRescheduling(null);
-      setNotice(rescheduling ? `Đã chuyển lịch ${response.data.code} sang khung giờ mới.`
+      const response = await bookingAttempts.submit(attemptScope, draft, sendBooking);
+      bookingInFlight.current = false;
+      setPending(null); setSlots([]); setSlotsFor(''); setComplaint(''); setRescheduling(null);
+      setNotice(draft.request.type === 'reschedule' ? `Đã chuyển lịch ${response.data.code} sang khung giờ mới.`
         : `Đã giữ chỗ ${response.data.code}. Phòng khám sẽ xác nhận trước khi hết hạn.`);
       await queryClient.invalidateQueries({ queryKey: ['mobile', 'appointments'] });
       await load(true);
     } catch (cause) {
-      if (cause instanceof ApiClientError && cause.code === 'IDEMPOTENCY_KEY_REUSED') retry.current = null;
-      setBookingError(message(cause));
-    } finally { bookingInFlight.current = false; setSubmittingSlotId(null); }
+      const unresolved = await readAttempt();
+      setPending(unresolved);
+      if (unresolved) { setAttemptError(message(cause)); page.current?.scrollTo({ y: 0 }); }
+      else setBookingError(message(cause));
+    } finally { bookingInFlight.current = false; setSubmittingSlotId(null); setAttemptBusy(false); }
   };
+
+  const reconcile = async () => {
+    setAttemptBusy(true); setAttemptError(null); setReconciled(false);
+    if (await load(true) && await readAttempt()) setReconciled(true);
+    setAttemptBusy(false);
+  };
+
+  const discardAttempt = () => Alert.alert('Bỏ yêu cầu này?', 'Bạn sẽ chọn lại lịch từ đầu.', [
+    { text: 'Giữ lại', style: 'cancel' },
+    { text: 'Bỏ yêu cầu', style: 'destructive', onPress: () => {
+      void bookingAttempts.clear(attemptScope).then(() => {
+        setPending(null); setReconciled(false); setAttemptError(null); setSlots([]); setSlotsFor('');
+      }).catch((cause) => setAttemptError(message(cause)));
+    } },
+  ]);
 
   const startReschedule = (item: Appointment) => {
     if (!canChange(item, Date.now())) { setError(changeUnavailable); return; }
@@ -240,11 +275,27 @@ export function AppointmentScreen({ bookingIntent, onBookingIntentHandled }: {
   if (loading) return <SafeAreaView style={styles.center}><ActivityIndicator color="#167665" size="large" />
     <Text style={styles.muted}>Đang tải lịch khám…</Text></SafeAreaView>;
 
-  return <SafeAreaView style={styles.screen}><ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled"
+  return <SafeAreaView style={styles.screen}><ScrollView ref={page} contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled"
     refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} />}>
     <Text style={styles.eyebrow}>ĐẶT LỊCH TRỰC TUYẾN</Text><Text style={styles.heading}>Chọn khung giờ phù hợp</Text>
     <Text style={styles.muted}>Giờ khám theo chi nhánh. Khi đến, trình CCCD tại lễ tân để nhận số thứ tự; mã lịch hẹn không phải số chờ khám.</Text>
     {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+    {pending && <View style={styles.attempt}>
+      <Text accessibilityRole="header" style={styles.cardTitle}>Chưa rõ kết quả yêu cầu trước</Text>
+      <Text accessibilityRole="alert" style={styles.date}>{pending.summary}</Text>
+      <Text style={styles.muted}>Lịch có thể đã được ghi nhận dù bạn chưa nhận được phản hồi. Gửi lại sẽ không tạo lịch trùng.</Text>
+      {attemptError && <Text accessibilityRole="alert" style={styles.error}>{attemptError}</Text>}
+      {reconciled && <Text accessibilityRole="alert" style={styles.warning}>
+        Danh sách lịch vừa tải chưa có lịch này. Bạn có thể gửi lại, hoặc bỏ yêu cầu để chọn lịch khác.</Text>}
+      <Pressable accessibilityRole="button" disabled={attemptBusy} style={[styles.button, attemptBusy && styles.disabled]}
+        onPress={() => void submitBooking(pending)}>
+        {attemptBusy ? <ActivityIndicator color="white" /> : <Text style={styles.buttonText}>Gửi lại yêu cầu này</Text>}</Pressable>
+      <View style={styles.actions}>
+        <Pressable accessibilityRole="button" disabled={attemptBusy} style={[styles.secondary, attemptBusy && styles.disabled]}
+          onPress={() => void reconcile()}><Text style={styles.secondaryText}>Tải lịch để đối chiếu</Text></Pressable>
+        {reconciled && <Pressable accessibilityRole="button" disabled={attemptBusy} style={[styles.danger, attemptBusy && styles.disabled]}
+          onPress={discardAttempt}><Text style={styles.dangerText}>Bỏ yêu cầu này</Text></Pressable>}
+      </View></View>}
     {rescheduling && <View style={styles.banner}><Text style={styles.cardTitle}>Đang đổi lịch {rescheduling.code}</Text>
       <Pressable onPress={() => { slotRequest.current++; setSearching(false); setRescheduling(null);
         setSlots([]); setSlotsFor(''); }}><Text style={styles.link}>Thoát</Text></Pressable></View>}
@@ -300,8 +351,8 @@ export function AppointmentScreen({ bookingIntent, onBookingIntentHandled }: {
         <Text style={styles.muted}>{selectedService?.type === 'CONSULTATION'
           ? `${item.doctor.name} · ${item.room.name}` : `Phòng: ${item.room.name}`}</Text>
         <Text style={styles.slotPrice}>Giá dịch vụ: {money(item.service.price.amount)}</Text></View>
-      <Pressable accessibilityRole="button" disabled={Boolean(submittingSlotId)}
-        style={[styles.slotButton, submittingSlotId && styles.disabled]} onPress={() => void chooseSlot(item)}>
+      <Pressable accessibilityRole="button" disabled={attemptBusy || Boolean(pending)}
+        style={[styles.slotButton, (attemptBusy || pending) && styles.disabled]} onPress={() => void chooseSlot(item)}>
         {submittingSlotId === item.publicId ? <ActivityIndicator color="white" />
           : <Text style={styles.buttonText}>{rescheduling ? 'Chuyển lịch' : 'Giữ chỗ'}</Text>}</Pressable>
       {bookingError && bookingErrorSlotId === item.publicId
@@ -376,5 +427,6 @@ const styles = StyleSheet.create({
   error: { backgroundColor: '#fff0ef', borderRadius: 10, color: '#9d2c25', marginTop: 14, padding: 12 },
   success: { backgroundColor: '#dff3ec', borderRadius: 10, color: '#17614f', marginTop: 14, padding: 12 },
   banner: { alignItems: 'center', backgroundColor: '#fff6df', borderRadius: 12, flexDirection: 'row', justifyContent: 'space-between', marginTop: 14, padding: 14 },
+  attempt: { backgroundColor: '#fff6df', borderRadius: 12, marginTop: 14, padding: 14 },
   link: { color: '#167665', fontWeight: '800' },
 });

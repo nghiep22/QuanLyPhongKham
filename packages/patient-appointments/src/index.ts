@@ -1,5 +1,7 @@
 import type { Appointment } from '@clinic/generated-api-types';
 
+export * from './booking-attempt';
+
 type AppointmentTiming = Pick<Appointment, 'status' | 'scheduledStartUtc' | 'scheduledEndUtc' | 'holdExpiresAtUtc'>;
 type PatientAppointmentStatus = Appointment['status'] | 'OVERDUE';
 

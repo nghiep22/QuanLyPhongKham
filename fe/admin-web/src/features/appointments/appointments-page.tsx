@@ -1,17 +1,19 @@
 import { useWorkingBranch } from '../../shared/use-working-branch'
 import { ApiClientError } from '@clinic/generated-api-client'
 import type { Appointment, AppointmentStatus, AvailabilitySlot } from '@clinic/generated-api-types'
+import { findBookedAppointment } from '@clinic/patient-appointments'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { apiClient } from '../../shared/api/client'
-import { clearPendingOperation, executeIdempotent, hasPendingOperation, verifyPendingOperation } from '../../shared/api/idempotent-operation'
 import { appointmentPrintDocument, openPrintDocument } from '../../shared/printing'
 import { CollapsiblePanel } from '../../shared/ui/collapsible-panel'
 import { workflowUrl } from '../../shared/workflow-url'
 import { getAdminAccess } from '../auth/admin-access'
 import { useAuth } from '../auth/auth-context'
 import { canMarkAppointmentNoShow } from './appointment-actions'
+import { BookingAttemptPanel } from './booking-attempt-panel'
+import { bookingAttempts, rescheduleScope, useBookingAttempt } from './booking-attempts'
 import { CounterBooking } from './counter-booking'
 
 const statuses: Array<['' | AppointmentStatus, string]> = [['', 'Tất cả'], ['PENDING', 'Chờ xác nhận'],
@@ -116,8 +118,6 @@ function RescheduleEditor({ item, onDone }: { item: Appointment; onDone: (newDat
   const [search, setSearch] = useState<{ date: string; serviceId: string } | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
-  const [pending, setPending] = useState(false)
-  const [reconciled, setReconciled] = useState(false)
   const queryClient = useQueryClient()
   const services = useQuery({ queryKey: ['reschedule-services', item.branch.publicId],
     queryFn: () => apiClient.publicCatalog.services({ branchPublicId: item.branch.publicId }) })
@@ -125,7 +125,8 @@ function RescheduleEditor({ item, onDone }: { item: Appointment; onDone: (newDat
     queryFn: () => apiClient.appointmentAdmin.availability(item.branch.publicId, search!.serviceId, search!.date),
     enabled: Boolean(search) })
   const currentSearch = search?.date === date && search.serviceId === serviceId
-  const scope = `${user?.publicId}:reschedule:${item.publicId}`
+  const attempt = useBookingAttempt(rescheduleScope(user?.publicId, item.publicId), item.branch.publicId,
+    (appointment) => onDone(appointment.serviceDateLocal))
   const submit = async (slot: AvailabilitySlot) => {
     if (reason.trim().length < 3 || !currentSearch || availability.isFetching || availability.error
       || !availability.data?.data.some((candidate) => candidate.publicId === slot.publicId)
@@ -133,17 +134,19 @@ function RescheduleEditor({ item, onDone }: { item: Appointment; onDone: (newDat
       || slot.branch.publicId !== item.branch.publicId) {
       setError(new Error('Chọn slot mới còn hiệu lực và nhập lý do ít nhất 3 ký tự.')); return
     }
-    setBusy(true); setError(null); setReconciled(false)
+    setBusy(true); setError(null)
     const body = { newSlotPublicId: slot.publicId, newServicePublicId: serviceId, reason: reason.trim() }
     try {
-      await executeIdempotent(scope, body, (key) => apiClient.appointmentAdmin.reschedule(item.publicId, body, key))
-      setPending(false)
-      onDone(slot.serviceDateLocal)
+      await attempt.submit({ request: { type: 'reschedule', appointmentPublicId: item.publicId, body },
+        summary: `Đổi lịch ${item.code} của ${item.patient.fullName} sang ${slot.serviceDateLocal} ${slot.startTimeLocal} · ${slot.doctor.name}`,
+        lookup: { serviceDate: slot.serviceDateLocal, query: item.code } })
     } catch (cause) {
-      setError(cause); setPending(hasPendingOperation(scope))
+      setError(cause)
       if (cause instanceof ApiClientError && cause.status === 409) void availability.refetch()
     } finally { setBusy(false) }
   }
+  if (attempt.pending) return <section className="panel"><h4>Đổi lịch {item.code}</h4>
+    <BookingAttemptPanel attempt={attempt} message={message} error={error} setError={setError} /></section>
   return <section className="panel"><h4>Đổi lịch {item.code}</h4>
     <div className="booking-fields"><label>Ngày mới<input type="date" value={date} onChange={(event) => {
       setDate(event.target.value); setSearch(null)
@@ -168,18 +171,6 @@ function RescheduleEditor({ item, onDone }: { item: Appointment; onDone: (newDat
       {!availability.data.data.some((slot) => slot.publicId !== item.slotPublicId) && <p>Không có slot phù hợp.</p>}
     </div>}
     {Boolean(error) && <div className="form-error" role="alert">{message(error)}</div>}
-    {pending && <div className="action-row"><button type="button" className="secondary" onClick={async () => {
-      setReconciled(false); setError(null)
-      try {
-        if (await verifyPendingOperation(scope, () => true, () => queryClient.refetchQueries({
-          queryKey: ['appointments-admin', item.branch.publicId], type: 'active',
-        }, { throwOnError: true }))) setReconciled(true)
-      } catch (cause) { setError(cause) }
-    }}>Tải lại lịch để đối chiếu</button>
-      {reconciled && <button type="button" className="secondary" onClick={() => {
-        if (!window.confirm('Bạn đã đối chiếu lịch hẹn và muốn bắt đầu lượt đổi lịch mới?')) return
-        clearPendingOperation(scope); setPending(false); setReconciled(false); setError(null)
-      }}>Đã đối chiếu, đổi lịch mới</button>}</div>}
   </section>
 }
 
@@ -189,6 +180,16 @@ function AppointmentCard({ item, now, canManageReception, canIssueReceptionNumbe
 }) {
   const [error, setError] = useState<unknown>(null); const [busy, setBusy] = useState(false)
   const [rescheduling, setRescheduling] = useState(false)
+  const { user } = useAuth()
+  useEffect(() => {
+    // After a reload, reopen a move whose result is unknown, or forget it when this appointment shows it succeeded.
+    const scope = rescheduleScope(user?.publicId, item.publicId)
+    void bookingAttempts.load(scope).then((attempt) => {
+      if (!attempt) return
+      if (findBookedAppointment(attempt.request, [item])) return bookingAttempts.clear(scope)
+      setRescheduling(true)
+    }).catch(() => undefined)
+  }, [user?.publicId, item])
   const run = async (action: () => Promise<unknown>) => { setBusy(true); setError(null); try { await action(); onDone() } catch (cause) { setError(cause) } finally { setBusy(false) } }
   const cancel = () => { const reason = window.prompt('Lý do hủy lịch (tối thiểu 3 ký tự):'); if (reason?.trim() && reason.trim().length >= 3)
     void run(() => apiClient.appointmentAdmin.cancel(item.publicId, { reason: reason.trim() })) }
@@ -215,7 +216,8 @@ function AppointmentCard({ item, now, canManageReception, canIssueReceptionNumbe
       {(['PENDING', 'CONFIRMED'] as AppointmentStatus[]).includes(item.status) && <button disabled={busy} className="danger-button" type="button" onClick={cancel}>Hủy lịch</button>}
       {canMarkAppointmentNoShow(item, now) && <button disabled={busy} className="secondary" type="button"
         onClick={() => void run(() => apiClient.appointmentAdmin.noShow(item.publicId, { reason: 'Bệnh nhân không đến' }))}>Không đến</button>}
-    </div>{rescheduling && <RescheduleEditor item={item} onDone={onRescheduled} />}
+    </div>{rescheduling && <RescheduleEditor item={item}
+      onDone={(newDate) => { setRescheduling(false); onRescheduled(newDate) }} />}
     {Boolean(error) && <div className="form-error">{message(error)}</div>}
   </article>
 }
