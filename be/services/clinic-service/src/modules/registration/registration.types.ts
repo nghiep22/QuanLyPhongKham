@@ -20,6 +20,15 @@ export type Arrival = {
   paymentAmount: string | null;
 };
 
+export type MedicinePaymentOrder = {
+  publicId: string; dispensationPublicId: string | null; prescriptionPublicId: string;
+  prescriptionCode: string; dispensationCode: string | null; encounterPublicId: string; encounterCode: string;
+  patientCode: string; patientName: string; preparationStatus: string; amount: string; paidAmount: string;
+  balanceDue: string; paymentNumber: string | null; paymentPublicId: string | null; paidAtUtc: string | null;
+  handedOverAtUtc: string | null; paymentCleared: boolean; refundableAmount: string; refundAllowed: boolean;
+  items: Array<{ medicineName: string; batchNumber: string; quantity: string; unitPrice: string }>;
+};
+
 export type IssueArrivalInput = {
   branchPublicId: string;
   appointmentPublicId?: string | null;
@@ -28,6 +37,7 @@ export type IssueArrivalInput = {
 };
 
 export type RegisterArrivalInput = {
+  expectedAmount?: number;
   patientPublicId: string;
   doctorPublicId?: string | null;
   roomPublicId?: string | null;
@@ -41,6 +51,7 @@ export type RegisterArrivalInput = {
 export type ArrivalReceipt = { publicId: string; displayNumber: string };
 export type ArrivalChannel = Arrival['arrivalChannel'];
 export type ServicePrepaymentOrder = {
+  destinationRoom?: { publicId: string; name: string; location: string | null } | null;
   publicId: string; encounterPublicId: string; encounterCode: string;
   patientName: string; patientCode: string; serviceName: string; serviceCode: string;
   amount: string; status: 'ORDERED' | 'IN_PROGRESS'; displayNumber: string | null;

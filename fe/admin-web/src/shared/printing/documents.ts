@@ -5,12 +5,14 @@ import type {
   InvoiceDetail,
   InvoicePaymentAllocation,
   InvoiceRefund,
+  MedicinePaymentOrder,
   PatientDetail,
   PrescriptionDetail,
   QueueTicket,
   ReceptionBranch,
   ServicePrepaymentOrder,
 } from '@clinic/generated-api-types'
+import { receptionDeskName } from '../queue-labels'
 import { formatViDate, formatViDateTime, formatViGender, formatViMoney } from './formatters'
 import type { PrintDocumentModel, PrintHeader, PrintSection } from './print-document'
 
@@ -29,7 +31,7 @@ type BranchPrintData = {
 
 const statusName: Record<string, string> = {
   DRAFT: 'Nháp', ISSUED: 'Đã phát hành', PARTIALLY_PAID: 'Đã thu một phần', PAID: 'Đã thanh toán',
-  VOID: 'Đã hủy', PARTIALLY_DISPENSED: 'Đã cấp một phần', DISPENSED: 'Đã cấp đủ',
+  VOID: 'Đã hủy', PARTIALLY_DISPENSED: 'Đã soạn một phần', DISPENSED: 'Đã soạn đủ thuốc',
   CANCELLED: 'Đã hủy', EXPIRED: 'Hết hiệu lực', COMPLETED: 'Đã hoàn tất', SIGNED: 'Đã ký',
   ORDERED: 'Đã chỉ định', IN_PROGRESS: 'Đang thực hiện',
 }
@@ -104,6 +106,7 @@ export function receptionSlipPrintDocument(
       { label: 'Hình thức tiếp nhận', value: ticket.bookingChannel ? channelName[ticket.bookingChannel] : sourceLabel(ticket.encounterSource) },
       { label: 'Bác sĩ', value: ticket.doctor.fullName },
       { label: 'Phòng khám', value: ticket.room?.name },
+      { label: 'Vị trí phòng', value: ticket.room?.location ?? 'Liên hệ quầy tiếp nhận để được hướng dẫn', fullWidth: true, emphasis: true },
     ],
     sections: [{
       title: 'Dịch vụ ban đầu',
@@ -126,15 +129,14 @@ export function receptionSlipPrintDocument(
 export function arrivalTicketPrintDocument(branch: BranchPrintData, ticket: {
   displayNumber: string; displayName: string; arrivedAtUtc: string; appointmentCode?: string | null;
 }, printedBy?: string | null): PrintDocumentModel {
-  const desk = ticket.displayNumber.startsWith('H') ? 'Quầy online'
-    : ticket.displayNumber.startsWith('D') ? 'Quầy trực tiếp' : 'Quầy đăng ký'
+  const desk = receptionDeskName(ticket.displayNumber)
   return {
     header: printHeader(branch), title: 'PHIẾU CHỜ ĐĂNG KÝ KHÁM', pageSize: 'A5',
     documentCode: ticket.displayNumber,
     fields: [
       { label: 'Số thứ tự', value: ticket.displayNumber, emphasis: true },
       { label: 'Quầy tiếp nhận', value: desk },
-      { label: 'Người đến khám', value: ticket.displayName },
+      ...(ticket.displayName ? [{ label: 'Người đến khám', value: ticket.displayName }] : []),
       { label: 'Mã đặt lịch', value: ticket.appointmentCode },
       { label: 'Giờ đến', value: formatViDateTime(ticket.arrivedAtUtc, branch.timezoneName) },
     ],
@@ -157,6 +159,7 @@ export function registrationSlipPrintDocument(branch: BranchPrintData, ticket: Q
       { label: 'Dịch vụ khám', value: ticket.initialService?.name },
       { label: 'Bác sĩ', value: ticket.doctor.fullName },
       { label: 'Phòng khám', value: ticket.room?.name },
+      { label: 'Vị trí phòng', value: ticket.room?.location ?? 'Liên hệ quầy tiếp nhận để được hướng dẫn', fullWidth: true, emphasis: true },
       { label: 'Giờ khám dự kiến', value: ticket.plannedStartUtc
         ? formatViDateTime(ticket.plannedStartUtc, branch.timezoneName) : null },
       { label: 'Mã phiếu thu', value: payment?.number },
@@ -182,6 +185,7 @@ export function appointmentPrintDocument(item: Appointment, printedBy?: string |
       { label: 'Dịch vụ', value: `${item.service.code} · ${item.service.name}`, fullWidth: true },
       { label: 'Bác sĩ', value: item.doctor.fullName },
       { label: 'Phòng', value: item.roomName },
+      { label: 'Vị trí phòng', value: item.roomLocation ?? 'Liên hệ quầy tiếp nhận để được hướng dẫn', fullWidth: true },
       { label: 'Kênh đăng ký', value: channelName[item.bookingChannel] ?? item.bookingChannel },
       { label: 'Lý do khám', value: item.chiefComplaint, fullWidth: true },
     ],
@@ -232,6 +236,8 @@ function structuredResultSections(item: ClinicalEncounterDetail, timeZone?: stri
         { label: 'Tóm tắt', value: result?.summary, fullWidth: true },
         { label: 'Kết luận', value: result?.conclusion, fullWidth: true, emphasis: true },
         { label: 'Thời điểm chốt', value: formatViDateTime(result?.finalizedAtUtc, timeZone) },
+        ...(result && result.version > 1 ? [{ label: 'Bản đính chính', fullWidth: true,
+          value: `Phiên bản ${result.version} · ${result.correctionReason ?? ''}` }] : []),
       ],
       ...(rows.length ? { table: { columns: [
         { key: 'name', label: 'Chỉ số' }, { key: 'value', label: 'Kết quả' }, { key: 'unit', label: 'Đơn vị' },
@@ -265,6 +271,7 @@ export function clinicalReportPrintDocument(
       { label: 'Giới tính', value: formatViGender(item.patient.gender) },
       { label: 'Bác sĩ phụ trách', value: item.doctor.fullName },
       { label: 'Phòng khám', value: item.room?.name },
+      { label: 'Vị trí phòng', value: item.room?.location, fullWidth: true },
       { label: 'Thời điểm đến', value: formatViDateTime(item.arrivedAtUtc, branch.timezoneName) },
       { label: 'Lý do khám', value: item.chiefComplaint, fullWidth: true },
     ],
@@ -295,8 +302,8 @@ export function clinicalReportPrintDocument(
         emptyText: 'Chưa ghi chẩn đoán.',
       } },
       { title: 'Chỉ định', table: {
-        columns: [{ key: 'code', label: 'Mã' }, { key: 'name', label: 'Dịch vụ' }, { key: 'quantity', label: 'SL', align: 'right' }, { key: 'status', label: 'Trạng thái' }],
-        rows: item.services.map((service) => ({ code: service.code, name: service.name, quantity: service.quantity,
+        columns: [{ key: 'code', label: 'Mã' }, { key: 'name', label: 'Dịch vụ' }, { key: 'room', label: 'Phòng / vị trí' }, { key: 'quantity', label: 'SL', align: 'right' }, { key: 'status', label: 'Trạng thái' }],
+        rows: item.services.map((service) => ({ code: service.code, name: service.name, room: roomDestination(service.destinationRoom), quantity: service.quantity,
           status: statusName[service.status] ?? service.status })), emptyText: 'Không có chỉ định.',
       } },
       ...structuredResultSections(item, branch.timezoneName),
@@ -340,14 +347,16 @@ export function serviceOrderPrintDocument(
       { label: 'Bác sĩ chỉ định', value: item.doctor.fullName },
       { label: 'Chẩn đoán chính', value: item.diagnoses.find((diagnosis) => diagnosis.isPrimary)?.name },
     ],
-    sections: [{ title: 'Dịch vụ cần thực hiện', table: {
-      columns: [{ key: 'name', label: 'Dịch vụ' }, { key: 'quantity', label: 'SL', align: 'right' },
-        { key: 'amount', label: 'Tạm tính', align: 'right' }, { key: 'paid', label: 'Thanh toán' }],
-      rows: pending.map((service) => ({ name: service.name, quantity: service.quantity,
-        amount: formatViMoney(Number(service.quantity) * Number(service.unitPrice)),
-        paid: service.prepaymentNumber ? `Đã thu ${service.prepaymentNumber}` : 'Chưa thu' })),
-      emptyText: 'Chưa có chỉ định đang chờ.',
-    } }],
+    sections: pending.map((service, index) => ({
+      title: `${index + 1}. ${service.name}`,
+      fields: [
+        { label: 'Phòng thực hiện', value: service.destinationRoom?.name ?? 'Liên hệ quầy tiếp nhận để xếp phòng', fullWidth: true, emphasis: true },
+        { label: 'Vị trí / đường đi', value: service.destinationRoom?.location ?? 'Hỏi quầy tiếp nhận vị trí phòng', fullWidth: true, emphasis: true },
+        { label: 'Số lượng', value: Number(service.quantity).toLocaleString('vi-VN', { maximumFractionDigits: 3 }) },
+        { label: 'Tạm tính', value: formatViMoney(Number(service.quantity) * Number(service.unitPrice)) },
+        { label: 'Thanh toán', value: service.prepaymentNumber ? `Đã thu ${service.prepaymentNumber}` : 'Chưa thu', fullWidth: true },
+      ],
+    })),
     notes: [`Còn cần thu: ${formatViMoney(amount)}.`,
       'Quầy thu tiền ghi nhận thanh toán trên hệ thống rồi đóng dấu xác nhận lên phiếu giấy.'],
     signatures: [{ label: 'Bác sĩ chỉ định', name: item.doctor.fullName },
@@ -375,10 +384,12 @@ export function followUpReferralPrintDocument(
       { label: 'Bác sĩ chỉ định', value: item.doctor.fullName },
       { label: 'Chẩn đoán chính', value: item.diagnoses.find((diagnosis) => diagnosis.isPrimary)?.name },
       { label: 'Dịch vụ khám tiếp', value: service.name, emphasis: true },
+      { label: 'Phòng khám tiếp', value: service.defaultRoom?.name ?? 'Liên hệ quầy tiếp nhận để xếp phòng' },
+      { label: 'Vị trí phòng', value: service.defaultRoom?.location ?? 'Liên hệ quầy tiếp nhận để được hướng dẫn', fullWidth: true, emphasis: true },
       { label: 'Phí dự kiến', value: formatViMoney(service.priceAmount) },
     ],
     notes: [
-      'Quầy tiếp nhận đối chiếu hồ sơ bệnh nhân, xếp phòng và giờ còn chỗ, thu phí rồi phát số cho lượt khám tiếp.',
+      'Đến quầy tiếp nhận đối chiếu hồ sơ, thu phí và nhận số trước khi đến phòng khám tiếp ghi trên phiếu.',
       'Phiếu này là chỉ định; biên lai thu tiền được in sau khi quầy ghi nhận thanh toán.',
     ],
     signatures: [{ label: 'Bác sĩ chỉ định', name: item.doctor.fullName },
@@ -403,6 +414,7 @@ export function servicePrepaymentReceiptPrintDocument(
       { label: 'Bệnh nhân', value: order.patientName, emphasis: true },
       { label: 'Mã bệnh nhân', value: order.patientCode },
       { label: 'Dịch vụ', value: order.serviceName },
+      { label: 'Phòng thực hiện / vị trí', value: roomDestination(order.destinationRoom), fullWidth: true, emphasis: true },
       { label: 'Số tiền đã thu', value: formatViMoney(order.amount), emphasis: true },
       { label: 'Thời điểm thu', value: formatViDateTime(order.paidAtUtc, branch.timezoneName) },
     ],
@@ -451,8 +463,29 @@ export function prescriptionPrintDocument(rx: PrescriptionDetail, printedBy?: st
       } },
       { title: 'Hướng dẫn chung', paragraphs: [rx.clinicalNotes, rx.generalInstructions] },
     ],
-    notes: rx.drugAllergies.length ? [`Dị ứng đã ghi nhận: ${rx.drugAllergies.map((entry) => `${entry.allergenName} (${entry.severity})`).join(', ')}`] : [],
+    notes: ['Đến lễ tân thanh toán và lấy dấu đỏ đã thanh toán trước khi đến nhà thuốc nhận thuốc.',
+      ...(rx.drugAllergies.length ? [`Dị ứng đã ghi nhận: ${rx.drugAllergies.map((entry) => `${entry.allergenName} (${entry.severity})`).join(', ')}`] : [])],
     signatures: [{ label: 'Bác sĩ kê đơn', name: doctorName, hint: `Số CCHN: ${rx.prescriber.medicalLicenseNo}` }],
+    footer: printFooter(printedBy),
+  }
+}
+
+export function medicinePaymentReceiptPrintDocument(
+  branch: ReceptionBranch, order: MedicinePaymentOrder, printedBy?: string | null,
+): PrintDocumentModel {
+  if (!order.paymentCleared || !order.paymentNumber) throw new Error('Chỉ in phiếu thu thuốc sau khi đã đối chiếu đủ tiền trên hệ thống.')
+  return {
+    header: printHeader(branch), title: 'PHIẾU THU TIỀN THUỐC', subtitle: 'Đã ghi nhận đủ tiền trên hệ thống — lễ tân ký và đóng dấu đỏ',
+    documentCode: order.paymentNumber, pageSize: 'A5', fields: [
+      { label: 'Bệnh nhân', value: order.patientName, emphasis: true }, { label: 'Mã bệnh nhân', value: order.patientCode },
+      { label: 'Đơn thuốc', value: order.prescriptionCode }, { label: 'Phiếu soạn thuốc', value: order.dispensationCode },
+      { label: 'Số tiền thuốc', value: formatViMoney(order.amount), emphasis: true },
+      { label: 'Thời điểm thu', value: formatViDateTime(order.paidAtUtc, branch.timezoneName) },
+    ], sections: [{ title: 'Thuốc đã thanh toán', table: {
+      columns: [{ key: 'name', label: 'Thuốc / lô' }, { key: 'quantity', label: 'SL', align: 'right' }, { key: 'price', label: 'Đơn giá', align: 'right' }],
+      rows: order.items.map((item) => ({ name: `${item.medicineName} · ${item.batchNumber}`, quantity: item.quantity, price: formatViMoney(item.unitPrice) })),
+    } }], notes: ['Trình phiếu có dấu đỏ đã thanh toán cho nhà thuốc. Nhà thuốc đối chiếu đúng phiếu và bệnh nhân trước khi giao thuốc.'],
+    signatures: [{ label: 'Lễ tân xác nhận đã thanh toán', name: printedBy ?? undefined, hint: 'Ký và đóng dấu đỏ sau khi đối chiếu khoản thu' }],
     footer: printFooter(printedBy),
   }
 }
@@ -484,7 +517,7 @@ export function invoicePrintDocument(branch: BillingBranch, bill: InvoiceDetail,
           { key: 'discount', label: 'Giảm', align: 'right' }, { key: 'total', label: 'Thành tiền', align: 'right' },
         ],
         rows: bill.items.map((item, index) => ({ index: index + 1, name: `${item.code ? `${item.code} · ` : ''}${item.name}`,
-          quantity: item.quantity, unitPrice: formatViMoney(item.unitPrice), discount: formatViMoney(item.discountAmount),
+          quantity: Number(item.quantity).toLocaleString('vi-VN'), unitPrice: formatViMoney(item.unitPrice), discount: formatViMoney(item.discountAmount),
           total: formatViMoney(item.lineTotal) })), emptyText: 'Chưa có khoản chi phí.',
       } },
       { title: 'Tổng hợp', fields: [
@@ -494,8 +527,10 @@ export function invoicePrintDocument(branch: BillingBranch, bill: InvoiceDetail,
         { label: 'Tổng chi phí', value: formatViMoney(bill.totalAmount), emphasis: true },
         { label: 'BHYT/bảo hiểm chi trả', value: formatViMoney(bill.insuranceAmount) },
         { label: 'Người bệnh chịu', value: formatViMoney(bill.patientPayableAmount), emphasis: true },
+        ...(Number(bill.creditAmount ?? 0) > 0 ? [{ label: 'Ghi giảm do trả thuốc', value: formatViMoney(bill.creditAmount!) }] : []),
         { label: 'Đã thu ròng', value: formatViMoney(Number(bill.paidAmount) - Number(bill.refundedAmount)) },
-        { label: 'Còn cần thanh toán', value: formatViMoney(bill.balanceDue), emphasis: true },
+        ...(draft ? [{ label: 'Đã thu trước chờ đối trừ', value: formatViMoney(bill.unappliedPrepaymentAmount ?? '0') }] : []),
+        { label: draft ? 'Dự kiến còn thanh toán' : 'Còn cần thanh toán', value: formatViMoney(draft ? bill.estimatedBalanceDue ?? bill.balanceDue : bill.balanceDue), emphasis: true },
       ] },
     ],
     notes: draft
@@ -559,3 +594,7 @@ export function refundReceiptPrintDocument(
 }
 
 export type { BranchPrintData }
+
+function roomDestination(room: { name: string; location: string | null } | null | undefined) {
+  return room ? `${room.name} · ${room.location ?? 'Hỏi quầy tiếp nhận vị trí phòng'}` : 'Liên hệ quầy tiếp nhận để xếp phòng'
+}

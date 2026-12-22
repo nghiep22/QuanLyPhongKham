@@ -114,8 +114,14 @@ export class AppointmentService {
     try { return await this.repository.listMine(actor, requestId); } catch (error) { mapError(error); }
   }
   async listAdmin(actor: ClinicPrincipal, branchPublicId: string, serviceDate: string, requestId: string,
-    status?: AppointmentStatus, query?: string) {
-    try { return await this.repository.listAdmin(actor, branchPublicId, serviceDate, requestId, status, query); }
+    status?: AppointmentStatus, query?: string, endDate?: string, overdueOnly = false) {
+    assertRange(serviceDate, endDate ?? serviceDate, 30);
+    try {
+      const items = await this.repository.listAdmin(actor, branchPublicId, serviceDate, requestId, status, query, endDate, overdueOnly);
+      if (items.length > 200) throw new HttpError(422, 'APPOINTMENT_QUERY_TOO_BROAD',
+        'Có hơn 200 lịch phù hợp. Thu hẹp khoảng ngày hoặc từ khóa để xem đầy đủ kết quả.');
+      return items;
+    }
     catch (error) { mapError(error); }
   }
   async book(actor: ClinicPrincipal, input: BookAppointmentInput, idempotencyKey: string, requestId: string) {

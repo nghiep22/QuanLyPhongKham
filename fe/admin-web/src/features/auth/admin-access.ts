@@ -1,4 +1,5 @@
 import type { AuthenticatedUser } from '@clinic/generated-api-types'
+import { parsePath } from 'react-router-dom'
 
 const staffRoles = new Set(['ADMIN', 'MANAGER', 'DOCTOR', 'NURSE', 'RECEPTIONIST', 'PHARMACIST', 'CASHIER', 'LAB_TECH'])
 
@@ -14,6 +15,7 @@ export type AdminAccess = {
   canManagePatients: boolean
   canManageAppointments: boolean
   canManageSchedules: boolean
+  canIssueReceptionNumber: boolean
   canManageReception: boolean
   canManageQueueSession: boolean
   canCancelEncounters: boolean
@@ -44,10 +46,12 @@ export function getAdminAccess(user: AuthenticatedUser | null): AdminAccess {
     canManagePatients: adminOr('PATIENTS_MANAGE'),
     canManageAppointments: adminOr('APPOINTMENTS_MANAGE'),
     canManageSchedules: adminOr('SCHEDULES_MANAGE'),
+    canIssueReceptionNumber: !doctorOnly && adminOr('QUEUE_MANAGE'),
     canManageReception: !doctorOnly && adminOr('QUEUE_MANAGE', 'ENCOUNTERS_CREATE'),
     canManageQueueSession: adminOr('QUEUE_SESSION_MANAGE'),
     canCancelEncounters: adminOr('ENCOUNTERS_CREATE'),
-    canUseClinical: hasDoctorAssignment && hasAny('ENCOUNTERS_CLINICAL'),
+    canUseClinical: hasAny('ENCOUNTERS_CLINICAL') && (hasDoctorAssignment
+      || Boolean(user?.roles.some((role) => ['NURSE', 'LAB_TECH'].includes(role.code)))),
     canUsePharmacy: hasAny('PRESCRIPTIONS_WRITE', 'PHARMACY_DISPENSE', 'INVENTORY_MANAGE'),
     canUseBilling: adminOr('BILLING_MANAGE', 'PAYMENT_COLLECT', 'PAYMENT_REFUND'),
     canViewReports: adminOr('REPORTS_VIEW'),
@@ -61,7 +65,9 @@ export function getAdminAccess(user: AuthenticatedUser | null): AdminAccess {
 export function canOpenAdminPath(user: AuthenticatedUser | null, path: string): boolean {
   if (!hasStaffRole(user)) return false
   const access = getAdminAccess(user)
-  switch (path) {
+  switch (path.replace(/\/+$/, '').toLowerCase()) {
+    case '/dashboard':
+    case '/change-password': return true
     case '/staff': return access.canManageStaff
     case '/patient-links': return access.canManagePatientLinks
     case '/catalog': return access.canManageCatalog
@@ -70,12 +76,21 @@ export function canOpenAdminPath(user: AuthenticatedUser | null, path: string): 
     case '/schedules': return access.canManageSchedules
     case '/my-schedules': return Boolean(user?.roles.some((role) => role.code === 'DOCTOR'))
     case '/reception': return access.canManageReception
+    case '/reception/issue': return access.canIssueReceptionNumber
     case '/clinical': return access.canUseClinical
     case '/pharmacy': return access.canUsePharmacy
     case '/billing': return access.canUseBilling
     case '/reports': return access.canViewReports
     case '/audit': return access.canViewAudit
     case '/delivery': return access.canViewDelivery
-    default: return true
+    default: return false
   }
+}
+
+export function getAdminLoginDestination(user: AuthenticatedUser, requestedPath: unknown): string {
+  if (typeof requestedPath === 'string') {
+    const { pathname } = parsePath(requestedPath)
+    if (pathname && canOpenAdminPath(user, pathname)) return requestedPath
+  }
+  return '/dashboard'
 }

@@ -2,8 +2,8 @@ import type { ClinicalEncounterDetail, ClinicalEncounterSummary } from '@clinic/
 
 export type ClinicalStep = 'INTAKE' | 'EXAM' | 'ORDERS' | 'FINISH'
 export const clinicalSteps: Array<{ id: ClinicalStep; label: string }> = [
-  { id: 'INTAKE', label: 'Tiếp nhận' }, { id: 'EXAM', label: 'Khám & chẩn đoán' },
-  { id: 'ORDERS', label: 'Chỉ định & kê đơn' }, { id: 'FINISH', label: 'Hoàn tất' },
+  { id: 'INTAKE', label: 'Thông tin & sinh hiệu' }, { id: 'EXAM', label: 'Khám & chẩn đoán' },
+  { id: 'ORDERS', label: 'Chỉ định & đơn thuốc' }, { id: 'FINISH', label: 'Kiểm tra hoàn tất' },
 ]
 
 export function preferredEncounter(items: ClinicalEncounterSummary[]) {

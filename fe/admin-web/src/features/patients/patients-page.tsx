@@ -1,3 +1,4 @@
+import { useWorkingBranch } from '../../shared/use-working-branch'
 import { ApiClientError } from '@clinic/generated-api-client'
 import type { PatientDetail, PatientSummary, PatientWriteRequest } from '@clinic/generated-api-types'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -215,7 +216,7 @@ export function PatientsPage() {
   const canMerge = Boolean(user?.roles.some((role) => role.code === 'ADMIN' && role.branchId === null))
   const client = useQueryClient()
   const references = useQuery({ queryKey: ['patient-references'], queryFn: () => apiClient.patients.references().then((result) => result.data) })
-  const [selectedBranch, setSelectedBranch] = useState('')
+  const [selectedBranch, setSelectedBranch] = useWorkingBranch(references.data?.branches)
   const branchPublicId = selectedBranch || references.data?.branches[0]?.publicId || ''
   const [query, setQuery] = useState('')
   const [dateOfBirth, setDateOfBirth] = useState('')
@@ -247,7 +248,8 @@ export function PatientsPage() {
       <button type="submit">Tra cứu</button>
     </form>
     <div className="patient-workspace">
-      <section className="staff-list">
+      <CollapsiblePanel title="Hồ sơ bệnh nhân" detail={`${list.data?.length ?? 0} hồ sơ`} scrollable className="compact-list-panel">
+      <div className="staff-list">
         {list.isLoading && <div className="page-state">Đang tìm hồ sơ…</div>}
         {list.error && <div className="page-state error-state">{message(list.error)}</div>}
         {list.data?.length === 0 && <div className="page-state">Không tìm thấy hồ sơ tại chi nhánh này.</div>}
@@ -258,7 +260,7 @@ export function PatientsPage() {
           <span><strong>{item.fullName}</strong><small>{item.code} · {item.dateOfBirth} · {item.phone ?? 'Chưa có SĐT'}</small></span>
           <span className="status status-active">{item.status}</span>
         </button>)}
-      </section>
+      </div></CollapsiblePanel>
       <div>
         {selectedId ? (detail.isLoading ? <div className="page-state">Đang tải hồ sơ…</div>
           : detail.error ? <div className="page-state error-state">{message(detail.error)}</div>

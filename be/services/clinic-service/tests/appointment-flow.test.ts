@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import type { ClinicPrincipal, PrincipalAuthenticator } from '../src/modules/identity/index.js';
 import { AppointmentService } from '../src/modules/scheduling-appointments/appointment.service.js';
@@ -317,4 +317,34 @@ describe('scheduling and appointment vertical slice', () => {
     expect(response.status).toBe(403);
     expect(response.body.error.code).toBe('FORBIDDEN');
   });
+  it('forwards a bounded multi-day overdue filter without changing the existing day endpoint', async () => {
+    const list = vi.spyOn(repo, 'listAdmin');
+    const result = await request(app(repo)).get('/api/v1/admin/appointments').set(auth('manager'))
+      .query({ branchPublicId: branchId, serviceDate: '2026-10-01', endDate: '2026-10-31', overdueOnly: 'true' });
+    expect(result.status).toBe(200);
+    expect(list.mock.calls[0]).toEqual([principals.manager, branchId, '2026-10-01', expect.any(String), undefined, undefined, '2026-10-31', true]);
+  });
+
+  it.each([
+    { serviceDate: '2026-10-01', endDate: '2026-11-01' },
+    { serviceDate: '2026-10-02', endDate: '2026-10-01' },
+    { serviceDate: '2026-02-30', endDate: '2026-03-01' },
+    { serviceDate: '2026-10-01', overdueOnly: '1' },
+  ])('rejects invalid or oversized appointment filters: %j', async (filter) => {
+    const list = vi.spyOn(repo, 'listAdmin');
+    const result = await request(app(repo)).get('/api/v1/admin/appointments').set(auth('manager'))
+      .query({ branchPublicId: branchId, ...filter });
+    expect(result.status).toBe(400);
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it('rejects a result exceeding the display limit instead of silently omitting appointments', async () => {
+    vi.spyOn(repo, 'listAdmin').mockResolvedValueOnce(Array.from({ length: 201 }, () => appointment));
+    const result = await request(app(repo)).get('/api/v1/admin/appointments').set(auth('manager'))
+      .query({ branchPublicId: branchId, serviceDate: '2026-10-01' });
+    expect(result.status).toBe(422);
+    expect(result.body.error.code).toBe('APPOINTMENT_QUERY_TOO_BROAD');
+    expect(result.body.data).toBeUndefined();
+  });
+
 });

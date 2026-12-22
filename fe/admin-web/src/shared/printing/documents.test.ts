@@ -8,6 +8,7 @@ import type {
 } from '@clinic/generated-api-types'
 import { describe, expect, it } from 'vitest'
 import {
+  arrivalTicketPrintDocument,
   clinicalReportPrintDocument,
   invoicePrintDocument,
   prescriptionPrintDocument,
@@ -21,6 +22,20 @@ const receptionBranch: ReceptionBranch = {
 }
 
 describe('print document business rules', () => {
+  it.each([
+    ['H0001', 'LH-001', 'Quầy có lịch hẹn'],
+    ['D0001', null, 'Quầy trực tiếp'],
+    ['A0001', null, 'Quầy đăng ký'],
+  ])('prints the matching reception desk and instructions for %s', (displayNumber, appointmentCode, desk) => {
+    const document = arrivalTicketPrintDocument(receptionBranch, {
+      displayNumber, appointmentCode, displayName: 'Nguyễn An', arrivedAtUtc: '2026-11-30T01:00:00Z',
+    })
+
+    expect(document.fields?.find((field) => field.label === 'Quầy tiếp nhận')?.value).toBe(desk)
+    expect(document.fields?.find((field) => field.label === 'Mã đặt lịch')?.value).toBe(appointmentCode)
+    expect(document.notes?.[0]).toContain(desk.toLowerCase())
+  })
+
   it('labels the reception amount as an initial estimate from the snapshot', () => {
     const ticket: QueueTicket = {
       publicId: '21111111-1111-4111-8111-111111111111', encounterPublicId: '31111111-1111-4111-8111-111111111111',
@@ -68,7 +83,7 @@ describe('print document business rules', () => {
       publicId: '12111111-1111-4111-8111-111111111111', number: 'HD-001', status: 'DRAFT',
       encounterPublicId: '13111111-1111-4111-8111-111111111111', encounterCode: 'LK-003',
       patientPublicId: '14111111-1111-4111-8111-111111111111', patientCode: 'BN003', patientName: 'Phạm Hà',
-      currency: 'VND', patientPayableAmount: '300000', paidAmount: '100000', refundedAmount: '0', balanceDue: '200000',
+      currency: 'VND', patientPayableAmount: '300000', paidAmount: '100000', refundedAmount: '0', balanceDue: '200000', unappliedPrepaymentAmount: '180000', estimatedBalanceDue: '20000',
       issuedAtUtc: null, createdAtUtc: '2026-09-18T01:00:00Z', supersedesInvoicePublicId: null,
       subtotalAmount: '300000', discountAmount: '0', taxAmount: '0', totalAmount: '300000', insuranceAmount: '0',
       dueAtUtc: null, voidedAtUtc: null, voidReason: null, items: [], payments: [], refunds: [],
@@ -79,7 +94,8 @@ describe('print document business rules', () => {
     expect(document.title).toBe('PHIẾU TẠM TÍNH')
     expect(document.watermark).toBe('TẠM TÍNH')
     const totals = document.sections?.find((section) => section.title === 'Tổng hợp')?.fields
-    expect(totals?.find((field) => field.label === 'Còn cần thanh toán')?.value).toContain('200.000')
+    expect(totals?.find((field) => field.label === 'Dự kiến còn thanh toán')?.value).toContain('20.000')
+    expect(totals?.find((field) => field.label === 'Đã thu trước chờ đối trừ')?.value).toContain('180.000')
   })
 
   it('includes prescriber identity and license on the prescription', () => {

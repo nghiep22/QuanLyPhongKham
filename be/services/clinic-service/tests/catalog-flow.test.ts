@@ -112,6 +112,8 @@ class MemoryCatalogRepository implements CatalogRepository {
       specialties: [{ publicId: specialty.publicId, name: specialty.name }],
       servicePublicIds: [this.service.publicId] }]);
   }
+
+  getPublicDoctorPortrait() { return Promise.resolve(null); }
   hasPermission(actorUserId: number, branchId: number | null) {
     return Promise.resolve(actorUserId === 1 || (actorUserId === 2 && branchId === branchA.id));
   }
@@ -133,6 +135,11 @@ class MemoryCatalogRepository implements CatalogRepository {
   updateRoom(_actor: ClinicPrincipal, _room: Room, input: UpdateRoomInput, expectedVersion: string) {
     if (expectedVersion !== this.room.rowVersion) return Promise.reject({ number: 53601 });
     this.room = { ...this.room, ...input, floorNo: input.floorNo ?? null, rowVersion: 'AAAAAAAAAAI=' };
+    return Promise.resolve();
+  }
+  setDefaultRoom(_actor: ClinicPrincipal, branchId: number, _serviceId: number, publicId: string | null) {
+    if (publicId && (publicId !== this.room.publicId || branchId !== this.room.branchId)) return Promise.reject({ number: 53630 });
+    this.service = { ...this.service, defaultRoom: publicId ? { publicId, name: this.room.name, location: this.room.location ?? null } : null };
     return Promise.resolve();
   }
   listServices() { return Promise.resolve([this.service]); }
@@ -317,4 +324,17 @@ describe('organization catalog and public directory vertical slice', () => {
     expect(updated.body.data.bookingHorizonDays).toBe(90);
     expect(updated.body.data.isActive).toBe(false);
   });
+  it('sets a branch default room and rejects invalid room or branch scope', async () => {
+    const endpoint = `/api/v1/admin/catalog/services/${repository.service.publicId}/default-room`;
+    const good = await request(app(repository)).put(endpoint).set(authorization('admin')).send({ branchPublicId: branchA.publicId, roomPublicId: repository.room.publicId });
+    expect(good.status).toBe(200);
+    expect(good.body.data.defaultRoom.publicId).toBe(repository.room.publicId);
+    const bad = await request(app(repository)).put(endpoint).set(authorization('admin')).send({ branchPublicId: branchA.publicId, roomPublicId: randomUUID() });
+    expect(bad.status).toBe(422);
+    const denied = await request(app(repository)).put(endpoint).set(authorization('receptionist')).send({ branchPublicId: branchA.publicId, roomPublicId: repository.room.publicId });
+    expect(denied.status).toBe(403);
+    const otherBranch = await request(app(repository)).put(endpoint).set(authorization('manager')).send({ branchPublicId: branchB.publicId, roomPublicId: repository.room.publicId });
+    expect(otherBranch.status).toBe(403);
+  });
+
 });

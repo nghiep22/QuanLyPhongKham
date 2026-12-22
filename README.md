@@ -232,18 +232,31 @@ NOTIFICATION_WEBHOOK_URL=https://notification.example.com/deliver
 NOTIFICATION_WEBHOOK_BEARER_TOKEN=replace-with-a-long-random-secret
 ```
 
-Tại **Tiếp nhận**, cả khách đã đặt online và khách đến trực tiếp đều trình CCCD
-(hoặc giấy tờ tùy thân phù hợp). Nhân viên đối chiếu giấy tờ, chọn lịch `CONFIRMED`
-hoặc nhập tên khách trực tiếp, rồi **phát và in số đến quầy**. Quầy trực tiếp dùng dãy
-`D0001…`, quầy đặt online dùng dãy `H0001…`; mỗi quầy gọi theo thứ tự riêng. Lượt
+Trong **Phát số**, nhân viên chọn nhóm **Đến trực tiếp** hoặc **Đã có lịch hẹn**,
+rồi bấm **Phát số và in phiếu**. Khách trực tiếp nhận phiếu trước khi khai hồ sơ.
+Với khách có lịch, nhân viên chọn lịch `CONFIRMED` và đối chiếu giấy tờ theo lịch.
+Số trực tiếp dùng dãy `D0001…`, số theo lịch dùng dãy `H0001…`. Cả hai màn hình
+dùng chung dữ liệu hàng chờ của chi nhánh, theo thứ tự riêng trong mỗi nhóm.
+Trong **Tiếp nhận**, nhân viên chọn nhóm và bấm **Gọi số tiếp theo**. Lượt
 vắng mặt có thể được gọi lại hoặc đưa xuống cuối hàng của chính quầy đó. Mã lịch
 online chỉ giữ khung giờ, không phải số gọi. Màn hình gọi số đầu tiên mời khách đến
-quầy làm hồ sơ. Lễ tân tìm/tạo hồ sơ và chọn dịch vụ cho khách trực tiếp; hệ thống
-xếp phòng cùng nhân sự theo ô giờ phù hợp đang còn chỗ,
-thu phí khám ban đầu và in phiếu khám. Số trên phiếu khám giữ nguyên số đã phát;
+quầy làm hồ sơ. Lễ tân đối chiếu thông tin người bệnh, tìm/tạo hồ sơ và chọn dịch vụ
+cho khách trực tiếp. Hệ thống
+xếp phòng theo ánh xạ dịch vụ, bác sĩ đang phụ trách và số lượt đang chờ, không
+phụ thuộc slot lịch hẹn. Quầy có ô và nút tìm dịch vụ theo tên/mã/nhóm, hỗ trợ
+gõ không dấu; chọn dịch vụ tự hiện phòng, bác sĩ và giá. Sau đó thu phí dịch vụ
+và in phiếu khám. Số trên phiếu khám giữ nguyên số đã phát;
 màn hình tiếp tục gọi chính số đó vào phòng khi đến lượt bác sĩ. Giao dịch đăng ký
 tạo Encounter + dịch vụ ban đầu + QueueTicket + khoản thu trong một transaction,
 có idempotency key. Phí đã thu được đối trừ tự động khi phát hành hóa đơn cuối lượt.
+Quầy đăng ký và thu tiền chỉ định giữ thông tin retry qua lần tải lại trang trong
+cùng tab. Nếu mất phản hồi, giữ nguyên thông tin để thử lại hoặc dùng **Tải lại để
+đối chiếu** trước khi nhập lại giao dịch. Khi đăng ký đã thành công nhưng tải/in
+phiếu thất bại, hệ thống vẫn báo đã thu tiền và hướng dẫn in lại tại hàng chờ khám.
+Database đã có dữ liệu cần áp dụng
+[migration sửa retry khoản thu](be/database/migrations/20261127_service_prepayment_retry.sql)
+sau migration thu trước ngày 06/11; baseline candidate đã chứa bản sửa.
+
 Hủy lượt đã thu phí cần hoàn khoản thu trước. Khách online đến ngoài cửa sổ check-in
 được hướng dẫn xử lý ngoại lệ tại quầy, không phát số không thể đăng ký.
 

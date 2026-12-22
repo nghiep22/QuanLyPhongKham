@@ -2,7 +2,7 @@
 
 import { client } from './client.gen.js';
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client/index.js';
-import type { AddClinicalDiagnosisData, AddClinicalDiagnosisErrors, AddClinicalDiagnosisResponses, AddClinicalVitalSignsData, AddClinicalVitalSignsErrors, AddClinicalVitalSignsResponses, AddManualInvoiceItemData, AddManualInvoiceItemErrors, AddManualInvoiceItemResponses, AddPatientAllergyData, AddPatientAllergyErrors, AddPatientAllergyResponses, AddPatientConditionData, AddPatientConditionErrors, AddPatientConditionResponses, AddPrescriptionMedicineData, AddPrescriptionMedicineErrors, AddPrescriptionMedicineResponses, AmendClinicalEncounterData, AmendClinicalEncounterErrors, AmendClinicalEncounterResponses, ApproveDoctorTimeOffData, ApproveDoctorTimeOffErrors, ApproveDoctorTimeOffResponses, BookOnlineAppointmentData, BookOnlineAppointmentErrors, BookOnlineAppointmentResponses, BookStaffAppointmentData, BookStaffAppointmentErrors, BookStaffAppointmentResponses, CallNextQueueTicketData, CallNextQueueTicketErrors, CallNextQueueTicketResponses, CallNextReceptionArrivalData, CallNextReceptionArrivalErrors, CallNextReceptionArrivalResponses, CancelAdminAppointmentData, CancelAdminAppointmentErrors, CancelAdminAppointmentResponses, CancelEncounterData, CancelEncounterErrors, CancelEncounterResponses, CancelMyAppointmentData, CancelMyAppointmentErrors, CancelMyAppointmentResponses, CancelMyDoctorTimeOffData, CancelMyDoctorTimeOffErrors, CancelMyDoctorTimeOffResponses, CancelPatientLinkRequestData, CancelPatientLinkRequestErrors, CancelPatientLinkRequestResponses, CancelPharmacyDispensationData, CancelPharmacyDispensationErrors, CancelPharmacyDispensationResponses, CancelPharmacyPrescriptionData, CancelPharmacyPrescriptionErrors, CancelPharmacyPrescriptionResponses, CancelReceptionArrivalData, CancelReceptionArrivalErrors, CancelReceptionArrivalResponses, ChangeDoctorQueueTicketStatusData, ChangeDoctorQueueTicketStatusErrors, ChangeDoctorQueueTicketStatusResponses, ChangePasswordData, ChangePasswordErrors, ChangePasswordResponses, ChangeQueueSessionStatusData, ChangeQueueSessionStatusErrors, ChangeQueueSessionStatusResponses, CheckInAppointmentData, CheckInAppointmentErrors, CheckInAppointmentResponses, CompleteClinicalEncounterData, CompleteClinicalEncounterErrors, CompleteClinicalEncounterResponses, CompletePharmacyDispensationData, CompletePharmacyDispensationErrors, CompletePharmacyDispensationResponses, ConfirmAppointmentData, ConfirmAppointmentErrors, ConfirmAppointmentResponses, ConfirmWorkingScheduleData, ConfirmWorkingScheduleErrors, ConfirmWorkingScheduleResponses, CreateCatalogRoomData, CreateCatalogRoomErrors, CreateCatalogRoomResponses, CreateCatalogServiceData, CreateCatalogServiceErrors, CreateCatalogServiceResponses, CreateEncounterInvoiceData, CreateEncounterInvoiceErrors, CreateEncounterInvoiceResponses, CreateEncounterPrescriptionData, CreateEncounterPrescriptionErrors, CreateEncounterPrescriptionResponses, CreateOrganizationBranchData, CreateOrganizationBranchErrors, CreateOrganizationBranchResponses, CreateOrganizationCategoryData, CreateOrganizationCategoryErrors, CreateOrganizationCategoryResponses, CreateOrganizationSpecialtyData, CreateOrganizationSpecialtyErrors, CreateOrganizationSpecialtyResponses, CreatePatientData, CreatePatientErrors, CreatePatientResponses, CreatePharmacyBatchData, CreatePharmacyBatchErrors, CreatePharmacyBatchResponses, CreatePharmacyLocationData, CreatePharmacyLocationErrors, CreatePharmacyLocationResponses, CreatePharmacyMedicineData, CreatePharmacyMedicineErrors, CreatePharmacyMedicineResponses, CreateStaffData, CreateStaffErrors, CreateStaffResponses, CreateWalkInEncounterData, CreateWalkInEncounterErrors, CreateWalkInEncounterResponses, CreateWorkingScheduleData, CreateWorkingScheduleErrors, CreateWorkingScheduleResponses, DeactivatePatientAllergyData, DeactivatePatientAllergyErrors, DeactivatePatientAllergyResponses, DecidePatientLinkRequestData, DecidePatientLinkRequestErrors, DecidePatientLinkRequestResponses, DeferReceptionArrivalData, DeferReceptionArrivalErrors, DeferReceptionArrivalResponses, DeleteWorkingScheduleData, DeleteWorkingScheduleErrors, DeleteWorkingScheduleResponses, DispensePharmacyItemData, DispensePharmacyItemErrors, DispensePharmacyItemResponses, FinalizeClinicalServiceResultData, FinalizeClinicalServiceResultErrors, FinalizeClinicalServiceResultResponses, FindPatientDuplicatesData, FindPatientDuplicatesErrors, FindPatientDuplicatesResponses, GenerateWorkingScheduleSlotsData, GenerateWorkingScheduleSlotsErrors, GenerateWorkingScheduleSlotsResponses, GetAuthJwksData, GetAuthJwksResponses, GetBillingWorkspaceData, GetBillingWorkspaceErrors, GetBillingWorkspaceResponses, GetCatalogReferenceDataData, GetCatalogReferenceDataErrors, GetCatalogReferenceDataResponses, GetClinicalEncounterData, GetClinicalEncounterErrors, GetClinicalEncounterResponses, GetDeliveryWorkspaceData, GetDeliveryWorkspaceErrors, GetDeliveryWorkspaceResponses, GetInventoryReportData, GetInventoryReportErrors, GetInventoryReportResponses, GetInvoiceData, GetInvoiceErrors, GetInvoiceResponses, GetLivenessData, GetLivenessResponses, GetManagedPatientLinkReferenceDataData, GetManagedPatientLinkReferenceDataErrors, GetManagedPatientLinkReferenceDataResponses, GetMyEmergencyContactsData, GetMyEmergencyContactsErrors, GetMyEmergencyContactsResponses, GetOperationsReportData, GetOperationsReportErrors, GetOperationsReportResponses, GetOrganizationCatalogData, GetOrganizationCatalogErrors, GetOrganizationCatalogResponses, GetPatientAccessData, GetPatientAccessErrors, GetPatientAccessResponses, GetPatientClinicalRecordData, GetPatientClinicalRecordErrors, GetPatientClinicalRecordResponses, GetPatientClinicalSummaryData, GetPatientClinicalSummaryErrors, GetPatientClinicalSummaryResponses, GetPatientData, GetPatientErrors, GetPatientLinkReferenceDataData, GetPatientLinkReferenceDataErrors, GetPatientLinkReferenceDataResponses, GetPatientReferenceDataData, GetPatientReferenceDataErrors, GetPatientReferenceDataResponses, GetPatientResponses, GetPharmacyPrescriptionData, GetPharmacyPrescriptionErrors, GetPharmacyPrescriptionResponses, GetPharmacyWorkspaceData, GetPharmacyWorkspaceErrors, GetPharmacyWorkspaceResponses, GetPublicQueueBoardData, GetPublicQueueBoardErrors, GetPublicQueueBoardResponses, GetReadinessData, GetReadinessErrors, GetReadinessResponses, GetReceptionWorkspaceData, GetReceptionWorkspaceErrors, GetReceptionWorkspaceResponses, GetRevenueReportData, GetRevenueReportErrors, GetRevenueReportResponses, GetSchedulingData, GetSchedulingErrors, GetSchedulingResponses, GetStaffData, GetStaffErrors, GetStaffReferenceDataData, GetStaffReferenceDataErrors, GetStaffReferenceDataResponses, GetStaffResponses, GrantStaffRoleData, GrantStaffRoleErrors, GrantStaffRoleResponses, IssueInvoiceData, IssueInvoiceErrors, IssueInvoiceResponses, IssuePharmacyPrescriptionData, IssuePharmacyPrescriptionErrors, IssuePharmacyPrescriptionResponses, IssueReceptionArrivalData, IssueReceptionArrivalErrors, IssueReceptionArrivalResponses, ListAdminAppointmentAvailabilityData, ListAdminAppointmentAvailabilityErrors, ListAdminAppointmentAvailabilityResponses, ListAdminAppointmentsData, ListAdminAppointmentsErrors, ListAdminAppointmentsResponses, ListAuditBranchesData, ListAuditBranchesErrors, ListAuditBranchesResponses, ListAuditEventsData, ListAuditEventsErrors, ListAuditEventsResponses, ListBillingBranchesData, ListBillingBranchesErrors, ListBillingBranchesResponses, ListCatalogRoomsData, ListCatalogRoomsErrors, ListCatalogRoomsResponses, ListCatalogServicesData, ListCatalogServicesErrors, ListCatalogServicesResponses, ListClinicalBranchesData, ListClinicalBranchesErrors, ListClinicalBranchesResponses, ListClinicalEncountersData, ListClinicalEncountersErrors, ListClinicalEncountersResponses, ListDoctorTimeOffData, ListDoctorTimeOffErrors, ListDoctorTimeOffResponses, ListMyAppointmentsData, ListMyAppointmentsErrors, ListMyAppointmentsResponses, ListMyWorkingSchedulesData, ListMyWorkingSchedulesErrors, ListMyWorkingSchedulesResponses, ListPatientClinicalRecordsData, ListPatientClinicalRecordsErrors, ListPatientClinicalRecordsResponses, ListPatientLinkRequestsData, ListPatientLinkRequestsErrors, ListPatientLinkRequestsResponses, ListPatientMergeHistoryData, ListPatientMergeHistoryErrors, ListPatientMergeHistoryResponses, ListPharmacyBranchesData, ListPharmacyBranchesErrors, ListPharmacyBranchesResponses, ListPublicAvailabilityData, ListPublicAvailabilityErrors, ListPublicAvailabilityResponses, ListPublicBranchesData, ListPublicBranchesResponses, ListPublicDoctorsData, ListPublicDoctorsErrors, ListPublicDoctorsResponses, ListPublicServicesData, ListPublicServicesErrors, ListPublicServicesResponses, ListPublicSpecialtiesData, ListPublicSpecialtiesResponses, ListReceptionArrivalsData, ListReceptionArrivalsErrors, ListReceptionArrivalsResponses, ListReceptionBranchesData, ListReceptionBranchesErrors, ListReceptionBranchesResponses, ListReceptionServicePrepaymentsData, ListReceptionServicePrepaymentsErrors, ListReceptionServicePrepaymentsResponses, ListReportBranchesData, ListReportBranchesErrors, ListReportBranchesResponses, ListScheduleSlotsByDateData, ListScheduleSlotsByDateErrors, ListScheduleSlotsByDateResponses, ListStaffData, ListStaffErrors, ListStaffResponses, LoginData, LoginErrors, LoginResponses, LogoutAllData2, LogoutAllErrors, LogoutAllResponses, LogoutData2, LogoutErrors, LogoutResponses, MarkAppointmentNoShowData, MarkAppointmentNoShowErrors, MarkAppointmentNoShowResponses, MergePatientsData, MergePatientsErrors, MergePatientsResponses, OpenPharmacyDispensationData, OpenPharmacyDispensationErrors, OpenPharmacyDispensationResponses, OrderClinicalServiceData, OrderClinicalServiceErrors, OrderClinicalServiceResponses, PreviewDoctorNextQueueTicketData, PreviewDoctorNextQueueTicketErrors, PreviewDoctorNextQueueTicketResponses, PreviewPatientMergeData, PreviewPatientMergeErrors, PreviewPatientMergeResponses, PublishWorkingScheduleData, PublishWorkingScheduleErrors, PublishWorkingScheduleResponses, RecallQueueTicketData, RecallQueueTicketErrors, RecallQueueTicketResponses, RecallReceptionArrivalData, RecallReceptionArrivalErrors, RecallReceptionArrivalResponses, ReceivePharmacyStockData, ReceivePharmacyStockErrors, ReceivePharmacyStockResponses, ReconcilePharmacyStockData, ReconcilePharmacyStockErrors, ReconcilePharmacyStockResponses, RecordInvoicePaymentData, RecordInvoicePaymentErrors, RecordInvoicePaymentResponses, RecordReceptionServicePrepaymentData, RecordReceptionServicePrepaymentErrors, RecordReceptionServicePrepaymentResponses, RefreshSessionData, RefreshSessionErrors, RefreshSessionResponses, RefundPaymentAllocationData, RefundPaymentAllocationErrors, RefundPaymentAllocationResponses, RefundReceptionRegistrationData, RefundReceptionRegistrationErrors, RefundReceptionRegistrationResponses, RegisterReceptionArrivalData, RegisterReceptionArrivalErrors, RegisterReceptionArrivalResponses, RejectDoctorTimeOffData, RejectDoctorTimeOffErrors, RejectDoctorTimeOffResponses, RejectWorkingScheduleData, RejectWorkingScheduleErrors, RejectWorkingScheduleResponses, ReleaseClinicalEncounterToPatientData, ReleaseClinicalEncounterToPatientErrors, ReleaseClinicalEncounterToPatientResponses, ReplaceMyEmergencyContactsData, ReplaceMyEmergencyContactsErrors, ReplaceMyEmergencyContactsResponses, ReplacePatientEmergencyContactsData, ReplacePatientEmergencyContactsErrors, ReplacePatientEmergencyContactsResponses, RequestDoctorTimeOffData, RequestDoctorTimeOffErrors, RequestDoctorTimeOffResponses, RequestPasswordResetData, RequestPasswordResetErrors, RequestPasswordResetResponses, RequestPatientLinkData, RequestPatientLinkErrors, RequestPatientLinkResponses, RequestPatientRegistrationData, RequestPatientRegistrationErrors, RequestPatientRegistrationResponses, RescheduleAdminAppointmentData, RescheduleAdminAppointmentErrors, RescheduleAdminAppointmentResponses, RescheduleMyAppointmentData, RescheduleMyAppointmentErrors, RescheduleMyAppointmentResponses, ResetPasswordData, ResetPasswordErrors, ResetPasswordResponses, ResolveDeadNotificationData, ResolveDeadNotificationErrors, ResolveDeadNotificationResponses, ResolvePatientConditionData, ResolvePatientConditionErrors, ResolvePatientConditionResponses, RetryDeadNotificationData, RetryDeadNotificationErrors, RetryDeadNotificationResponses, RetryDeadOutboxEventData, RetryDeadOutboxEventErrors, RetryDeadOutboxEventResponses, ReversePharmacyDispensationItemData, ReversePharmacyDispensationItemErrors, ReversePharmacyDispensationItemResponses, RevokeOwnPatientLinkData, RevokeOwnPatientLinkErrors, RevokeOwnPatientLinkResponses, RevokePatientLinkAsStaffData, RevokePatientLinkAsStaffErrors, RevokePatientLinkAsStaffResponses, RevokeStaffRoleData, RevokeStaffRoleErrors, RevokeStaffRoleResponses, SearchPatientsData, SearchPatientsErrors, SearchPatientsResponses, SearchReceptionPatientsData, SearchReceptionPatientsErrors, SearchReceptionPatientsResponses, SetCatalogBranchPriceData, SetCatalogBranchPriceErrors, SetCatalogBranchPriceResponses, SetInvoiceInsuranceAmountData, SetInvoiceInsuranceAmountErrors, SetInvoiceInsuranceAmountResponses, SetStaffAccountStatusData, SetStaffAccountStatusErrors, SetStaffAccountStatusResponses, SignClinicalEncounterData, SignClinicalEncounterErrors, SignClinicalEncounterResponses, SkipQueueTicketData, SkipQueueTicketErrors, SkipQueueTicketResponses, StartClinicalEncounterData, StartClinicalEncounterErrors, StartClinicalEncounterResponses, SynchronizeInvoiceChargesData, SynchronizeInvoiceChargesErrors, SynchronizeInvoiceChargesResponses, UnlockStaffAccountData, UnlockStaffAccountErrors, UnlockStaffAccountResponses, UpdateCatalogRoomData, UpdateCatalogRoomErrors, UpdateCatalogRoomResponses, UpdateCatalogServiceData, UpdateCatalogServiceErrors, UpdateCatalogServiceResponses, UpdateClinicalNotesData, UpdateClinicalNotesErrors, UpdateClinicalNotesResponses, UpdateOrganizationBranchData, UpdateOrganizationBranchErrors, UpdateOrganizationBranchResponses, UpdateOrganizationCategoryData, UpdateOrganizationCategoryErrors, UpdateOrganizationCategoryResponses, UpdateOrganizationSpecialtyData, UpdateOrganizationSpecialtyErrors, UpdateOrganizationSpecialtyResponses, UpdatePatientData, UpdatePatientErrors, UpdatePatientResponses, UpdateStaffData, UpdateStaffErrors, UpdateStaffResponses, UpdateWorkingScheduleData, UpdateWorkingScheduleErrors, UpdateWorkingScheduleResponses, VerifyPatientRegistrationData, VerifyPatientRegistrationErrors, VerifyPatientRegistrationResponses, VoidInvoiceData, VoidInvoiceErrors, VoidInvoiceResponses } from './types.gen.js';
+import type { AddClinicalDiagnosisData, AddClinicalDiagnosisErrors, AddClinicalDiagnosisResponses, AddClinicalVitalSignsData, AddClinicalVitalSignsErrors, AddClinicalVitalSignsResponses, AddManualInvoiceItemData, AddManualInvoiceItemErrors, AddManualInvoiceItemResponses, AddPatientAllergyData, AddPatientAllergyErrors, AddPatientAllergyResponses, AddPatientConditionData, AddPatientConditionErrors, AddPatientConditionResponses, AddPrescriptionMedicineData, AddPrescriptionMedicineErrors, AddPrescriptionMedicineResponses, AmendClinicalEncounterData, AmendClinicalEncounterErrors, AmendClinicalEncounterResponses, ApproveDoctorTimeOffData, ApproveDoctorTimeOffErrors, ApproveDoctorTimeOffResponses, BookOnlineAppointmentData, BookOnlineAppointmentErrors, BookOnlineAppointmentResponses, BookStaffAppointmentData, BookStaffAppointmentErrors, BookStaffAppointmentResponses, CallNextQueueTicketData, CallNextQueueTicketErrors, CallNextQueueTicketResponses, CallNextReceptionArrivalData, CallNextReceptionArrivalErrors, CallNextReceptionArrivalResponses, CancelAdminAppointmentData, CancelAdminAppointmentErrors, CancelAdminAppointmentResponses, CancelClinicalServiceOrderData, CancelClinicalServiceOrderErrors, CancelClinicalServiceOrderResponses, CancelEncounterData, CancelEncounterErrors, CancelEncounterResponses, CancelMyAppointmentData, CancelMyAppointmentErrors, CancelMyAppointmentResponses, CancelMyDoctorTimeOffData, CancelMyDoctorTimeOffErrors, CancelMyDoctorTimeOffResponses, CancelPatientLinkRequestData, CancelPatientLinkRequestErrors, CancelPatientLinkRequestResponses, CancelPharmacyDispensationData, CancelPharmacyDispensationErrors, CancelPharmacyDispensationResponses, CancelPharmacyPrescriptionData, CancelPharmacyPrescriptionErrors, CancelPharmacyPrescriptionResponses, CancelReceptionArrivalData, CancelReceptionArrivalErrors, CancelReceptionArrivalResponses, ChangeDoctorQueueTicketStatusData, ChangeDoctorQueueTicketStatusErrors, ChangeDoctorQueueTicketStatusResponses, ChangePasswordData, ChangePasswordErrors, ChangePasswordResponses, ChangeQueueSessionStatusData, ChangeQueueSessionStatusErrors, ChangeQueueSessionStatusResponses, CheckInAppointmentData, CheckInAppointmentErrors, CheckInAppointmentResponses, CompleteClinicalEncounterData, CompleteClinicalEncounterErrors, CompleteClinicalEncounterResponses, CompletePharmacyDispensationData, CompletePharmacyDispensationErrors, CompletePharmacyDispensationResponses, ConfirmAppointmentData, ConfirmAppointmentErrors, ConfirmAppointmentResponses, ConfirmWorkingScheduleData, ConfirmWorkingScheduleErrors, ConfirmWorkingScheduleResponses, CorrectClinicalServiceResultData, CorrectClinicalServiceResultErrors, CorrectClinicalServiceResultResponses, CreateCatalogRoomData, CreateCatalogRoomErrors, CreateCatalogRoomResponses, CreateCatalogServiceData, CreateCatalogServiceErrors, CreateCatalogServiceResponses, CreateEncounterInvoiceData, CreateEncounterInvoiceErrors, CreateEncounterInvoiceResponses, CreateEncounterPrescriptionData, CreateEncounterPrescriptionErrors, CreateEncounterPrescriptionResponses, CreateOrganizationBranchData, CreateOrganizationBranchErrors, CreateOrganizationBranchResponses, CreateOrganizationCategoryData, CreateOrganizationCategoryErrors, CreateOrganizationCategoryResponses, CreateOrganizationSpecialtyData, CreateOrganizationSpecialtyErrors, CreateOrganizationSpecialtyResponses, CreatePatientData, CreatePatientErrors, CreatePatientResponses, CreatePharmacyBatchData, CreatePharmacyBatchErrors, CreatePharmacyBatchResponses, CreatePharmacyLocationData, CreatePharmacyLocationErrors, CreatePharmacyLocationResponses, CreatePharmacyMedicineData, CreatePharmacyMedicineErrors, CreatePharmacyMedicineResponses, CreateStaffData, CreateStaffErrors, CreateStaffResponses, CreateWalkInEncounterData, CreateWalkInEncounterErrors, CreateWalkInEncounterResponses, CreateWorkingScheduleData, CreateWorkingScheduleErrors, CreateWorkingScheduleResponses, DeactivatePatientAllergyData, DeactivatePatientAllergyErrors, DeactivatePatientAllergyResponses, DecidePatientLinkRequestData, DecidePatientLinkRequestErrors, DecidePatientLinkRequestResponses, DeferReceptionArrivalData, DeferReceptionArrivalErrors, DeferReceptionArrivalResponses, DeleteWorkingScheduleData, DeleteWorkingScheduleErrors, DeleteWorkingScheduleResponses, DispensePharmacyItemData, DispensePharmacyItemErrors, DispensePharmacyItemResponses, FinalizeClinicalServiceResultData, FinalizeClinicalServiceResultErrors, FinalizeClinicalServiceResultResponses, FindPatientDuplicatesData, FindPatientDuplicatesErrors, FindPatientDuplicatesResponses, GenerateWorkingScheduleSlotsData, GenerateWorkingScheduleSlotsErrors, GenerateWorkingScheduleSlotsResponses, GetAuthJwksData, GetAuthJwksResponses, GetBillingWorkspaceData, GetBillingWorkspaceErrors, GetBillingWorkspaceResponses, GetCatalogReferenceDataData, GetCatalogReferenceDataErrors, GetCatalogReferenceDataResponses, GetClinicalCareWorkspaceData, GetClinicalCareWorkspaceErrors, GetClinicalCareWorkspaceResponses, GetClinicalEncounterData, GetClinicalEncounterErrors, GetClinicalEncounterResponses, GetDeliveryWorkspaceData, GetDeliveryWorkspaceErrors, GetDeliveryWorkspaceResponses, GetInventoryReportData, GetInventoryReportErrors, GetInventoryReportResponses, GetInvoiceData, GetInvoiceErrors, GetInvoiceResponses, GetLivenessData, GetLivenessResponses, GetManagedPatientLinkReferenceDataData, GetManagedPatientLinkReferenceDataErrors, GetManagedPatientLinkReferenceDataResponses, GetMyEmergencyContactsData, GetMyEmergencyContactsErrors, GetMyEmergencyContactsResponses, GetOperationsReportData, GetOperationsReportErrors, GetOperationsReportResponses, GetOrganizationCatalogData, GetOrganizationCatalogErrors, GetOrganizationCatalogResponses, GetPatientAccessData, GetPatientAccessErrors, GetPatientAccessResponses, GetPatientClinicalRecordData, GetPatientClinicalRecordErrors, GetPatientClinicalRecordResponses, GetPatientClinicalSummaryData, GetPatientClinicalSummaryErrors, GetPatientClinicalSummaryResponses, GetPatientData, GetPatientErrors, GetPatientLinkReferenceDataData, GetPatientLinkReferenceDataErrors, GetPatientLinkReferenceDataResponses, GetPatientReferenceDataData, GetPatientReferenceDataErrors, GetPatientReferenceDataResponses, GetPatientResponses, GetPharmacyPrescriptionData, GetPharmacyPrescriptionErrors, GetPharmacyPrescriptionResponses, GetPharmacyWorkspaceData, GetPharmacyWorkspaceErrors, GetPharmacyWorkspaceResponses, GetPublicDoctorPortraitData, GetPublicDoctorPortraitErrors, GetPublicDoctorPortraitResponses, GetPublicQueueBoardData, GetPublicQueueBoardErrors, GetPublicQueueBoardResponses, GetReadinessData, GetReadinessErrors, GetReadinessResponses, GetReceptionWorkspaceData, GetReceptionWorkspaceErrors, GetReceptionWorkspaceResponses, GetRevenueReportData, GetRevenueReportErrors, GetRevenueReportResponses, GetSchedulingData, GetSchedulingErrors, GetSchedulingResponses, GetStaffData, GetStaffErrors, GetStaffReferenceDataData, GetStaffReferenceDataErrors, GetStaffReferenceDataResponses, GetStaffResponses, GrantStaffRoleData, GrantStaffRoleErrors, GrantStaffRoleResponses, HandoverPreparedMedicineData, HandoverPreparedMedicineErrors, HandoverPreparedMedicineResponses, IssueInvoiceData, IssueInvoiceErrors, IssueInvoiceResponses, IssuePharmacyPrescriptionData, IssuePharmacyPrescriptionErrors, IssuePharmacyPrescriptionResponses, IssueReceptionArrivalData, IssueReceptionArrivalErrors, IssueReceptionArrivalResponses, ListAdminAppointmentAvailabilityData, ListAdminAppointmentAvailabilityErrors, ListAdminAppointmentAvailabilityResponses, ListAdminAppointmentsData, ListAdminAppointmentsErrors, ListAdminAppointmentsResponses, ListAuditBranchesData, ListAuditBranchesErrors, ListAuditBranchesResponses, ListAuditEventsData, ListAuditEventsErrors, ListAuditEventsResponses, ListBillingBranchesData, ListBillingBranchesErrors, ListBillingBranchesResponses, ListCatalogRoomsData, ListCatalogRoomsErrors, ListCatalogRoomsResponses, ListCatalogServicesData, ListCatalogServicesErrors, ListCatalogServicesResponses, ListClinicalBranchesData, ListClinicalBranchesErrors, ListClinicalBranchesResponses, ListClinicalEncountersData, ListClinicalEncountersErrors, ListClinicalEncountersResponses, ListDispensingBatchesData, ListDispensingBatchesErrors, ListDispensingBatchesResponses, ListDoctorTimeOffData, ListDoctorTimeOffErrors, ListDoctorTimeOffResponses, ListMedicinePaymentOrdersData, ListMedicinePaymentOrdersErrors, ListMedicinePaymentOrdersResponses, ListMedicineReturnRefundsData, ListMedicineReturnRefundsErrors, ListMedicineReturnRefundsResponses, ListMyAppointmentsData, ListMyAppointmentsErrors, ListMyAppointmentsResponses, ListMyWorkingSchedulesData, ListMyWorkingSchedulesErrors, ListMyWorkingSchedulesResponses, ListPatientClinicalRecordsData, ListPatientClinicalRecordsErrors, ListPatientClinicalRecordsResponses, ListPatientLinkRequestsData, ListPatientLinkRequestsErrors, ListPatientLinkRequestsResponses, ListPatientMergeHistoryData, ListPatientMergeHistoryErrors, ListPatientMergeHistoryResponses, ListPharmacyBranchesData, ListPharmacyBranchesErrors, ListPharmacyBranchesResponses, ListPublicAvailabilityData, ListPublicAvailabilityErrors, ListPublicAvailabilityResponses, ListPublicBranchesData, ListPublicBranchesResponses, ListPublicDoctorsData, ListPublicDoctorsErrors, ListPublicDoctorsResponses, ListPublicServicesData, ListPublicServicesErrors, ListPublicServicesResponses, ListPublicSpecialtiesData, ListPublicSpecialtiesResponses, ListReceptionArrivalsData, ListReceptionArrivalsErrors, ListReceptionArrivalsResponses, ListReceptionBranchesData, ListReceptionBranchesErrors, ListReceptionBranchesResponses, ListReceptionServicePrepaymentsData, ListReceptionServicePrepaymentsErrors, ListReceptionServicePrepaymentsResponses, ListReportBranchesData, ListReportBranchesErrors, ListReportBranchesResponses, ListScheduleSlotsByDateData, ListScheduleSlotsByDateErrors, ListScheduleSlotsByDateResponses, ListServiceRefundsData, ListServiceRefundsErrors, ListServiceRefundsResponses, ListStaffData, ListStaffErrors, ListStaffResponses, LoginData, LoginErrors, LoginResponses, LogoutAllData2, LogoutAllErrors, LogoutAllResponses, LogoutData2, LogoutErrors, LogoutResponses, MarkAppointmentNoShowData, MarkAppointmentNoShowErrors, MarkAppointmentNoShowResponses, MergePatientsData, MergePatientsErrors, MergePatientsResponses, OpenPharmacyDispensationData, OpenPharmacyDispensationErrors, OpenPharmacyDispensationResponses, OrderClinicalServiceData, OrderClinicalServiceErrors, OrderClinicalServiceResponses, PreviewDoctorNextQueueTicketData, PreviewDoctorNextQueueTicketErrors, PreviewDoctorNextQueueTicketResponses, PreviewPatientMergeData, PreviewPatientMergeErrors, PreviewPatientMergeResponses, PublishWorkingScheduleData, PublishWorkingScheduleErrors, PublishWorkingScheduleResponses, RecallQueueTicketData, RecallQueueTicketErrors, RecallQueueTicketResponses, RecallReceptionArrivalData, RecallReceptionArrivalErrors, RecallReceptionArrivalResponses, ReceivePharmacyStockData, ReceivePharmacyStockErrors, ReceivePharmacyStockResponses, ReconcilePharmacyStockData, ReconcilePharmacyStockErrors, ReconcilePharmacyStockResponses, RecordInvoicePaymentData, RecordInvoicePaymentErrors, RecordInvoicePaymentResponses, RecordMedicinePaymentData, RecordMedicinePaymentErrors, RecordMedicinePaymentResponses, RecordReceptionServicePrepaymentData, RecordReceptionServicePrepaymentErrors, RecordReceptionServicePrepaymentResponses, RefreshSessionData, RefreshSessionErrors, RefreshSessionResponses, RefundMedicinePrepaymentData, RefundMedicinePrepaymentErrors, RefundMedicinePrepaymentResponses, RefundMedicineReturnData, RefundMedicineReturnErrors, RefundMedicineReturnResponses, RefundPaymentAllocationData, RefundPaymentAllocationErrors, RefundPaymentAllocationResponses, RefundReceptionRegistrationData, RefundReceptionRegistrationErrors, RefundReceptionRegistrationResponses, RefundServicePrepaymentData, RefundServicePrepaymentErrors, RefundServicePrepaymentResponses, RegisterReceptionArrivalData, RegisterReceptionArrivalErrors, RegisterReceptionArrivalResponses, RejectDoctorTimeOffData, RejectDoctorTimeOffErrors, RejectDoctorTimeOffResponses, RejectWorkingScheduleData, RejectWorkingScheduleErrors, RejectWorkingScheduleResponses, ReleaseClinicalEncounterToPatientData, ReleaseClinicalEncounterToPatientErrors, ReleaseClinicalEncounterToPatientResponses, RemovePrescriptionMedicineData, RemovePrescriptionMedicineErrors, RemovePrescriptionMedicineResponses, ReplaceMyEmergencyContactsData, ReplaceMyEmergencyContactsErrors, ReplaceMyEmergencyContactsResponses, ReplacePatientEmergencyContactsData, ReplacePatientEmergencyContactsErrors, ReplacePatientEmergencyContactsResponses, RequestDoctorTimeOffData, RequestDoctorTimeOffErrors, RequestDoctorTimeOffResponses, RequestPasswordResetData, RequestPasswordResetErrors, RequestPasswordResetResponses, RequestPatientLinkData, RequestPatientLinkErrors, RequestPatientLinkResponses, RequestPatientRegistrationData, RequestPatientRegistrationErrors, RequestPatientRegistrationResponses, RescheduleAdminAppointmentData, RescheduleAdminAppointmentErrors, RescheduleAdminAppointmentResponses, RescheduleMyAppointmentData, RescheduleMyAppointmentErrors, RescheduleMyAppointmentResponses, ResetPasswordData, ResetPasswordErrors, ResetPasswordResponses, ResolveDeadNotificationData, ResolveDeadNotificationErrors, ResolveDeadNotificationResponses, ResolvePatientConditionData, ResolvePatientConditionErrors, ResolvePatientConditionResponses, RetryDeadNotificationData, RetryDeadNotificationErrors, RetryDeadNotificationResponses, RetryDeadOutboxEventData, RetryDeadOutboxEventErrors, RetryDeadOutboxEventResponses, ReturnHandedOverMedicineData, ReturnHandedOverMedicineErrors, ReturnHandedOverMedicineResponses, ReversePharmacyDispensationItemData, ReversePharmacyDispensationItemErrors, ReversePharmacyDispensationItemResponses, RevokeOwnPatientLinkData, RevokeOwnPatientLinkErrors, RevokeOwnPatientLinkResponses, RevokePatientLinkAsStaffData, RevokePatientLinkAsStaffErrors, RevokePatientLinkAsStaffResponses, RevokeStaffRoleData, RevokeStaffRoleErrors, RevokeStaffRoleResponses, SearchPatientsData, SearchPatientsErrors, SearchPatientsResponses, SearchReceptionPatientsData, SearchReceptionPatientsErrors, SearchReceptionPatientsResponses, SetCatalogBranchPriceData, SetCatalogBranchPriceErrors, SetCatalogBranchPriceResponses, SetCatalogServiceDefaultRoomData, SetCatalogServiceDefaultRoomErrors, SetCatalogServiceDefaultRoomResponses, SetInvoiceInsuranceAmountData, SetInvoiceInsuranceAmountErrors, SetInvoiceInsuranceAmountResponses, SetStaffAccountStatusData, SetStaffAccountStatusErrors, SetStaffAccountStatusResponses, SignClinicalEncounterData, SignClinicalEncounterErrors, SignClinicalEncounterResponses, SkipQueueTicketData, SkipQueueTicketErrors, SkipQueueTicketResponses, StartClinicalEncounterData, StartClinicalEncounterErrors, StartClinicalEncounterResponses, SynchronizeInvoiceChargesData, SynchronizeInvoiceChargesErrors, SynchronizeInvoiceChargesResponses, UnlockStaffAccountData, UnlockStaffAccountErrors, UnlockStaffAccountResponses, UpdateCatalogRoomData, UpdateCatalogRoomErrors, UpdateCatalogRoomResponses, UpdateCatalogServiceData, UpdateCatalogServiceErrors, UpdateCatalogServiceResponses, UpdateClinicalDiagnosisData, UpdateClinicalDiagnosisErrors, UpdateClinicalDiagnosisResponses, UpdateClinicalNotesData, UpdateClinicalNotesErrors, UpdateClinicalNotesResponses, UpdateOrganizationBranchData, UpdateOrganizationBranchErrors, UpdateOrganizationBranchResponses, UpdateOrganizationCategoryData, UpdateOrganizationCategoryErrors, UpdateOrganizationCategoryResponses, UpdateOrganizationSpecialtyData, UpdateOrganizationSpecialtyErrors, UpdateOrganizationSpecialtyResponses, UpdatePatientData, UpdatePatientErrors, UpdatePatientResponses, UpdatePrescriptionMedicineData, UpdatePrescriptionMedicineErrors, UpdatePrescriptionMedicineResponses, UpdateStaffData, UpdateStaffErrors, UpdateStaffResponses, UpdateWorkingScheduleData, UpdateWorkingScheduleErrors, UpdateWorkingScheduleResponses, VerifyPatientRegistrationData, VerifyPatientRegistrationErrors, VerifyPatientRegistrationResponses, VoidInvoiceData, VoidInvoiceErrors, VoidInvoiceResponses } from './types.gen.js';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -370,6 +370,11 @@ export const listPublicServices = <ThrowOnError extends boolean = false>(options
  * List active doctors who accept online booking
  */
 export const listPublicDoctors = <ThrowOnError extends boolean = false>(options?: Options<ListPublicDoctorsData, ThrowOnError>): RequestResult<ListPublicDoctorsResponses, ListPublicDoctorsErrors, ThrowOnError> => (options?.client ?? client).get<ListPublicDoctorsResponses, ListPublicDoctorsErrors, ThrowOnError>({ url: '/api/v1/public/doctors', ...options });
+
+/**
+ * Read the portrait of a doctor listed in the public directory
+ */
+export const getPublicDoctorPortrait = <ThrowOnError extends boolean = false>(options: Options<GetPublicDoctorPortraitData, ThrowOnError>): RequestResult<GetPublicDoctorPortraitResponses, GetPublicDoctorPortraitErrors, ThrowOnError> => (options.client ?? client).get<GetPublicDoctorPortraitResponses, GetPublicDoctorPortraitErrors, ThrowOnError>({ url: '/api/v1/public/doctors/{doctorId}/portrait', ...options });
 
 /**
  * List branches where the actor may manage patient administrative records
@@ -811,7 +816,7 @@ export const cancelMyAppointment = <ThrowOnError extends boolean = false>(option
 });
 
 /**
- * List a branch appointment day for operational staff
+ * List branch appointments for up to 31 days, optionally only overdue confirmed appointments
  */
 export const listAdminAppointments = <ThrowOnError extends boolean = false>(options: Options<ListAdminAppointmentsData, ThrowOnError>): RequestResult<ListAdminAppointmentsResponses, ListAdminAppointmentsErrors, ThrowOnError> => (options.client ?? client).get<ListAdminAppointmentsResponses, ListAdminAppointmentsErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -1151,7 +1156,7 @@ export const listReceptionArrivals = <ThrowOnError extends boolean = false>(opti
 });
 
 /**
- * Issue a physical arrival number after checking identity at reception
+ * Issue an arrival number for a walk-in or an existing appointment
  */
 export const issueReceptionArrival = <ThrowOnError extends boolean = false>(options: Options<IssueReceptionArrivalData, ThrowOnError>): RequestResult<IssueReceptionArrivalResponses, IssueReceptionArrivalErrors, ThrowOnError> => (options.client ?? client).post<IssueReceptionArrivalResponses, IssueReceptionArrivalErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -1362,6 +1367,15 @@ export const cancelEncounter = <ThrowOnError extends boolean = false>(options: O
 });
 
 /**
+ * Read active nursing encounters or technician orders at the assigned branch
+ */
+export const getClinicalCareWorkspace = <ThrowOnError extends boolean = false>(options?: Options<GetClinicalCareWorkspaceData, ThrowOnError>): RequestResult<GetClinicalCareWorkspaceResponses, GetClinicalCareWorkspaceErrors, ThrowOnError> => (options?.client ?? client).get<GetClinicalCareWorkspaceResponses, GetClinicalCareWorkspaceErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/clinical/care-workspace',
+    ...options
+});
+
+/**
  * List active branches assigned to the signed-in doctor
  */
 export const listClinicalBranches = <ThrowOnError extends boolean = false>(options?: Options<ListClinicalBranchesData, ThrowOnError>): RequestResult<ListClinicalBranchesResponses, ListClinicalBranchesErrors, ThrowOnError> => (options?.client ?? client).get<ListClinicalBranchesResponses, ListClinicalBranchesErrors, ThrowOnError>({
@@ -1463,6 +1477,32 @@ export const addClinicalDiagnosis = <ThrowOnError extends boolean = false>(optio
 });
 
 /**
+ * Correct a diagnosis before completion with an audited reason
+ */
+export const updateClinicalDiagnosis = <ThrowOnError extends boolean = false>(options: Options<UpdateClinicalDiagnosisData, ThrowOnError>): RequestResult<UpdateClinicalDiagnosisResponses, UpdateClinicalDiagnosisErrors, ThrowOnError> => (options.client ?? client).patch<UpdateClinicalDiagnosisResponses, UpdateClinicalDiagnosisErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/encounters/{encounterId}/diagnoses/{diagnosisId}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Cancel one service order that has no result, with an audited reason
+ */
+export const cancelClinicalServiceOrder = <ThrowOnError extends boolean = false>(options: Options<CancelClinicalServiceOrderData, ThrowOnError>): RequestResult<CancelClinicalServiceOrderResponses, CancelClinicalServiceOrderErrors, ThrowOnError> => (options.client ?? client).post<CancelClinicalServiceOrderResponses, CancelClinicalServiceOrderErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/encounters/{encounterId}/services/{serviceId}/cancel',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
  * Order an available branch service at its current branch price
  */
 export const orderClinicalService = <ThrowOnError extends boolean = false>(options: Options<OrderClinicalServiceData, ThrowOnError>): RequestResult<OrderClinicalServiceResponses, OrderClinicalServiceErrors, ThrowOnError> => (options.client ?? client).post<OrderClinicalServiceResponses, OrderClinicalServiceErrors, ThrowOnError>({
@@ -1481,6 +1521,21 @@ export const orderClinicalService = <ThrowOnError extends boolean = false>(optio
 export const finalizeClinicalServiceResult = <ThrowOnError extends boolean = false>(options: Options<FinalizeClinicalServiceResultData, ThrowOnError>): RequestResult<FinalizeClinicalServiceResultResponses, FinalizeClinicalServiceResultErrors, ThrowOnError> => (options.client ?? client).post<FinalizeClinicalServiceResultResponses, FinalizeClinicalServiceResultErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/v1/clinical/services/{serviceId}/results/finalize',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Append an AMENDED result version with a reason while the encounter is still in progress
+ *
+ * The attending doctor may correct any result of the encounter. A technician may correct only a result they entered. Earlier versions stay unchanged.
+ */
+export const correctClinicalServiceResult = <ThrowOnError extends boolean = false>(options: Options<CorrectClinicalServiceResultData, ThrowOnError>): RequestResult<CorrectClinicalServiceResultResponses, CorrectClinicalServiceResultErrors, ThrowOnError> => (options.client ?? client).post<CorrectClinicalServiceResultResponses, CorrectClinicalServiceResultErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/clinical/services/{serviceId}/results/correct',
     ...options,
     headers: {
         'Content-Type': 'application/json',
@@ -1661,6 +1716,28 @@ export const addPrescriptionMedicine = <ThrowOnError extends boolean = false>(op
 });
 
 /**
+ * Remove an item from a DRAFT prescription
+ */
+export const removePrescriptionMedicine = <ThrowOnError extends boolean = false>(options: Options<RemovePrescriptionMedicineData, ThrowOnError>): RequestResult<RemovePrescriptionMedicineResponses, RemovePrescriptionMedicineErrors, ThrowOnError> => (options.client ?? client).delete<RemovePrescriptionMedicineResponses, RemovePrescriptionMedicineErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/prescriptions/{prescriptionId}/items/{itemId}',
+    ...options
+});
+
+/**
+ * Replace the content of a DRAFT prescription item; allergies are checked again
+ */
+export const updatePrescriptionMedicine = <ThrowOnError extends boolean = false>(options: Options<UpdatePrescriptionMedicineData, ThrowOnError>): RequestResult<UpdatePrescriptionMedicineResponses, UpdatePrescriptionMedicineErrors, ThrowOnError> => (options.client ?? client).patch<UpdatePrescriptionMedicineResponses, UpdatePrescriptionMedicineErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/prescriptions/{prescriptionId}/items/{itemId}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
  * Issue and lock a nonempty draft prescription
  */
 export const issuePharmacyPrescription = <ThrowOnError extends boolean = false>(options: Options<IssuePharmacyPrescriptionData, ThrowOnError>): RequestResult<IssuePharmacyPrescriptionResponses, IssuePharmacyPrescriptionErrors, ThrowOnError> => (options.client ?? client).post<IssuePharmacyPrescriptionResponses, IssuePharmacyPrescriptionErrors, ThrowOnError>({
@@ -1693,6 +1770,17 @@ export const openPharmacyDispensation = <ThrowOnError extends boolean = false>(o
         'Content-Type': 'application/json',
         ...options.headers
     }
+});
+
+/**
+ * List in-stock batches for a prescription item at its dispensing counter
+ *
+ * Requires PHARMACY_DISPENSE in the session branch. Batches are ordered by expiry date, and the dispense command rechecks stock and FEFO before writing.
+ */
+export const listDispensingBatches = <ThrowOnError extends boolean = false>(options: Options<ListDispensingBatchesData, ThrowOnError>): RequestResult<ListDispensingBatchesResponses, ListDispensingBatchesErrors, ThrowOnError> => (options.client ?? client).get<ListDispensingBatchesResponses, ListDispensingBatchesErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/dispensations/{dispensationId}/items/{prescriptionItemId}/batches',
+    ...options
 });
 
 /**
@@ -1744,12 +1832,69 @@ export const reversePharmacyDispensationItem = <ThrowOnError extends boolean = f
 });
 
 /**
+ * Take back part or all of a handed-over medicine line into quarantine
+ */
+export const returnHandedOverMedicine = <ThrowOnError extends boolean = false>(options: Options<ReturnHandedOverMedicineData, ThrowOnError>): RequestResult<ReturnHandedOverMedicineResponses, ReturnHandedOverMedicineErrors, ThrowOnError> => (options.client ?? client).post<ReturnHandedOverMedicineResponses, ReturnHandedOverMedicineErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/pharmacy/dispensation-items/{itemId}/returns',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
  * List branches where the actor has billing or payment permission
  */
 export const listBillingBranches = <ThrowOnError extends boolean = false>(options?: Options<ListBillingBranchesData, ThrowOnError>): RequestResult<ListBillingBranchesResponses, ListBillingBranchesErrors, ThrowOnError> => (options?.client ?? client).get<ListBillingBranchesResponses, ListBillingBranchesErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/v1/billing/branches',
     ...options
+});
+
+/**
+ * List prepaid orders cancelled by the doctor that await a refund or were refunded in the last day
+ */
+export const listServiceRefunds = <ThrowOnError extends boolean = false>(options: Options<ListServiceRefundsData, ThrowOnError>): RequestResult<ListServiceRefundsResponses, ListServiceRefundsErrors, ThrowOnError> => (options.client ?? client).get<ListServiceRefundsResponses, ListServiceRefundsErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/billing/service-refunds',
+    ...options
+});
+
+/**
+ * Refund the full remaining prepayment of a cancelled service order
+ */
+export const refundServicePrepayment = <ThrowOnError extends boolean = false>(options: Options<RefundServicePrepaymentData, ThrowOnError>): RequestResult<RefundServicePrepaymentResponses, RefundServicePrepaymentErrors, ThrowOnError> => (options.client ?? client).post<RefundServicePrepaymentResponses, RefundServicePrepaymentErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/billing/service-refunds/{serviceId}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * List money still owed to patients who returned medicine after handover
+ */
+export const listMedicineReturnRefunds = <ThrowOnError extends boolean = false>(options: Options<ListMedicineReturnRefundsData, ThrowOnError>): RequestResult<ListMedicineReturnRefundsResponses, ListMedicineReturnRefundsErrors, ThrowOnError> => (options.client ?? client).get<ListMedicineReturnRefundsResponses, ListMedicineReturnRefundsErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/billing/medicine-return-refunds',
+    ...options
+});
+
+/**
+ * Refund the listed amount for returned medicine from its original payment
+ */
+export const refundMedicineReturn = <ThrowOnError extends boolean = false>(options: Options<RefundMedicineReturnData, ThrowOnError>): RequestResult<RefundMedicineReturnResponses, RefundMedicineReturnErrors, ThrowOnError> => (options.client ?? client).post<RefundMedicineReturnResponses, RefundMedicineReturnErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/billing/medicine-return-refunds/{dispensationId}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
 });
 
 /**
@@ -1904,4 +2049,65 @@ export const getInventoryReport = <ThrowOnError extends boolean = false>(options
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/v1/reports/inventory',
     ...options
+});
+
+/**
+ * Set the default performing room for a branch service
+ */
+export const setCatalogServiceDefaultRoom = <ThrowOnError extends boolean = false>(options: Options<SetCatalogServiceDefaultRoomData, ThrowOnError>): RequestResult<SetCatalogServiceDefaultRoomResponses, SetCatalogServiceDefaultRoomErrors, ThrowOnError> => (options.client ?? client).put<SetCatalogServiceDefaultRoomResponses, SetCatalogServiceDefaultRoomErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/admin/catalog/services/{serviceId}/default-room',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * List medicine preparation, reception payments and handover status
+ */
+export const listMedicinePaymentOrders = <ThrowOnError extends boolean = false>(options: Options<ListMedicinePaymentOrdersData, ThrowOnError>): RequestResult<ListMedicinePaymentOrdersResponses, ListMedicinePaymentOrdersErrors, ThrowOnError> => (options.client ?? client).get<ListMedicinePaymentOrdersResponses, ListMedicinePaymentOrdersErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/reception/medicine-payments',
+    ...options
+});
+
+/**
+ * Collect the prepared medicine amount at reception
+ */
+export const recordMedicinePayment = <ThrowOnError extends boolean = false>(options: Options<RecordMedicinePaymentData, ThrowOnError>): RequestResult<RecordMedicinePaymentResponses, RecordMedicinePaymentErrors, ThrowOnError> => (options.client ?? client).post<RecordMedicinePaymentResponses, RecordMedicinePaymentErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/reception/medicine-payments/{dispensationId}/pay',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Refund medicine prepayment before handover and invoice allocation
+ */
+export const refundMedicinePrepayment = <ThrowOnError extends boolean = false>(options: Options<RefundMedicinePrepaymentData, ThrowOnError>): RequestResult<RefundMedicinePrepaymentResponses, RefundMedicinePrepaymentErrors, ThrowOnError> => (options.client ?? client).post<RefundMedicinePrepaymentResponses, RefundMedicinePrepaymentErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/reception/medicine-payments/{dispensationId}/refund',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Hand over paid medicines after checking the stamped receipt
+ */
+export const handoverPreparedMedicine = <ThrowOnError extends boolean = false>(options: Options<HandoverPreparedMedicineData, ThrowOnError>): RequestResult<HandoverPreparedMedicineResponses, HandoverPreparedMedicineErrors, ThrowOnError> => (options.client ?? client).post<HandoverPreparedMedicineResponses, HandoverPreparedMedicineErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/dispensations/{dispensationId}/handover',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
 });

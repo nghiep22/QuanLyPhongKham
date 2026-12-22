@@ -109,6 +109,8 @@ BEGIN TRY
     SELECT @doctor_public_id=public_id FROM dbo.doctors WHERE doctor_id=@doctor_id;
     EXEC dbo.sp_assign_doctor_service @actor_user_id=@admin_id,@branch_id=@branch_id,
       @doctor_id=@doctor_id,@service_id=@service_id,@custom_duration_min=5;
+    INSERT dbo.room_service_assignments(room_id,service_id) VALUES(@room_id,@service_id);
+    INSERT dbo.room_doctor_coverage(room_id,doctor_id) VALUES(@room_id,@doctor_id);
     DECLARE @schedule_id bigint,@schedule_public_id uniqueidentifier;
     EXEC dbo.sp_create_doctor_working_schedule @actor_user_id=@admin_id,@doctor_id=@doctor_id,
       @branch_id=@branch_id,@room_id=@room_id,@weekday_iso=@weekday,@local_start_time='00:00',
@@ -251,8 +253,8 @@ BEGIN TRY
     IF EXISTS(SELECT 1 FROM dbo.encounters WHERE public_id IN(@walk1_encounter,@walk2_encounter) AND appointment_id IS NOT NULL)
       THROW 55807,N'Walk-in đã tạo lịch hẹn giả.',1;
     IF (SELECT COUNT(*) FROM dbo.appointment_slots s JOIN dbo.encounters e ON e.encounter_id=s.walk_in_encounter_id
-        WHERE e.public_id IN(@walk1_encounter,@walk2_encounter))<>2
-      THROW 55831,N'Hai lượt walk-in chưa giữ hai slot riêng.',1;
+        WHERE e.public_id IN(@walk1_encounter,@walk2_encounter))<>0
+      THROW 55831,N'Khách trực tiếp không được chiếm slot lịch hẹn.',1;
     EXEC dbo.sp_clinic_get_reception @actor_user_id=@admin_id,@branch_public_id=@branch_public_id;
     IF (SELECT MIN(queue_number) FROM dbo.queue_tickets WHERE public_id IN(@ticket_public_id,@walk1_ticket,@walk2_ticket))
        >=(SELECT MAX(queue_number) FROM dbo.queue_tickets WHERE public_id IN(@ticket_public_id,@walk1_ticket,@walk2_ticket))
@@ -305,10 +307,10 @@ BEGIN TRY
       @service_public_id=@service_public_id,@priority_level=0,@idempotency_key=@walk3_key,
       @encounter_public_id=@walk3_encounter OUTPUT,@queue_ticket_public_id=@walk3_ticket OUTPUT,@display_number=@walk3_display OUTPUT;
     IF (SELECT COUNT(*) FROM dbo.appointment_slots s JOIN dbo.encounters e ON e.encounter_id=s.walk_in_encounter_id
-        WHERE e.public_id IN(@walk1_encounter,@walk2_encounter,@walk3_encounter))<>3
+        WHERE e.public_id IN(@walk1_encounter,@walk2_encounter,@walk3_encounter))<>0
       OR EXISTS(SELECT 1 FROM dbo.appointment_slots s JOIN dbo.appointments a ON a.slot_id=s.slot_id
                 WHERE s.walk_in_encounter_id IS NOT NULL AND a.occupies_slot=1)
-      THROW 55832,N'Walk-in không giữ đủ công suất hoặc chồng lịch hẹn.',1;
+      THROW 55832,N'Khách trực tiếp vẫn làm thay đổi công suất slot lịch hẹn.',1;
     EXEC dbo.sp_clinic_call_next_queue_ticket @actor_user_id=@admin_id,
       @branch_public_id=@branch_public_id,@queue_type='GENERAL',
       @queue_ticket_public_id=@called_ticket OUTPUT,@encounter_public_id=@called_encounter OUTPUT,@display_number=@called_display OUTPUT;

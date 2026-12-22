@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AuthenticatedUser } from '@clinic/generated-api-types'
-import { canOpenAdminPath, getAdminAccess, hasStaffRole } from './admin-access'
+import { canOpenAdminPath, getAdminAccess, getAdminLoginDestination, hasStaffRole } from './admin-access'
 
 function user(permissions: string[] = [], roleCodes: string[] = []): AuthenticatedUser {
   return {
@@ -41,6 +41,14 @@ describe('getAdminAccess', () => {
     expect(getAdminAccess(doctor).canUseClinical).toBe(true)
   })
 
+  it('opens role-specific clinical work only with the clinical permission', () => {
+    for (const role of ['NURSE', 'LAB_TECH']) {
+      expect(getAdminAccess(user(['ENCOUNTERS_CLINICAL'], [role])).canUseClinical).toBe(true)
+      expect(getAdminAccess(user([], [role])).canUseClinical).toBe(false)
+    }
+    expect(getAdminAccess(user(['ENCOUNTERS_CLINICAL'], ['RECEPTIONIST'])).canUseClinical).toBe(false)
+  })
+
   it('enables a module when any accepted permission is present', () => {
     const access = getAdminAccess(user(['ENCOUNTERS_CREATE', 'PAYMENT_COLLECT']))
 
@@ -64,6 +72,7 @@ describe('getAdminAccess', () => {
     expect(getAdminAccess(doctor).canManageAppointments).toBe(true)
     expect(getAdminAccess(doctor).canManageReception).toBe(false)
     expect(canOpenAdminPath(doctor, '/reception')).toBe(false)
+    expect(canOpenAdminPath(doctor, '/reception/issue')).toBe(false)
     expect(canOpenAdminPath(doctor, '/clinical')).toBe(true)
   })
 
@@ -88,6 +97,8 @@ describe('canOpenAdminPath', () => {
   it('does not show modules outside the signed-in staff member’s permissions', () => {
     const receptionist = user(['QUEUE_MANAGE'], ['RECEPTIONIST'])
     expect(canOpenAdminPath(receptionist, '/reception')).toBe(true)
+    expect(canOpenAdminPath(receptionist, '/reception/issue')).toBe(true)
+    expect(canOpenAdminPath(user(['ENCOUNTERS_CREATE'], ['RECEPTIONIST']), '/reception/issue')).toBe(false)
     expect(canOpenAdminPath(receptionist, '/reports')).toBe(false)
     expect(canOpenAdminPath(receptionist, '/audit')).toBe(false)
     expect(canOpenAdminPath(receptionist, '/delivery')).toBe(false)
@@ -109,5 +120,37 @@ describe('canOpenAdminPath', () => {
 
   it('does not expose the staff workspace to patient-only accounts', () => {
     expect(canOpenAdminPath(user([], ['PATIENT']), '/dashboard')).toBe(false)
+  })
+
+  it('applies the same permissions to case and trailing-slash variants', () => {
+    const receptionist = user(['QUEUE_MANAGE'], ['RECEPTIONIST'])
+
+    expect(canOpenAdminPath(receptionist, '/Reception/')).toBe(true)
+    expect(canOpenAdminPath(receptionist, '/Clinical/')).toBe(false)
+    expect(canOpenAdminPath(receptionist, '/change-password')).toBe(true)
+  })
+})
+
+describe('getAdminLoginDestination', () => {
+  const receptionist = user(['QUEUE_MANAGE'], ['RECEPTIONIST'])
+  const doctor = user(['QUEUE_MANAGE', 'ENCOUNTERS_CLINICAL'], ['DOCTOR'])
+  doctor.roles[0]!.branchId = '1'
+
+  it('uses the new staff member’s permissions when switching roles', () => {
+    expect(getAdminLoginDestination(doctor, '/Reception/?branchId=main')).toBe('/dashboard')
+    expect(getAdminLoginDestination(receptionist, '/clinical?branchId=main')).toBe('/dashboard')
+  })
+
+  it('keeps query parameters and fragments on permitted links', () => {
+    const requestedPath = '/reception?branchId=main&appointmentId=123#main-content'
+
+    expect(getAdminLoginDestination(receptionist, requestedPath)).toBe(requestedPath)
+  })
+
+  it.each([
+    undefined, { pathname: '/reception' }, '/login', '/unknown', '//example.test/reception',
+    'https://example.test/reception', '/reception/../clinical', '/\\example.test/reception',
+  ])('opens the dashboard for invalid return paths (%j)', (requestedPath) => {
+    expect(getAdminLoginDestination(receptionist, requestedPath)).toBe('/dashboard')
   })
 })

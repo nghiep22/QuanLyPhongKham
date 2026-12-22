@@ -273,6 +273,14 @@ describe('reception and queue vertical slice', () => {
     expect(repository.cancelled).toEqual({ encounterId, reason: 'Bệnh nhân xin dừng lượt khám.' });
   });
 
+  it('asks to retry when pharmacy or cashier holds the encounter', async () => {
+    repository.cancelError = 53282;
+    const response = await request(app(repository)).post(`/api/v1/encounters/${workspace.queue[0]!.encounterPublicId}/cancel`)
+      .set(auth).send({ reason: 'Bệnh nhân xin dừng lượt khám.' });
+    expect(response.status).toBe(409);
+    expect(response.body.error.code).toBe('ENCOUNTER_BUSY');
+  });
+
   it('validates cancellation and reports downstream safety blockers', async () => {
     const encounterId = workspace.queue[0]!.encounterPublicId;
     const invalid = await request(app(repository)).post(`/api/v1/encounters/${encounterId}/cancel`).set(auth)

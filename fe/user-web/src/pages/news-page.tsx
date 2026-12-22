@@ -1,4 +1,5 @@
 import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { Icon } from '../ui-icon'
 import { normalize } from './catalog'
 import { healthVideos, newsArticles, type HealthVideo, type NewsArticle, type NewsCategory } from './news-data'
 import './news.css'
@@ -12,7 +13,7 @@ function NewsCard({ article }: { article: NewsArticle }) {
     </Link>
     <div className="news-card-body"><div className="news-meta"><span>{article.category}</span><span>·</span><span>{article.readMinutes} phút đọc</span></div>
       <h2><Link to={`/news/${article.slug}`}>{article.title}</Link></h2><p>{article.excerpt}</p>
-      <Link to={`/news/${article.slug}`} className="news-read-link">Đọc bài viết <span aria-hidden="true">↗</span></Link></div>
+      <Link to={`/news/${article.slug}`} className="news-read-link">Đọc bài viết</Link></div>
   </article>
 }
 
@@ -27,7 +28,7 @@ function HealthVideoCard({ video }: { video: HealthVideo }) {
       allowFullScreen /></div>
     <div className="news-video-body"><span className="news-video-publisher">{video.publisher}</span>
       <h3>{video.title}</h3><p>{video.description}</p>
-      <a href={watchUrl} target="_blank" rel="noopener noreferrer">Xem trên YouTube <span aria-hidden="true">↗</span></a></div>
+      <a href={watchUrl} target="_blank" rel="noopener noreferrer">Xem trên YouTube</a></div>
   </article>
 }
 
@@ -49,28 +50,28 @@ export function NewsPage() {
 
   return <main className="news-page">
     <section className="news-hero"><div className="container news-hero-inner"><div>
-      <span className="eyebrow light">GÓC THÔNG TIN AN TÂM</span>
+      <span className="eyebrow">GÓC THÔNG TIN AN TÂM</span>
       <h1>Tin tức & <em>cẩm nang</em></h1>
       <p>Hướng dẫn sử dụng cổng bệnh nhân cùng những video sức khỏe từ các nguồn y tế đáng tin cậy.</p>
-      <Link to={`/news/${newsArticles[0].slug}`} className="button button-white">Bắt đầu với hướng dẫn đặt lịch <span aria-hidden="true">↗</span></Link>
+      <Link to={`/news/${newsArticles[0].slug}`} className="button button-white">Bắt đầu với hướng dẫn đặt lịch</Link>
     </div><div className="news-hero-visual"><img src="/images/clinic-consultation.webp" alt="Bác sĩ trao đổi với bệnh nhân trong phòng khám" /></div></div></section>
 
     <section className="container news-content" aria-labelledby="news-list-title">
-      <div className="news-section-head"><div><span className="eyebrow">DÀNH CHO BẠN</span><h2 id="news-list-title">Khám phá bài viết</h2><p>Chọn chủ đề bạn quan tâm hoặc tìm nhanh theo từ khóa.</p></div>
-        <label className="news-search"><span className="sr-only">Tìm bài viết</span><span aria-hidden="true">⌕</span><input type="search" placeholder="Tìm bài viết…" value={query} onChange={(event) => update('q', event.target.value)} /></label></div>
+      <div className="news-section-head"><div><h2 className="clinic-section-title" id="news-list-title">Khám phá bài viết</h2><p>Chọn chủ đề bạn quan tâm hoặc tìm nhanh theo từ khóa.</p></div>
+        <label className="news-search"><span className="sr-only">Tìm bài viết</span><Icon name="search" size={20} /><input type="search" placeholder="Tìm bài viết…" value={query} onChange={(event) => update('q', event.target.value)} /></label></div>
       <div className="news-categories" role="group" aria-label="Lọc theo chủ đề">{categories.map((category) => <button type="button" key={category}
         className={selectedCategory === category ? 'active' : ''} aria-pressed={selectedCategory === category}
         onClick={() => update('category', category)}>{category}</button>)}</div>
       <p className="news-result-count">{visible.length} bài viết{selectedCategory !== 'Tất cả' ? ` trong ${selectedCategory.toLowerCase()}` : ''}</p>
       {visible.length ? <div className="news-grid">{visible.map((article) => <NewsCard key={article.slug} article={article} />)}</div>
-        : <div className="news-empty"><span aria-hidden="true">⌕</span><h2>Chưa tìm thấy bài viết</h2><p>Thử từ khóa khác hoặc xem lại tất cả chủ đề.</p><button type="button" className="button" onClick={() => setParams({})}>Xem tất cả bài viết</button></div>}
+        : <div className="news-empty"><span aria-hidden="true"><Icon name="search" size={34} /></span><h2>Chưa tìm thấy bài viết</h2><p>Thử từ khóa khác hoặc xem lại tất cả chủ đề.</p><button type="button" className="button" onClick={() => setParams({})}>Xem tất cả bài viết</button></div>}
     </section>
     <section className="container news-video-section" aria-labelledby="news-video-title">
-      <div className="news-video-heading"><span className="eyebrow">XEM & TÌM HIỂU</span><h2 id="news-video-title">Video sức khỏe</h2>
+      <div className="news-video-heading"><h2 className="clinic-section-title" id="news-video-title">Video sức khỏe</h2>
         <p>Hướng dẫn và kiến thức sức khỏe từ Bộ Y tế và Báo Sức khỏe & Đời sống.</p></div>
       <div className="news-video-grid">{healthVideos.map((video) => <HealthVideoCard key={video.youtubeId} video={video} />)}</div>
     </section>
-    <section className="container news-bottom-banner"><div><span className="eyebrow light">CẦN XEM DỊCH VỤ?</span><h2>Chọn bước tiếp theo cho bạn</h2><p>Khám phá bác sĩ, dịch vụ và chi nhánh trước khi đặt lịch.</p></div><Link to="/explore" className="button button-white">Khám phá phòng khám ↗</Link></section>
+    <section className="container news-bottom-banner"><div><h2>Chọn bước tiếp theo cho bạn</h2><p>Khám phá bác sĩ, dịch vụ và chi nhánh trước khi đặt lịch.</p></div><Link to="/explore" className="button button-white">Khám phá phòng khám</Link></section>
   </main>
 }
 
@@ -89,10 +90,10 @@ export function NewsArticlePage() {
     <div className="news-article-layout"><article className="news-article-body"><p className="article-opening">{article.excerpt}</p>
       {article.sections.map((section, index) => <section key={section.title}><span className="article-section-number">{String(index + 1).padStart(2, '0')}</span><h2>{section.title}</h2><p>{section.text}</p>
         {section.items && <ul>{section.items.map((item) => <li key={item}>{item}</li>)}</ul>}</section>)}
-      <div className="news-article-action"><div><strong>Sẵn sàng tiếp tục?</strong><p>Đi đến chức năng liên quan ngay trên cổng bệnh nhân.</p></div><Link className="button" to={article.action.to}>{article.action.label} ↗</Link></div>
-      <Link to="/news" className="news-back-link">← Quay lại tất cả bài viết</Link>
+      <div className="news-article-action"><div><strong>Sẵn sàng tiếp tục?</strong><p>Đi đến chức năng liên quan ngay trên cổng bệnh nhân.</p></div><Link className="button" to={article.action.to}>{article.action.label}</Link></div>
+      <Link to="/news" className="news-back-link"><Icon name="arrow" size={17} className="clinic-icon-back" />Quay lại tất cả bài viết</Link>
     </article><aside className="news-related" aria-labelledby="related-title"><span className="eyebrow">ĐỌC TIẾP</span><h2 id="related-title">Bài viết khác</h2>
-      {related.map((item) => <Link key={item.slug} to={`/news/${item.slug}`} className="news-related-item"><span className={`news-related-symbol news-art-${item.tone}`} aria-hidden="true">{item.symbol}</span><span><small>{item.category} · {item.readMinutes} phút</small><strong>{item.title}</strong></span><span aria-hidden="true">↗</span></Link>)}
+      {related.map((item) => <Link key={item.slug} to={`/news/${item.slug}`} className="news-related-item"><span className={`news-related-symbol news-art-${item.tone}`} aria-hidden="true"><Icon name="news" size={21} /></span><span><small>{item.category} · {item.readMinutes} phút</small><strong>{item.title}</strong></span><span aria-hidden="true"><Icon name="arrow" size={17} /></span></Link>)}
     </aside></div>
   </div></main>
 }

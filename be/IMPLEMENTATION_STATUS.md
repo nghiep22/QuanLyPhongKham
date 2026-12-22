@@ -556,6 +556,57 @@ Phạm vi đã hoàn thành:
   audit/outbox, gọi tiếp theo và hủy đồng bộ; OpenAPI, Clinic API test,
   typecheck/lint đạt. Còn kiểm thử trực tiếp trên giao diện với dữ liệu thử.
 
+## Cập nhật 2026-11-27 — khôi phục giao dịch tiếp nhận và thu trước
+
+- Quầy đăng ký và thu tiền chỉ định lưu khóa retry trong sessionStorage theo
+  người dùng và số tiếp nhận/chỉ định; chỉ lưu dấu SHA-256 của dữ liệu gửi, không
+  lưu thông tin bệnh nhân hay mã giao dịch ngân hàng trong bản ghi retry.
+- Chặn gửi đồng thời trong cùng thao tác; khóa nhập liệu khi gửi, yêu cầu xác
+  nhận lại sau khi đổi bệnh nhân/phương thức/mã thanh toán. Khi mất phản hồi,
+  người thu có thể tải trạng thái mới để đối chiếu trước khi nhập lại giao dịch.
+- Lỗi tải/in phiếu sau khi đăng ký thành công không bị báo thành lỗi thu tiền.
+  Chỉ định không tồn tại trả HTTP 404 thay cho lỗi hệ thống.
+- Migration `20261127_service_prepayment_retry.sql` xóa OUTPUT cũ trước khi xử
+  lý; khóa ledger theo idempotency key, kiểm tra cùng chỉ định/người thu/thông
+  tin thanh toán và giữ nguyên khoản thu khi retry sau khi hoàn tất kết quả.
+- Kiểm chứng SQL trên database thử riêng: bảy ca retry, luồng đăng ký, đối trừ
+  hóa đơn và chặn hoàn tất dịch vụ chưa thu tiền. Regression tái hiện lỗi OUTPUT
+  ở thủ tục cũ và đạt sau khi sửa; không chạy fixture trên dữ liệu đang dùng.
+
+## Rà giao diện và luồng lễ tân — 2026-11-27
+
+- Màn tiếp nhận chia ba mục công việc: đăng ký khám, thu tiền chỉ định và hàng
+  chờ khám. Nút gọi đến quầy và nút gọi vào phòng khám nằm đúng mục; đổi mục giữ
+  nội dung đang nhập, đổi chi nhánh/quầy khi có hồ sơ nháp yêu cầu xác nhận.
+- Khi gửi đăng ký/thu chỉ định, khóa đổi quầy, chi nhánh và các mục công việc;
+  không cho chuyển lượt vắng trong khi hồ sơ đang được gửi.
+- Quầy lịch hẹn bao gồm web, điện thoại và tại quầy; loại lịch đã có số khỏi bộ
+  chọn phát mới và hiển thị dịch vụ/bác sĩ/phòng/giờ trước khi phát số.
+- Tạo hồ sơ không bắt buộc số định danh nếu chưa ghi nhận bốn số cuối; nếu đã
+  có thì phải khớp. Kiểm tra ngày sinh theo ngày nghiệp vụ; giới tính mặc định
+  chưa khai báo. Tóm tắt hồ sơ được chọn và yêu cầu xác minh trước khi thu tiền.
+- Giá 0 hoàn tất đăng ký không cần xác nhận nhận tiền; thiếu giá chặn tiếp nhận.
+  Lỗi tải phiếu sau phát số thành công hướng dẫn in lại thay vì báo lỗi phát số.
+- Kiểm chứng: 58 test Admin Web, typecheck, lint và production build đạt. Đã
+  kiểm tra ba mục, hai quầy và giữ nội dung nhập trên trình duyệt bằng tài khoản
+  lễ tân; không thực hiện giao dịch thu/hoàn tiền qua giao diện trong lần rà này.
+
+## Tiếp nhận theo phòng — cập nhật 2026-11-27
+
+- Đã thêm quan hệ dịch vụ–phòng, bác sĩ phụ trách phòng và trạng thái nhận bệnh;
+  khách trực tiếp không còn chiếm hoặc yêu cầu slot của module lịch hẹn.
+- Seed development thêm 7 nhóm, 22 dịch vụ và 21 phòng/khu vực, gồm X-quang hàm/
+  đầu gối/ngực, siêu âm, xét nghiệm, khám chuyên khoa, nội soi và thủ thuật.
+  Giá và nhân sự đi kèm là dữ liệu minh họa, giữ nguyên danh mục/lịch sử cũ.
+- Quầy đăng ký có nút tìm tên/mã/nhóm dịch vụ, tìm không dấu, lọc nhóm và tự hiện
+  phòng/bác sĩ/số lượt chờ. SQL xác nhận phòng khi ghi giao dịch và giữ replay
+  idempotent khi phân công phòng thay đổi.
+- Đã áp dụng migration và seed vào database development. Regression SQL trên
+  database riêng gồm tiếp nhận không có slot, phòng có người chờ, phòng sai loại
+  ánh xạ, phòng ngừng nhận và retry; các suite registration/reception/prepayment đạt.
+- Đã kiểm tra UI tài khoản lễ tân: tìm “dau goi” trả đúng một dịch vụ, chọn dịch
+  vụ hiện Phòng X-quang và giá 180.000 VND; không gửi giao dịch thu tiền qua UI.
+
 ## Chưa hoàn thành
 
 - Phase 0 baseline freeze tổng thể, checksum và các defect P0 ngoài phạm vi Auth.

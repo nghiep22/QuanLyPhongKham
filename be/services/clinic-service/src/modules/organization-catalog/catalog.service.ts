@@ -31,6 +31,7 @@ function mapDatabaseError(error: unknown): never {
   if ([53602, 53603, 53606, 53607].includes(number ?? 0)) {
     throw new HttpError(400, 'VALIDATION_ERROR', 'Dữ liệu danh mục không còn hợp lệ tại thời điểm xử lý.');
   }
+  if (number === 53630) throw new HttpError(422, 'SERVICE_DEFAULT_ROOM_INVALID', 'Phòng mặc định phải đúng chi nhánh, đang hoạt động và phù hợp loại dịch vụ.');
   if (number === 53612) {
     throw new HttpError(400, 'CATALOG_RESULT_SCHEMA_INVALID', 'Schema kết quả dịch vụ không hợp lệ.');
   }
@@ -162,6 +163,10 @@ export class CatalogService {
     return this.repository.listPublicDoctors(branchPublicId, specialtyPublicId, servicePublicId, query);
   }
 
+  publicDoctorPortrait(publicId: string) {
+    return this.repository.getPublicDoctorPortrait(publicId);
+  }
+
   private async assertPermission(actor: ClinicPrincipal, branchId: number | null) {
     if (!await this.repository.hasPermission(actor.userId, branchId)) {
       throw new HttpError(403, 'FORBIDDEN', 'Bạn không có quyền quản lý danh mục trong phạm vi này.');
@@ -258,6 +263,16 @@ export class CatalogService {
     } catch (error) {
       mapDatabaseError(error);
     }
+  }
+
+  async setDefaultRoom(actor: ClinicPrincipal, publicId: string, input: { branchPublicId: string; roomPublicId: string | null }, requestId: string) {
+    const branch = await this.branch(actor, input.branchPublicId);
+    const service = await this.repository.getService(publicId, branch.id);
+    if (!service) throw new HttpError(404, 'SERVICE_NOT_FOUND', 'Không tìm thấy dịch vụ.');
+    try {
+      await this.repository.setDefaultRoom(actor, branch.id, service.id, input.roomPublicId, requestId);
+      return serviceView(await this.repository.getService(publicId, branch.id))!;
+    } catch (error) { mapDatabaseError(error); }
   }
 
   async setBranchPrice(actor: ClinicPrincipal, publicId: string, input: SetBranchPriceInput, requestId: string) {

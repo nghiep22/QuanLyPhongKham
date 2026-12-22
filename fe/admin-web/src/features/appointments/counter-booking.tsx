@@ -6,6 +6,9 @@ import { Link } from 'react-router-dom'
 import { apiClient } from '../../shared/api/client'
 import { appointmentPrintDocument, openPrintDocument } from '../../shared/printing'
 import { workflowUrl } from '../../shared/workflow-url'
+import { useAuth } from '../auth/auth-context'
+import { BookingAttemptPanel } from './booking-attempt-panel'
+import { useBookingAttempt } from './booking-attempts'
 import { BookingPatientForm } from './booking-patient-form'
 
 const today = () => {
@@ -22,20 +25,13 @@ function message(error: unknown) {
   return error instanceof Error ? error.message : 'Không thể kết nối hệ thống.'
 }
 
-const key = () => {
-  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID()
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (character) => {
-    const random = Math.floor(Math.random() * 16)
-    return (character === 'x' ? random : (random % 4) + 8).toString(16)
-  })
-}
-
-export function CounterBooking({ branchId, initialDate, initialPatientId, startOpen, canReceive, onBooked }: {
+export function CounterBooking({ branchId, initialDate, initialPatientId, startOpen, canIssueReceptionNumber, onBooked }: {
   branchId: string; initialDate: string; initialPatientId: string; startOpen: boolean;
-  canReceive: boolean; onBooked: (date: string) => void
+  canIssueReceptionNumber: boolean; onBooked: (date: string) => void
 }) {
   const client = useQueryClient()
-  const [open, setOpen] = useState(startOpen || Boolean(initialPatientId))
+  const { user } = useAuth()
+  const [openChoice, setOpen] = useState(startOpen || Boolean(initialPatientId))
   const [patientQuery, setPatientQuery] = useState('')
   const [searchTerm, setSearchTerm] = useState('')
   const [patientChoice, setPatientChoice] = useState<PatientSummary | null | undefined>(undefined)
@@ -49,8 +45,14 @@ export function CounterBooking({ branchId, initialDate, initialPatientId, startO
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const [created, setCreated] = useState<Appointment | null>(null)
-  const retry = useRef<{ payload: string; key: string } | null>(null)
   const submitting = useRef(false)
+  const attempt = useBookingAttempt(`staff-${user?.publicId}-book-${branchId}`, branchId, (appointment) => {
+    // A pending request alone keeps the form open after a reload; keep its outcome visible too.
+    setOpen(true)
+    setCreated(appointment)
+    onBooked(appointment.serviceDateLocal)
+  })
+  const open = openChoice || Boolean(attempt.pending)
 
   useEffect(() => {
     const timer = window.setTimeout(() => setSearchTerm(patientQuery.trim()), 300)
@@ -87,7 +89,7 @@ export function CounterBooking({ branchId, initialDate, initialPatientId, startO
 
   const reset = () => {
     setPatientChoice(null); setPatientQuery(''); setSearchTerm(''); setServiceId(''); setDoctorId('')
-    setSlotId(''); setComplaint(''); setCreated(null); setError(null); retry.current = null
+    setSlotId(''); setComplaint(''); setCreated(null); setError(null)
     setStep(1); setNewPatient(false)
   }
   const book = async () => {
@@ -95,14 +97,11 @@ export function CounterBooking({ branchId, initialDate, initialPatientId, startO
     const body = { patientPublicId: patient.publicId, slotPublicId: selectedSlot.publicId,
       servicePublicId: selectedServiceId, bookingChannel: 'COUNTER' as const,
       ...(complaint.trim() ? { chiefComplaint: complaint.trim() } : {}) }
-    const payload = JSON.stringify(body)
-    if (!retry.current || retry.current.payload !== payload) retry.current = { payload, key: key() }
     submitting.current = true; setBusy(true); setError(null)
     try {
-      const response = await apiClient.appointmentAdmin.book(body, retry.current.key)
-      retry.current = null
-      setCreated(response.data)
-      onBooked(response.data.serviceDateLocal)
+      await attempt.submit({ request: { type: 'book', body },
+        summary: `Đặt lịch cho ${patient.fullName} · ${patient.code} · ${selectedSlot.serviceDateLocal} ${selectedSlot.startTimeLocal} · ${selectedSlot.doctor.name}`,
+        lookup: { serviceDate: selectedSlot.serviceDateLocal, query: patient.code } })
     } catch (cause) {
       setError(cause)
       if (cause instanceof ApiClientError && cause.status === 409) {
@@ -115,7 +114,7 @@ export function CounterBooking({ branchId, initialDate, initialPatientId, startO
   return <section className="panel counter-booking" id="counter-booking">
     <div className="detail-heading"><div><span className="eyebrow">LỄ TÂN</span><h2>Đặt lịch hẹn</h2>
       <p>Chọn bệnh nhân → chọn giờ → xác nhận lịch hẹn.</p></div>
-      <button type="button" className="secondary" disabled={busy} onClick={() => {
+      <button type="button" className="secondary" disabled={busy || Boolean(attempt.pending)} onClick={() => {
         if (!open && !patient && !created) changeDate(initialDate >= today() ? initialDate : today())
         setOpen((value) => !value)
       }}>
@@ -124,13 +123,14 @@ export function CounterBooking({ branchId, initialDate, initialPatientId, startO
       {created ? <div className="booking-success" role="status"><span className="eyebrow">ĐẶT LỊCH THÀNH CÔNG</span>
         <h3>{created.code} · {created.patient.fullName}</h3>
         <p>{created.serviceDateLocal} · {created.startTimeLocal}–{created.endTimeLocal} · {created.doctor.fullName}</p>
-        <p>Bệnh nhân nhận số thứ tự khi đến quầy tiếp nhận.</p>
+        <p>Bệnh nhân nhận số thứ tự tại quầy phát số khi đến khám.</p>
         <div className="action-row"><button type="button" onClick={() => openPrintDocument(appointmentPrintDocument(created))}>In phiếu hẹn</button>
           <button type="button" className="secondary" onClick={reset}>Đặt lịch cho người khác</button>
-          {canReceive && <Link className="secondary workflow-link" to={workflowUrl('/reception', {
+          {canIssueReceptionNumber && <Link className="secondary workflow-link" to={workflowUrl('/reception/issue', {
             branchId, appointmentId: created.publicId,
-          })}>Mở quầy tiếp nhận</Link>}</div>
-      </div> : <>
+          })}>Mở màn hình phát số</Link>}</div>
+      </div> : attempt.pending ? <BookingAttemptPanel attempt={attempt} message={message} error={error}
+        setError={(cause) => { setError(cause); setOpen(true) }} /> : <>
         <nav className="workflow-steps" aria-label="Các bước đặt lịch">
           {(['Bệnh nhân', 'Giờ khám', 'Xác nhận'] as const).map((label, index) => <button type="button" key={label}
             className={currentStep === index + 1 ? 'workflow-step-current' : 'secondary'}
@@ -169,7 +169,7 @@ export function CounterBooking({ branchId, initialDate, initialPatientId, startO
             onChange={(event) => { setServiceId(event.target.value); setDoctorId(''); setSlotId(''); setError(null) }}>
             <option value="">Chọn dịch vụ</option>
             {services.data?.data.map((item) => <option key={item.publicId} value={item.publicId}>
-              {item.name} · {Number(item.price.amount).toLocaleString('vi-VN')} ₫</option>)}</select></label>
+              {item.name} · {item.code} · {item.durationMinutes} phút · {Number(item.price.amount).toLocaleString('vi-VN')} ₫</option>)}</select></label>
             <label>Ngày khám<input type="date" min={today()} value={date} disabled={busy}
               onChange={(event) => changeDate(event.target.value)} /></label>
             <label>Bác sĩ<select value={doctorId} disabled={busy || !slots.length}

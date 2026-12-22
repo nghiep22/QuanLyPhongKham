@@ -41,7 +41,7 @@ export type QueueTicket = {
     phone: string | null;
   };
   doctor: { publicId: string; fullName: string };
-  room: { publicId: string; name: string } | null;
+  room: { publicId: string; name: string; location?: string | null } | null;
   initialService: {
     code: string;
     name: string;
@@ -58,7 +58,7 @@ export type CheckInCandidate = {
   patient: { publicId: string; code: string; fullName: string };
   doctor: { publicId: string; fullName: string };
   service: { publicId: string; name: string };
-  room: { publicId: string; name: string };
+  room: { publicId: string; name: string; location?: string | null };
   scheduledStartUtc: string;
   scheduledEndUtc: string;
   startTimeLocal: string;
@@ -72,6 +72,7 @@ export type ReceptionPatient = {
   dateOfBirth: string;
   gender: string;
   phone: string | null;
+  nationalIdLast4?: string | null;
 };
 
 export type ReceptionWorkspace = {
@@ -88,8 +89,11 @@ export type ReceptionWorkspace = {
   queue: QueueTicket[];
   appointments: CheckInCandidate[];
   doctors: Array<{ publicId: string; fullName: string }>;
-  rooms: Array<{ publicId: string; code: string; name: string }>;
-  services: Array<{ publicId: string; code: string; name: string; priceAmount: string; currencyCode: 'VND' }>;
+  rooms: Array<{ publicId: string; code: string; name: string; location?: string | null }>;
+  services: Array<{ publicId: string; code: string; name: string; priceAmount: string; currencyCode: 'VND';
+    serviceType?: string; categoryName?: string }>;
+  walkInRooms?: Array<{ doctorPublicId: string; doctorName: string; roomPublicId: string; roomName: string; roomLocation?: string | null;
+    servicePublicId: string; pendingCount: number }>;
   doctorServices: Array<{ doctorPublicId: string; servicePublicId: string }>;
   walkInSlots: Array<{ doctorPublicId: string; roomPublicId: string; servicePublicId: string;
     startsAtUtc: string; startTimeLocal: string }>;

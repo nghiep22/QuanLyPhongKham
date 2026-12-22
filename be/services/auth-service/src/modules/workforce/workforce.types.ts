@@ -22,6 +22,7 @@ export type RoleAssignmentView = {
 
 export type DoctorProfile = {
   publicId: string;
+  hasPortrait?: boolean;
   medicalLicenseNo: string;
   licenseIssuedDate: string | null;
   licenseExpiryDate: string | null;
@@ -90,6 +91,7 @@ export type UpdateStaffInput = Omit<CreateStaffInput,
   'branchPublicId' | 'username' | 'temporaryPassword' | 'employeeCode' | 'employeeType' | 'specialtyPublicId'> & {
     employmentStatus: EmploymentStatus;
     terminationDate?: string;
+    portraitBase64?: string | null;
   };
 
 export type StaffVersion = {

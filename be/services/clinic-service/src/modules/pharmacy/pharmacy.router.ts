@@ -2,16 +2,17 @@ import type { NextFunction, Request, Response } from 'express';
 import { Router } from 'express';
 import { z } from 'zod';
 import { HttpError } from '../../shared/http/errors.js';
+import { money, quantity } from '../../shared/http/decimal-amounts.js';
 import type { PrincipalAuthenticator } from '../identity/index.js';
 import { PharmacyService } from './pharmacy.service.js';
 
 // SQL Server public IDs include GUIDs whose version nibble is outside RFC 9562 UUID versions.
 const guid = z.guid();
 const uuid = z.uuid();
-const money = z.number().min(0).max(999_999_999_999).refine((value) => Number.isInteger(value * 100));
-const quantity = z.number().positive().max(999_999_999).refine((value) => Number.isInteger(value * 1000));
 const reason = z.string().trim().min(5).max(500);
 const branchQuery = z.object({ branchPublicId: guid }).strict();
+const workspaceQuery = branchQuery.extend({ query: z.string().trim().max(100).optional(),
+  encounterPublicId: guid.optional() }).strict();
 const medicine = z.object({ code: z.string().trim().min(1).max(30), genericName: z.string().trim().min(2).max(250),
   activeIngredient: z.string().trim().min(2).max(500), strength: z.string().trim().min(1).max(100),
   dosageForm: z.string().trim().min(1).max(100), route: z.string().trim().min(1).max(100),
@@ -31,6 +32,13 @@ const item = z.object({ medicinePublicId: guid, prescribedQuantity: quantity,
   timingInstruction: z.string().trim().max(200).nullable().optional(),
   usageInstruction: z.string().trim().min(1).max(1000), sortOrder: z.number().int().min(0).max(1000).optional(),
   allergyOverrideReason: z.string().trim().max(500).nullable().optional() }).strict();
+function ifMatch(request: Request): string {
+  const value = request.header('if-match');
+  if (!value) throw new HttpError(428, 'PRECONDITION_REQUIRED', 'Sửa hoặc xóa dòng thuốc cần If-Match.');
+  const match = /^"([A-Za-z0-9+/]{11}=)"$/.exec(value);
+  if (!match) throw new HttpError(400, 'INVALID_IF_MATCH', 'If-Match không đúng định dạng phiên bản.');
+  return match[1]!;
+}
 const stock = z.object({ locationPublicId: guid, batchPublicId: guid, quantity,
   reason: z.string().trim().max(500).nullable().optional() }).strict();
 const open = z.object({ locationPublicId: guid }).strict();
@@ -48,6 +56,8 @@ const reverse = z.object({ returnLocationPublicId: guid, disposition: z.enum(['S
         message: 'Xác nhận này chỉ dùng khi hoàn về kho bán.' });
     }
   });
+const medicineReturn = z.object({ quantity, returnLocationPublicId: guid,
+  reason: z.string().trim().min(10).max(500) }).strict();
 const reasonBody = z.object({ reason }).strict();
 
 function validate<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -76,8 +86,8 @@ export function createPharmacyRouter(auth: PrincipalAuthenticator, service: Phar
     success(res, await service.run(() => db.branches(current, res.locals.requestId)));
   }));
   router.get('/pharmacy/workspace', route(async (req, res) => {
-    const { branchPublicId } = validate(branchQuery, req.query); const current = await actor(req, auth);
-    success(res, await service.run(() => db.workspace(current, branchPublicId, res.locals.requestId)));
+    const { branchPublicId, ...filter } = validate(workspaceQuery, req.query); const current = await actor(req, auth);
+    success(res, await service.run(() => db.workspace(current, branchPublicId, filter, res.locals.requestId)));
   }));
   router.get('/pharmacy/reconciliation', route(async (req, res) => {
     const { branchPublicId } = validate(branchQuery, req.query); const current = await actor(req, auth);
@@ -114,6 +124,19 @@ export function createPharmacyRouter(auth: PrincipalAuthenticator, service: Phar
     await service.run(() => db.addItem(current, prescriptionId, input, res.locals.requestId));
     success(res, await service.run(() => db.get(current, prescriptionId, res.locals.requestId)), 201);
   }));
+  router.patch('/prescriptions/:prescriptionId/items/:itemId', route(async (req, res) => {
+    const input = validate(item, req.body); const itemId = validate(guid, req.params.itemId);
+    const prescriptionId = validate(guid, req.params.prescriptionId); const rowVersion = ifMatch(req);
+    const current = await actor(req, auth);
+    await service.run(() => db.updateItem(current, prescriptionId, itemId, input, rowVersion, res.locals.requestId));
+    success(res, await service.run(() => db.get(current, prescriptionId, res.locals.requestId)));
+  }));
+  router.delete('/prescriptions/:prescriptionId/items/:itemId', route(async (req, res) => {
+    const prescriptionId = validate(guid, req.params.prescriptionId); const itemId = validate(guid, req.params.itemId);
+    const rowVersion = ifMatch(req); const current = await actor(req, auth);
+    await service.run(() => db.removeItem(current, prescriptionId, itemId, rowVersion, res.locals.requestId));
+    success(res, await service.run(() => db.get(current, prescriptionId, res.locals.requestId)));
+  }));
   router.post('/prescriptions/:prescriptionId/issue', route(async (req, res) => {
     const current = await actor(req, auth); const id = validate(guid, req.params.prescriptionId);
     await service.run(() => db.issue(current, id, res.locals.requestId));
@@ -137,6 +160,12 @@ export function createPharmacyRouter(auth: PrincipalAuthenticator, service: Phar
     const id = validate(guid, req.params.prescriptionId);
     const publicId = await service.run(() => db.openDispensation(current, id, input.locationPublicId, res.locals.requestId));
     success(res, { publicId }, 201);
+  }));
+  router.get('/dispensations/:dispensationId/items/:prescriptionItemId/batches', route(async (req, res) => {
+    const current = await actor(req, auth);
+    const dispensationId = validate(guid, req.params.dispensationId);
+    const prescriptionItemId = validate(guid, req.params.prescriptionItemId);
+    success(res, await service.run(() => db.listDispensingBatches(current, dispensationId, prescriptionItemId, res.locals.requestId)));
   }));
   router.post('/dispensations/:dispensationId/items', route(async (req, res) => {
     const input = validate(dispense, req.body); const current = await actor(req, auth);
@@ -162,6 +191,11 @@ export function createPharmacyRouter(auth: PrincipalAuthenticator, service: Phar
       input.returnLocationPublicId, input.disposition, input.reason, input.sellableInspectionConfirmed,
       res.locals.requestId));
     success(res, { publicId });
+  }));
+  router.post('/pharmacy/dispensation-items/:itemId/returns', route(async (req, res) => {
+    const input = validate(medicineReturn, req.body); const current = await actor(req, auth);
+    const key = validate(uuid, req.header('idempotency-key')); const itemId = validate(guid, req.params.itemId);
+    success(res, { publicId: await service.run(() => db.returnMedicine(current, itemId, input, key, res.locals.requestId)) }, 201);
   }));
   return router;
 }

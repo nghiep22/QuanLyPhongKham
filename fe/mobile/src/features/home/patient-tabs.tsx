@@ -1,4 +1,5 @@
 import type { Appointment, AuthenticatedUser, PatientAccessLink } from '@clinic/generated-api-types';
+import { appointmentStatusLabels, isUpcomingAppointment, patientAppointmentStatus } from '@clinic/patient-appointments';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import type { NavigatorScreenParams } from '@react-navigation/native';
@@ -7,6 +8,7 @@ import { useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppointmentScreen } from '../appointments/appointment-screen';
+import { useAppointmentClock } from '../appointments/use-appointment-clock';
 import {
   DiscoveryNavigator,
   type BookingIntent,
@@ -69,7 +71,7 @@ export function PatientTabs({ user, onLogout, onOpenSecurity, initialBookingInte
       {(props) => <DiscoveryNavigator onBook={(intent) => props.navigation.navigate('Booking', intent)} />}
     </Tab.Screen>
     <Tab.Screen name="Booking" initialParams={initialBookingIntent}>
-      {({ route }) => <AppointmentScreen bookingIntent={route.params} onBookingIntentHandled={onBookingIntentHandled} />}
+      {({ route }) => <AppointmentScreen userId={user.publicId} bookingIntent={route.params} onBookingIntentHandled={onBookingIntentHandled} />}
     </Tab.Screen>
     <Tab.Screen name="Records" component={MedicalRecordsScreen} />
     <Tab.Screen name="Profiles" component={PatientAccessScreen} />
@@ -81,6 +83,7 @@ export function PatientTabs({ user, onLogout, onOpenSecurity, initialBookingInte
 
 function PatientDashboardScreen({ navigation, user }:
   BottomTabScreenProps<PatientTabParamList, 'Home'> & { user: AuthenticatedUser }) {
+  const now = useAppointmentClock();
   const appointments = useQuery({
     queryKey: ['mobile', 'appointments'],
     queryFn: async () => (await apiClient.appointments.list()).data,
@@ -92,8 +95,7 @@ function PatientDashboardScreen({ navigation, user }:
     staleTime: 30_000,
   });
   const upcoming = appointments.data
-    ?.filter((item) => ['PENDING', 'CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS'].includes(item.status)
-      && Date.parse(item.scheduledEndUtc) >= Date.now())
+    ?.filter((item) => isUpcomingAppointment(patientAppointmentStatus(item, now)))
     .sort((left, right) => Date.parse(left.scheduledStartUtc) - Date.parse(right.scheduledStartUtc))[0];
   const refreshing = appointments.isRefetching || profiles.isRefetching;
   const refresh = () => void Promise.all([appointments.refetch(), profiles.refetch()]);
@@ -190,7 +192,7 @@ function UpcomingCard({ appointment, onPress }: { appointment: Appointment; onPr
     <View style={styles.dateBlock}><Text style={styles.dateDay}>{appointment.serviceDateLocal.slice(-2)}</Text>
       <Text style={styles.dateMonth}>THÁNG {Number(appointment.serviceDateLocal.slice(5, 7))}</Text></View>
     <View style={styles.flexOne}><View style={styles.appointmentTop}><Text numberOfLines={1} style={styles.appointmentService}>{appointment.service.name}</Text>
-      <View style={styles.statusPill}><Text style={styles.statusText}>{appointmentStatus(appointment.status)}</Text></View></View>
+      <View style={styles.statusPill}><Text style={styles.statusText}>{appointmentStatusLabels[appointment.status]}</Text></View></View>
       <Text style={styles.appointmentTime}>{appointment.startTimeLocal} – {appointment.endTimeLocal}</Text>
       <Text numberOfLines={1} style={styles.appointmentMeta}>{appointment.doctor.fullName} · {appointment.branch.name}</Text>
     </View>
@@ -225,14 +227,6 @@ function DashboardError({ label, onRetry, compact = false }: { label: string; on
 function initials(value: string) {
   const words = value.trim().split(/\s+/).filter(Boolean);
   return words.slice(-2).map((word) => word[0]?.toLocaleUpperCase('vi-VN')).join('') || 'BN';
-}
-
-function appointmentStatus(status: Appointment['status']) {
-  const labels: Record<Appointment['status'], string> = {
-    PENDING: 'Chờ xác nhận', CONFIRMED: 'Đã xác nhận', CHECKED_IN: 'Đã check-in', IN_PROGRESS: 'Đang khám',
-    COMPLETED: 'Hoàn tất', CANCELLED: 'Đã hủy', NO_SHOW: 'Không đến', EXPIRED: 'Hết giữ chỗ',
-  };
-  return labels[status];
 }
 
 function relationshipLabel(value: PatientAccessLink['relationshipType']) {

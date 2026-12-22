@@ -1,0 +1,172 @@
+/* Trang trong: dùng chung font, màu, khoảng cách và thành phần với trang chủ (site.css). Nạp sau cùng. */
+
+/* Khung nội dung thẳng hàng với header, footer và trang chủ */
+.container, .detail-page, .security-page { width: min(1240px, calc(100% - 64px)); max-width: none; }
+.page, .patient-page, .booking-page { padding-top: 32px; padding-bottom: clamp(54px, 6vw, 86px); }
+main p { color: var(--clinic-text); }
+
+/* Chữ */
+main :is(h1, h2, h3) { font-family: inherit; }
+main .eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+  color: var(--clinic-blue);
+  font-size: .82rem;
+  font-weight: 760;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+main .eyebrow::before { flex: none; width: 21px; height: 3px; border-radius: 0; background: var(--clinic-coral); content: ''; }
+.section-heading .clinic-section-title, .detail-section-head .clinic-section-title,
+.news-section-head .clinic-section-title, .news-video-heading .clinic-section-title,
+.patient-page .section-heading .clinic-section-title { font-size: clamp(1.5rem, 2.4vw, 1.95rem); }
+:is(.panel, .catalog-card, .news-card, .booking-surface) :is(h2, h3) { letter-spacing: -.015em; }
+
+/* Đầu trang: cùng nền xanh nhạt với hero trang chủ */
+.page-intro, .patient-page .patient-intro, .detail-hero, .booking-hero {
+  padding: clamp(24px, 3vw, 38px) clamp(22px, 3.3vw, 44px);
+  margin-bottom: 28px;
+  border: 0;
+  border-radius: 14px;
+  background: radial-gradient(ellipse at 95% 10%, #b1d8f3 0%, transparent 48%), linear-gradient(110deg, #e2f1fe 0%, #edf6ff 63%, #d2e9fa 100%);
+  box-shadow: none;
+  color: var(--clinic-ink);
+}
+.page-intro::after, .booking-hero::after { display: none; }
+.page-intro h1, .patient-page .patient-intro h1, .detail-hero h1, .booking-hero h1,
+.news-hero h1, .news-article-header h1, .not-found-page h1, .news-not-found h1 {
+  margin: 0 0 12px;
+  color: var(--clinic-ink);
+  font-size: clamp(1.9rem, 3.2vw, 2.75rem);
+  font-weight: 780;
+  line-height: 1.16;
+  letter-spacing: -.035em;
+}
+:is(.page-intro, .detail-hero, .booking-hero) p, .patient-page .patient-intro p { color: var(--clinic-text); font-size: 1rem; }
+.detail-hero .detail-price { margin: 0 0 8px; color: var(--clinic-blue); }
+.explore-intro-media { border: 5px solid #fff; border-radius: 56px 13px 13px; }
+.patient-intro-note { border-color: #ffffff; border-radius: 12px; background: #ffffffc7; }
+.booking-hero-link { border-color: #a2c4e5; border-radius: 8px; background: #ffffffa6; color: var(--clinic-blue); font-size: .94rem; }
+.booking-hero-link:hover { border-color: var(--clinic-blue); background: #fff; }
+
+.news-hero {
+  background: radial-gradient(ellipse at 95% 10%, #b1d8f3 0%, transparent 48%), linear-gradient(110deg, #e9f5ff 0%, #f3f9ff 63%, #d2e9fa 100%);
+  color: var(--clinic-ink);
+}
+.news-hero h1 { font-size: clamp(2.2rem, 4.15vw, 3.6rem); }
+.news-hero h1 em { color: var(--clinic-blue); }
+.news-hero p { color: var(--clinic-text); }
+.news-hero-visual img { border: 5px solid #fff; border-radius: 56px 13px 13px; box-shadow: none; }
+.news-hero .button-white { background: var(--clinic-blue); border-color: var(--clinic-blue); color: #fff; }
+.news-hero .button-white:hover { background: var(--clinic-blue-hover); }
+
+/* Nút và liên kết */
+main .button, .patient-page .button, .booking-page .button, .auth-page .auth-form .button {
+  min-height: 46px;
+  gap: 9px;
+  padding: 11px 19px;
+  border-radius: 8px;
+  box-shadow: none;
+  font-size: .94rem;
+  font-weight: 700;
+  line-height: 1.25;
+  transition: background-color .18s, color .18s, border-color .18s;
+}
+main .button:hover { transform: none; }
+main .button.button-small { min-height: 40px; padding: 8px 14px; font-size: .9rem; }
+main .button.button-ghost { border-color: #a2c4e5; background: transparent; color: var(--clinic-blue); }
+main .button.button-ghost:not(:disabled):hover { border-color: var(--clinic-blue); background: #e7f2ff; }
+main .button.button-danger { border-color: #edcfca; background: #fff; color: #a93d36; }
+main .button.button-danger:not(:disabled):hover { border-color: #d99a92; background: #fff3f1; }
+main :is(.inline-link, .text-button, .back-link, .news-back-link) { display: inline-flex; align-items: center; gap: 7px; font-size: .94rem; font-weight: 700; }
+main .inline-link:not(.danger-text) { color: var(--clinic-blue); }
+main :is(.back-link, .news-back-link) { color: var(--clinic-blue); }
+main :is(a, button):focus-visible { outline-color: var(--clinic-coral); }
+.catalog-book { min-height: 44px; border: 1px solid #a2c4e5; border-radius: 8px; background: transparent; font-size: .94rem; font-weight: 700; }
+.catalog-book:hover { border-color: var(--clinic-blue); background: #e7f2ff; }
+
+/* Thẻ và khối nội dung */
+.panel, .patient-page .panel, .security-page .security-panel, .security-guidance, .filters, .catalog-card,
+.booking-surface, .booking-page .appointment-card, .news-card, .news-video-card, .news-related, .news-empty,
+.state, .catalog-empty, .retry-state {
+  border-color: var(--clinic-line);
+  border-radius: 12px;
+  box-shadow: none;
+}
+.catalog-card:hover, .news-card:hover { border-color: #a4c5e4; box-shadow: 0 13px 37px #204e7e1e; transform: none; }
+.catalog-grid, .news-grid, .news-video-grid { gap: clamp(14px, 2vw, 25px); }
+.catalog-card { min-height: 0; padding: 22px; }
+.catalog-card h3 { margin: 6px 0 8px; font-size: 1.17rem; line-height: 1.34; }
+.catalog-card .card-symbol, .detail-row-icon, .booking-icon, .security-icon {
+  display: grid;
+  width: 45px;
+  height: 45px;
+  flex: none;
+  place-items: center;
+  border-radius: 11px;
+  background: #e7f2ff;
+  color: var(--clinic-blue);
+}
+.catalog-card .card-tag { letter-spacing: 0; font-size: .86rem; font-weight: 700; }
+.catalog-card p { font-size: .95rem; }
+.card-bottom a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.clinic-doctor-body .catalog-excerpt { font-size: .92rem; }
+.clinic-doctor-body .doctor-card-branches { display: flex; gap: 6px; font-size: .9rem; }
+.doctor-card-branches svg { flex: none; margin-top: 4px; }
+.doctor-avatar { background: #e7f3ff; color: var(--clinic-blue); }
+.doctor-avatar.large { border: 1px solid #c4ddf2; background: #fff; }
+.tabs { gap: 4px; }
+.tabs button, .choice-row button, .news-categories button { font-size: .94rem; font-weight: 700; }
+.choice-row button, .news-categories button { border-radius: 8px; border-color: #a2c4e5; color: var(--clinic-blue); }
+.choice-row button.active { border-color: var(--clinic-blue); background: var(--clinic-blue); color: #fff; }
+.detail-list-row > span:last-child, .detail-list-row b, .account-page .account-settings b { color: var(--clinic-blue); }
+.records-page .record-detail > .panel:nth-child(5) { grid-column: 1 / -1; }
+.profiles-page .profile-card > .profile-card-actions { max-width: none; justify-items: end; white-space: nowrap; }
+.detail-section-head { margin-bottom: 14px; }
+.news-related-symbol { background: #e7f2ff; color: var(--clinic-blue); }
+.records-page .record-hero { border-radius: 12px; background: var(--clinic-blue); }
+.records-page .record-hero p { color: #e4f2ff; }
+.records-page .record-hero .eyebrow { color: #d5e8fb; }
+.news-bottom-banner { border-radius: 12px; background: var(--clinic-blue); }
+.news-article-art { border-radius: 14px; }
+.article-opening { border-left-color: var(--clinic-coral); color: var(--clinic-ink); }
+
+/* Biểu mẫu: cùng kiểu ô nhập với trang đặt lịch */
+main label { color: var(--clinic-ink); }
+main :is(.filters, .link-form, .emergency-editor, .auth-form, .security-panel) :is(input:not([type='radio']), select, textarea) {
+  min-height: 46px;
+  padding: 9px 12px;
+  border: 1px solid #cddbea;
+  border-radius: 8px;
+  background: #fbfdff;
+  color: var(--clinic-ink);
+  font-size: 1rem;
+}
+main .password-input-wrap input:is([type='password'], [type='text']) { padding-right: 52px; }
+main :is(.filters, .link-form, .emergency-editor, .auth-form, .security-panel) :is(input:not([type='radio']), select, textarea):focus {
+  border-color: var(--clinic-blue);
+  background: #fff;
+  outline: 2px solid #7bb4e8;
+  outline-offset: 1px;
+  box-shadow: none;
+}
+
+main .filters :is(input, select) { font-weight: 500; }
+main .filters label { margin-bottom: 0; }
+
+/* Đăng nhập, đăng ký */
+.auth-page { border-color: var(--clinic-line); border-radius: 14px; box-shadow: 0 13px 37px #204e7e1e; }
+.auth-aside .clinic-brand { color: #fff; }
+.auth-aside .clinic-brand-mark { background: #e6f3ff; color: var(--clinic-blue); }
+.auth-page .auth-aside h2 { font-weight: 770; letter-spacing: -.03em; }
+.auth-page .auth-form h1 { font-weight: 780; letter-spacing: -.035em; }
+
+@media (max-width: 1040px) { .container, .detail-page, .security-page { width: calc(100% - 44px); } }
+@media (max-width: 760px) { .auth-aside .clinic-brand { display: none; } }
+@media (max-width: 620px) {
+  .container, .detail-page, .security-page { width: calc(100% - 32px); }
+  .page, .patient-page, .booking-page { padding-top: 16px; padding-bottom: 40px; }
+  .page-intro, .patient-page .patient-intro, .detail-hero, .booking-hero { padding: 22px 18px; margin-bottom: 20px; }
+}

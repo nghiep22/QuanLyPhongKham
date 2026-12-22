@@ -35,7 +35,7 @@ function ticket(row: Row): QueueTicket {
       phone: row.patientPhone == null ? null : String(row.patientPhone),
     },
     doctor: { publicId: String(row.doctorPublicId), fullName: String(row.doctorName) },
-    room: row.roomPublicId == null ? null : { publicId: String(row.roomPublicId), name: String(row.roomName) },
+    room: row.roomPublicId == null ? null : { publicId: String(row.roomPublicId), name: String(row.roomName), location: nullableText(row.roomLocation) },
     initialService: row.initialServiceCode == null ? null : {
       code: String(row.initialServiceCode), name: String(row.initialServiceName),
       quantity: String(row.initialServiceQuantity), unitPrice: String(row.initialServiceUnitPrice),
@@ -50,7 +50,7 @@ function candidate(row: Row): CheckInCandidate {
     patient: { publicId: String(row.patientPublicId), code: String(row.patientCode), fullName: String(row.patientName) },
     doctor: { publicId: String(row.doctorPublicId), fullName: String(row.doctorName) },
     service: { publicId: String(row.servicePublicId), name: String(row.serviceName) },
-    room: { publicId: String(row.roomPublicId), name: String(row.roomName) },
+    room: { publicId: String(row.roomPublicId), name: String(row.roomName), location: nullableText(row.roomLocation) },
     scheduledStartUtc: utc(row.scheduledStartUtc), scheduledEndUtc: utc(row.scheduledEndUtc),
     startTimeLocal: String(row.startTimeLocal).slice(0, 5),
     chiefComplaint: row.chiefComplaint == null ? null : String(row.chiefComplaint),
@@ -107,9 +107,13 @@ export class SqlReceptionRepository implements ReceptionRepository {
         walkInMaxWaitMinutes: Number(branchRow.walkInMaxWaitMinutes) },
       queue: (sets[1] ?? []).map(ticket), appointments: (sets[2] ?? []).map(candidate),
       doctors: (sets[3] ?? []).map((row) => ({ publicId: String(row.publicId), fullName: String(row.fullName) })),
-      rooms: (sets[4] ?? []).map((row) => ({ publicId: String(row.publicId), code: String(row.code), name: String(row.name) })),
+      rooms: (sets[4] ?? []).map((row) => ({ publicId: String(row.publicId), code: String(row.code), name: String(row.name), location: nullableText(row.location) })),
       services: (sets[5] ?? []).map((row) => ({ publicId: String(row.publicId), code: String(row.code),
-        name: String(row.name), priceAmount: String(row.priceAmount), currencyCode: 'VND' as const })),
+        name: String(row.name), priceAmount: String(row.priceAmount), currencyCode: 'VND' as const,
+        serviceType: String(row.serviceType), categoryName: String(row.categoryName) })),
+      walkInRooms: (sets[8] ?? []).map((row) => ({ doctorPublicId: String(row.doctorPublicId),
+        doctorName: String(row.doctorName), roomPublicId: String(row.roomPublicId), roomName: String(row.roomName), roomLocation: nullableText(row.roomLocation),
+        servicePublicId: String(row.servicePublicId), pendingCount: Number(row.pendingCount) })),
       doctorServices: (sets[6] ?? []).map((row) => ({ doctorPublicId: String(row.doctorPublicId),
         servicePublicId: String(row.servicePublicId) })),
       walkInSlots: (sets[7] ?? []).map((row) => ({ doctorPublicId: String(row.doctorPublicId),
@@ -126,7 +130,7 @@ export class SqlReceptionRepository implements ReceptionRepository {
     ], { requestId, actorUserId: actor.userId });
     return result.recordset.map((row): ReceptionPatient => ({ publicId: String(row.publicId), code: String(row.code),
       fullName: String(row.fullName), dateOfBirth: dateOnly(row.dateOfBirth), gender: String(row.gender),
-      phone: row.phone == null ? null : String(row.phone) }));
+      phone: row.phone == null ? null : String(row.phone), nationalIdLast4: nullableText(row.nationalIdLast4) }));
   }
 
   async checkIn(actor: ClinicPrincipal, appointmentPublicId: string, priorityLevel: number,

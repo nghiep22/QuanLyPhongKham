@@ -10,7 +10,7 @@ const uuid = z.string().regex(/^[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]
 const nullableText = (max: number) => z.string().trim().max(max).nullable().optional();
 const optionalNumber = (min: number, max: number) => z.number().min(min).max(max).nullable().optional();
 const optionalInteger = (min: number, max: number) => z.number().int().min(min).max(max).nullable().optional();
-const listQuery = z.object({ branchPublicId: uuid,
+const listQuery = z.object({ branchPublicId: uuid, query: z.string().trim().max(100).optional(),
   status: z.string().optional().transform((value, context) => {
     const statuses = value?.split(',').filter(Boolean) ?? ['WAITING', 'IN_PROGRESS', 'COMPLETED'];
     const allowed = new Set(['WAITING', 'IN_PROGRESS', 'COMPLETED', 'SIGNED', 'CANCELLED']);
@@ -18,7 +18,7 @@ const listQuery = z.object({ branchPublicId: uuid,
     return statuses as EncounterStatus[];
   }) }).strict();
 const branchQuery = z.object({ branchPublicId: uuid }).strict();
-const start = z.object({ roomPublicId: uuid.nullable().optional(),
+const start = z.object({ roomPublicId: uuid.nullable().optional(), paymentReceiptChecked: z.literal(true),
   queueBypassReason: z.string().trim().min(10).max(500).nullable().optional() }).strict();
 const queueAction = z.object({ action: z.enum(['SKIP', 'RECALL']), reason: z.string().trim().min(10).max(500) }).strict();
 const notes = z.object({ historyOfPresentIllness: nullableText(10_000), physicalExamination: nullableText(10_000),
@@ -47,6 +47,7 @@ const finalize = z.object({ summary: nullableText(10_000), conclusion: nullableT
   result: z.record(z.string(), z.unknown()).nullable().optional() }).strict()
   .refine((value) => Boolean(value.summary || value.conclusion || hasMeaningfulResult(value.result)),
     'Kết quả FINAL không được để trống.');
+const correction = finalize.safeExtend({ expectedResultId: uuid, reason: z.string().trim().min(10).max(500) });
 const amendment = z.object({ reason: z.string().trim().min(10).max(1000), content: z.string().trim().min(1).max(20_000) }).strict();
 
 function validate<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -71,17 +72,21 @@ async function actor(request: Request, auth: PrincipalAuthenticator) {
   if (!authorization?.startsWith('Bearer ')) throw new HttpError(401, 'ACCESS_TOKEN_REQUIRED', 'Yêu cầu access token.');
   return auth.authenticate(authorization.slice(7));
 }
-function success(response: Response, data: unknown, status = 200) {
-  response.status(status).set('Cache-Control', 'no-store').json({ data, meta: {}, requestId: response.locals.requestId });
+function success(response: Response, data: unknown, status = 200, meta: object = {}) {
+  response.status(status).set('Cache-Control', 'no-store').json({ data, meta, requestId: response.locals.requestId });
 }
 
 export function createClinicalRouter(auth: PrincipalAuthenticator, service: ClinicalService) {
   const router = Router();
+  router.get('/clinical/care-workspace', asyncRoute(async (request, response) => success(response,
+    await service.careWorkspace(await actor(request, auth), response.locals.requestId))));
   router.get('/clinical/branches', asyncRoute(async (request, response) => success(response,
     await service.branches(await actor(request, auth), response.locals.requestId))));
   router.get('/encounters', asyncRoute(async (request, response) => {
     const input = validate(listQuery, request.query);
-    success(response, await service.list(await actor(request, auth), input.branchPublicId, input.status, response.locals.requestId));
+    const { items, limit, truncated } = await service.list(await actor(request, auth), input.branchPublicId, input.status,
+      input.query, response.locals.requestId);
+    success(response, items, 200, { limit, truncated });
   }));
   router.get('/clinical/queues/next', asyncRoute(async (request, response) => {
     const input = validate(branchQuery, request.query);
@@ -98,7 +103,7 @@ export function createClinicalRouter(auth: PrincipalAuthenticator, service: Clin
   router.post('/encounters/:encounterId/start', asyncRoute(async (request, response) => {
     const input = validate(start, request.body ?? {}); const encounterId = validate(uuid, request.params.encounterId);
     const current = await actor(request, auth); await service.start(current, encounterId, input.roomPublicId ?? null,
-      input.queueBypassReason ?? null, response.locals.requestId);
+      input.queueBypassReason ?? null, response.locals.requestId, input.paymentReceiptChecked);
     success(response, await service.get(current, encounterId, response.locals.requestId));
   }));
   router.patch('/encounters/:encounterId/clinical-notes', asyncRoute(async (request, response) => {
@@ -113,12 +118,29 @@ export function createClinicalRouter(auth: PrincipalAuthenticator, service: Clin
   router.post('/encounters/:encounterId/diagnoses', asyncRoute(async (request, response) => success(response,
     await service.addDiagnosis(await actor(request, auth), validate(uuid, request.params.encounterId),
       validate(diagnosis, request.body), response.locals.requestId), 201)));
+  router.patch('/encounters/:encounterId/diagnoses/:diagnosisId', asyncRoute(async (request, response) => {
+    const input = validate(diagnosis.extend({ reason: z.string().trim().min(10).max(500) }), request.body);
+    const encounterId = validate(uuid, request.params.encounterId); const current = await actor(request, auth);
+    await service.updateDiagnosis(current, encounterId, validate(uuid, request.params.diagnosisId), input,
+      ifMatch(request), response.locals.requestId);
+    success(response, await service.get(current, encounterId, response.locals.requestId));
+  }));
   router.post('/encounters/:encounterId/services', asyncRoute(async (request, response) => success(response,
     await service.orderService(await actor(request, auth), validate(uuid, request.params.encounterId),
       validate(orderService, request.body), response.locals.requestId), 201)));
+  router.post('/encounters/:encounterId/services/:serviceId/cancel', asyncRoute(async (request, response) => {
+    const input = validate(z.object({ reason: z.string().trim().min(10).max(500) }).strict(), request.body);
+    const encounterId = validate(uuid, request.params.encounterId); const current = await actor(request, auth);
+    await service.cancelServiceOrder(current, encounterId, validate(uuid, request.params.serviceId), input.reason,
+      ifMatch(request), response.locals.requestId);
+    success(response, await service.get(current, encounterId, response.locals.requestId));
+  }));
   router.post('/clinical/services/:serviceId/results/finalize', asyncRoute(async (request, response) => success(response,
     await service.finalizeResult(await actor(request, auth), validate(uuid, request.params.serviceId),
       validate(finalize, request.body), response.locals.requestId), 201)));
+  router.post('/clinical/services/:serviceId/results/correct', asyncRoute(async (request, response) => success(response,
+    await service.correctResult(await actor(request, auth), validate(uuid, request.params.serviceId),
+      validate(correction, request.body), response.locals.requestId), 201)));
   router.post('/encounters/:encounterId/complete', asyncRoute(async (request, response) => {
     const encounterId = validate(uuid, request.params.encounterId); const current = await actor(request, auth);
     await service.complete(current, encounterId, response.locals.requestId);

@@ -14,6 +14,7 @@ const apiBaseUrl = (() => {
 
 export const apiClient = createApiClient({
   baseUrl: apiBaseUrl,
+  webPortal: 'admin',
   getAccessToken: async () => accessToken,
 });
 

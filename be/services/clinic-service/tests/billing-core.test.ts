@@ -30,7 +30,8 @@ function fixture() {
   const invoice = detail();
   const repository = {
     branches: vi.fn().mockResolvedValue([billingBranch]),
-    workspace: vi.fn().mockResolvedValue({ encounters: [], invoices: [] }),
+    workspace: vi.fn().mockResolvedValue({ encounters: [], invoices: [],
+      encountersTruncated: false, invoicesTruncated: false }),
     get: vi.fn().mockImplementation(async () => invoice), create: vi.fn().mockResolvedValue(invoiceId),
     synchronize: vi.fn().mockResolvedValue(undefined), addManualItem: vi.fn().mockResolvedValue(randomUUID()),
     setInsurance: vi.fn().mockResolvedValue(undefined), issue: vi.fn().mockImplementation(async () => { invoice.status = 'ISSUED'; }),
@@ -52,6 +53,15 @@ describe('billing API', () => {
     expect(result.body.data[0]).not.toHaveProperty('branchId');
     expect((await request(app).get('/api/v1/billing/workspace')
       .query({ branchPublicId: result.body.data[0].publicId }).set(authorization)).status).toBe(200);
+  });
+  it('forwards the workspace search and the encounter to keep in view', async () => {
+    const { app, repository } = fixture();
+    const query = { branchPublicId: billingBranch.publicId, query: ' HD-01 ', encounterPublicId: encounterId };
+    expect((await request(app).get('/api/v1/billing/workspace').query(query).set(authorization)).status).toBe(200);
+    expect(vi.mocked(repository.workspace).mock.calls[0]?.slice(1, 3)).toEqual([billingBranch.publicId,
+      { query: 'HD-01', encounterPublicId: encounterId }]);
+    expect((await request(app).get('/api/v1/billing/workspace')
+      .query({ ...query, encounterPublicId: 'sai' }).set(authorization)).status).toBe(400);
   });
   it('creates, synchronizes and issues an invoice with an idempotency key', async () => {
     const { app, repository } = fixture(); const key = randomUUID();
@@ -75,6 +85,74 @@ describe('billing API', () => {
     expect(vi.mocked(repository.recordPayment).mock.calls[0]?.[3]).toBe(key);
     expect(vi.mocked(repository.refund).mock.calls[0]?.[3]).toBe(key);
   });
+  it('validates and forwards a refund for a cancelled service order', async () => {
+    const { app, repository } = fixture(); const key = randomUUID(); const serviceId = randomUUID();
+    repository.refundService = vi.fn().mockResolvedValue(refundId);
+    const url = `/api/v1/billing/service-refunds/${serviceId}`;
+    const body = { amount: 321000, method: 'CASH', reason: 'Hoàn tiền chỉ định đã hủy' };
+    for (const invalid of [{ ...body, method: 'CARD' }, { ...body, reason: 'ngắn' }, { ...body, amount: 0 }])
+      expect((await request(app).post(url).set(authorization).set('Idempotency-Key', key).send(invalid)).status).toBe(400);
+    expect((await request(app).post(url).set(authorization).send(body)).status).toBe(400);
+    expect(repository.refundService).not.toHaveBeenCalled();
+    const refunded = await request(app).post(url).set(authorization).set('Idempotency-Key', key).send(body);
+    expect(refunded.status).toBe(201); expect(refunded.body.data.publicId).toBe(refundId);
+    expect(vi.mocked(repository.refundService).mock.calls[0]?.slice(1, 4)).toEqual([serviceId, body, key]);
+  });
+  it('refunds returned medicine with an idempotency key and a written reason', async () => {
+    const { app, repository } = fixture(); const key = randomUUID(); const dispensationId = randomUUID();
+    repository.refundMedicineReturn = vi.fn().mockResolvedValue(refundId);
+    const url = `/api/v1/billing/medicine-return-refunds/${dispensationId}`;
+    const body = { amount: 2000, method: 'CASH', reason: 'Hoàn tiền thuốc đã trả lại' };
+    for (const invalid of [{ ...body, method: 'CARD' }, { ...body, reason: 'ngắn' }, { ...body, amount: 0 }])
+      expect((await request(app).post(url).set(authorization).set('Idempotency-Key', key).send(invalid)).status).toBe(400);
+    expect((await request(app).post(url).set(authorization).send(body)).status).toBe(400);
+    expect(repository.refundMedicineReturn).not.toHaveBeenCalled();
+    const refunded = await request(app).post(url).set(authorization).set('Idempotency-Key', key).send(body);
+    expect(refunded.status).toBe(201); expect(refunded.body.data.publicId).toBe(refundId);
+    expect(vi.mocked(repository.refundMedicineReturn).mock.calls[0]?.slice(1, 4)).toEqual([dispensationId, body, key]);
+  });
+  it('lists medicine refunds for one branch only', async () => {
+    const { app, repository } = fixture(); const id = randomUUID();
+    repository.medicineRefunds = vi.fn().mockResolvedValue([]);
+    expect((await request(app).get('/api/v1/billing/medicine-return-refunds').set(authorization)).status).toBe(400);
+    expect((await request(app).get('/api/v1/billing/medicine-return-refunds').query({ branchPublicId: id }).set(authorization)).status).toBe(200);
+    expect(vi.mocked(repository.medicineRefunds).mock.calls[0]?.[1]).toBe(id);
+  });
+  it.each([[54128, 409, 'MEDICINE_REFUND_DONE'], [54129, 422, 'MEDICINE_REFUND_AMOUNT_CHANGED'], [54127, 409, 'BILLING_CONFLICT'],
+    [54122, 404, 'BILLING_NOT_FOUND'], [54121, 400, 'BILLING_VALIDATION_ERROR'], [51002, 403, 'BILLING_FORBIDDEN']])(
+    'maps medicine refund SQL rejection %i', async (number, status, code) => {
+      const { app, repository } = fixture(); repository.refundMedicineReturn = vi.fn().mockRejectedValue({ number });
+      const response = await request(app).post(`/api/v1/billing/medicine-return-refunds/${randomUUID()}`).set(authorization)
+        .set('Idempotency-Key', randomUUID()).send({ amount: 1000, method: 'CASH', reason: 'Hoàn tiền thuốc đã trả lại' });
+      expect(response.status).toBe(status); expect(response.body.error.code).toBe(code);
+    });
+  it.each([[53433, 409, 'SERVICE_REFUND_ORDER_ACTIVE'], [53434, 409, 'SERVICE_REFUND_INVOICED'], [53435, 409, 'SERVICE_REFUND_DONE'],
+    [53436, 422, 'SERVICE_REFUND_AMOUNT_CHANGED'], [51002, 403, 'BILLING_FORBIDDEN'], [54003, 404, 'BILLING_NOT_FOUND']])(
+    'maps service refund SQL rejection %i', async (number, status, code) => {
+      const { app, repository } = fixture(); repository.refundService = vi.fn().mockRejectedValue({ number });
+      const response = await request(app).post(`/api/v1/billing/service-refunds/${randomUUID()}`).set(authorization)
+        .set('Idempotency-Key', randomUUID()).send({ amount: 1000, method: 'CASH', reason: 'Hoàn tiền chỉ định đã hủy' });
+      expect(response.status).toBe(status); expect(response.body.error.code).toBe(code);
+    });
+  it('forwards fractional invoice quantities and monetary amounts exactly as submitted', async () => {
+    const { app, repository } = fixture();
+    const item = { name: 'Khoản thu kiểm thử', quantity: 1.001, unitPrice: 0.29, discountAmount: 0.07 };
+    const payment = { amount: 0.29, method: 'CASH' };
+    const added = await request(app).post(`/api/v1/invoices/${invoiceId}/items`).set(authorization).send(item);
+    const paid = await request(app).post(`/api/v1/invoices/${invoiceId}/payments`)
+      .set(authorization).set('Idempotency-Key', randomUUID()).send(payment);
+    expect([added.status, paid.status]).toEqual([201, 201]);
+    expect(vi.mocked(repository.addManualItem).mock.calls[0]?.[2]).toEqual(item);
+    expect(vi.mocked(repository.recordPayment).mock.calls[0]?.[2]).toEqual(payment);
+  });
+  it.each([['quantity', 1.0011], ['unitPrice', 0.291]] as const)('rejects excess decimal places in %s', async (field, value) => {
+    const { app, repository } = fixture();
+    const item = { name: 'Khoản thu kiểm thử', quantity: 1, unitPrice: 100, [field]: value };
+    const result = await request(app).post(`/api/v1/invoices/${invoiceId}/items`).set(authorization).send(item);
+    expect(result.status).toBe(400);
+    expect(result.body.error.details.fields).toContainEqual(expect.objectContaining({ path: field }));
+    expect(repository.addManualItem).not.toHaveBeenCalled();
+  });
   it('maps completeness and overpayment races to a safe conflict', async () => {
     const { app, repository } = fixture();
     vi.mocked(repository.issue).mockRejectedValueOnce({ number: 53429, message: 'internal charge details' });
@@ -83,4 +161,18 @@ describe('billing API', () => {
     expect(result.status).toBe(409); expect(result.body.error.code).toBe('BILLING_CONFLICT');
     expect(JSON.stringify(result.body)).not.toContain('internal charge details');
   });
+  it.each([
+    [53424, 'BILLING_ENCOUNTER_NOT_COMPLETE'], [53425, 'BILLING_SERVICES_NOT_COMPLETE'],
+    [53426, 'BILLING_DRAFT_PRESCRIPTION'], [53427, 'BILLING_OPEN_DISPENSATION'],
+    [53430, 'BILLING_PREPAYMENT_EXCEEDS_PAYABLE'], [53431, 'BILLING_INSURANCE_EXCEEDS_TOTAL'],
+  ])('identifies the workflow blocking invoice issuance for SQL %i', async (number, code) => {
+    const { app, repository } = fixture();
+    vi.mocked(repository.issue).mockRejectedValueOnce({ number, message: 'private clinical details' });
+    const result = await request(app).post(`/api/v1/invoices/${invoiceId}/issue`).set(authorization)
+      .set('Idempotency-Key', randomUUID()).send({});
+    expect(result.status).toBe(409);
+    expect(result.body.error.code).toBe(code);
+    expect(JSON.stringify(result.body)).not.toContain('private clinical details');
+  });
+
 });

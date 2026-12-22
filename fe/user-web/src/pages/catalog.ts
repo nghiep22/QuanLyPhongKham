@@ -47,6 +47,7 @@ export function useDoctors(filters: { branchId?: string; specialtyId?: string; s
       ...(filters.serviceId ? { servicePublicId: filters.serviceId } : {}),
     })).data,
     staleTime: 2 * 60_000,
+    refetchOnWindowFocus: 'always',
   })
 }
 

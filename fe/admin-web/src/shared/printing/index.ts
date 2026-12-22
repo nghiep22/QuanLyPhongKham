@@ -9,7 +9,7 @@ export {
 } from './formatters'
 export type { DateInput } from './formatters'
 
-export { buildPrintDocumentHtml, escapeHtml, openPrintDocument } from './print-document'
+export { buildPrintDocumentHtml, escapeHtml, openPrintDocument, openPrintWindow } from './print-document'
 export type {
   PrintDocumentModel,
   PrintField,
@@ -31,6 +31,7 @@ export {
   clinicalReportPrintDocument,
   followUpReferralPrintDocument,
   invoicePrintDocument,
+  medicinePaymentReceiptPrintDocument,
   patientProfilePrintDocument,
   paymentReceiptPrintDocument,
   prescriptionPrintDocument,

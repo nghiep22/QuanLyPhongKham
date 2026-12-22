@@ -1,4 +1,6 @@
 import type { PublicBranch, PublicDoctor, PublicService } from '@clinic/generated-api-types'
+import { Icon } from '../ui-icon'
+import { DoctorPortrait } from './doctor-portrait'
 import { useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { money } from '../api'
@@ -14,7 +16,7 @@ const formatMinutes = (value: number) => value < 60 ? `${value} phút`
 
 function DetailLayout({ back, children }: { back: string; children: React.ReactNode }) {
   return <main className="container page detail-page">
-    <Link className="back-link" to={back}>← Quay lại danh sách</Link>{children}
+    <Link className="back-link" to={back}><Icon name="arrow" size={17} className="clinic-icon-back" />Quay lại danh sách</Link>{children}
   </main>
 }
 
@@ -24,18 +26,18 @@ function Info({ label, value }: { label: string; value: string }) {
 
 function ServiceRow({ branch, service }: { branch: PublicBranch; service: PublicService }) {
   return <Link className="detail-list-row" to={`/explore/services/${branch.publicId}/${service.publicId}`}>
-    <span className="detail-row-icon">✳</span><span><strong>{service.name}</strong>
+    <span className="detail-row-icon"><Icon name="service" /></span><span><strong>{service.name}</strong>
       <small>{serviceTypeLabel(service.type)} · {service.durationMinutes} phút</small></span>
-    <b>{money(service.price.amount)}</b><span aria-hidden="true">↗</span>
+    <b>{money(service.price.amount)}</b><span aria-hidden="true"><Icon name="arrow" size={17} /></span>
   </Link>
 }
 
 function DoctorRow({ doctor, branchId }: { doctor: PublicDoctor; branchId?: string }) {
   return <Link className="detail-list-row" to={`/explore/doctors/${doctor.publicId}${branchId ? `?branch=${branchId}` : ''}`}>
-    <span className="doctor-avatar small">{doctor.fullName.charAt(0)}</span><span>
+    <DoctorPortrait doctor={doctor} className="doctor-avatar small" /><span>
       <strong>{doctor.academicTitle ? `${doctor.academicTitle} ` : ''}{doctor.fullName}</strong>
       <small>{doctor.specialties.map((item) => item.name).join(' · ') || 'Đa khoa'}</small>
-    </span><span aria-hidden="true">↗</span>
+    </span><span aria-hidden="true"><Icon name="arrow" size={17} /></span>
   </Link>
 }
 
@@ -57,7 +59,7 @@ export function BranchDetailPage() {
           <Info label="Hạn hủy lịch" value={`Trước giờ khám ${formatMinutes(branch.cancellationDeadlineMinutes)}`} />
         </section><section className="panel detail-actions"><h2>Khám tại chi nhánh</h2>
           <p>Chọn dịch vụ, bác sĩ và thời gian phù hợp tại cơ sở này.</p>
-          <Link className="button full" to={bookingUrl({ branchId: branch.publicId })}>Đặt lịch tại chi nhánh →</Link>
+          <Link className="button full" to={bookingUrl({ branchId: branch.publicId })}>Đặt lịch tại chi nhánh</Link>
           <Link className="button button-ghost full" to={`/explore?view=services&branch=${branch.publicId}`}>Xem dịch vụ & bảng giá</Link>
           <Link className="button button-ghost full" to={`/explore?view=doctors&branch=${branch.publicId}`}>Xem bác sĩ tại đây</Link>
           {branch.phone && <a className="inline-link" href={`tel:${branch.phone}`}>Gọi cho phòng khám: {branch.phone}</a>}
@@ -79,28 +81,28 @@ export function SpecialtyDetailPage() {
       : specialties.isError ? <Retry error={specialties.error} retry={() => void specialties.refetch()} />
       : branches.isError ? <Retry error={branches.error} retry={() => void branches.refetch()} />
       : !specialty ? <Empty title="Không tìm thấy chuyên khoa" />
-      : <><div className="detail-hero soft"><span className="eyebrow">CHUYÊN KHOA</span><h1>{specialty.name}</h1>
+      : <><div className="detail-hero"><span className="eyebrow">CHUYÊN KHOA</span><h1>{specialty.name}</h1>
         <p>{specialty.description || 'Nội dung giới thiệu đang được cập nhật.'}</p></div>
-        <div className="detail-section-head"><h2>Chọn chi nhánh</h2></div>
+        <div className="detail-section-head"><h2 className="clinic-section-title">Chọn chi nhánh</h2></div>
         <div className="choice-row">{branches.data?.map((item) => <button key={item.publicId}
           className={branch?.publicId === item.publicId ? 'active' : ''}
           onClick={() => setBranchId(item.publicId)}>{item.name}</button>)}</div>
         <div className="detail-columns"><section className="panel"><div className="panel-head"><h2>Dịch vụ</h2>
-          {branch && <Link className="inline-link" to={`/explore?view=services&branch=${branch.publicId}&specialty=${specialty.publicId}`}>Xem bảng giá ↗</Link>}</div>
+          {branch && <Link className="inline-link" to={`/explore?view=services&branch=${branch.publicId}&specialty=${specialty.publicId}`}>Xem bảng giá</Link>}</div>
           {services.isLoading ? <p>Đang tải dịch vụ…</p>
             : services.isError ? <Retry error={services.error} retry={() => void services.refetch()} />
             : services.data?.length && branch ? services.data.slice(0, 4).map((item) =>
               <ServiceRow key={item.publicId} branch={branch} service={item} />)
               : <Empty title="Chưa có dịch vụ tại chi nhánh này" />}
         </section><section className="panel"><div className="panel-head"><h2>Bác sĩ phù hợp</h2>
-          <Link className="inline-link" to={`/explore?view=doctors&specialty=${specialty.publicId}${branch ? `&branch=${branch.publicId}` : ''}`}>Xem tất cả ↗</Link></div>
+          <Link className="inline-link" to={`/explore?view=doctors&specialty=${specialty.publicId}${branch ? `&branch=${branch.publicId}` : ''}`}>Xem tất cả</Link></div>
           {doctors.isLoading ? <p>Đang tải bác sĩ…</p>
             : doctors.isError ? <Retry error={doctors.error} retry={() => void doctors.refetch()} />
             : doctors.data?.length ? doctors.data.slice(0, 3).map((item) =>
               <DoctorRow key={item.publicId} doctor={item} branchId={branch?.publicId} />)
               : <Empty title="Chưa có bác sĩ phù hợp" />}
         </section></div>
-        {branch && <Link className="button" to={bookingUrl({ branchId: branch.publicId })}>Tìm lịch khám phù hợp →</Link>}
+        {branch && <Link className="button" to={bookingUrl({ branchId: branch.publicId })}>Tìm lịch khám phù hợp</Link>}
       </>}
   </DetailLayout>
 }
@@ -117,7 +119,7 @@ export function ServiceDetailPage() {
       : branches.isError ? <Retry error={branches.error} retry={() => void branches.refetch()} />
       : services.isError ? <Retry error={services.error} retry={() => void services.refetch()} />
       : !branch || !service ? <Empty title="Không tìm thấy dịch vụ tại chi nhánh này" />
-      : <><div className="detail-hero green"><span className="eyebrow light">{serviceTypeLabel(service.type)} · {service.code}</span>
+      : <><div className="detail-hero"><span className="eyebrow">{serviceTypeLabel(service.type)} · {service.code}</span>
         <h1>{service.name}</h1><strong className="detail-price">{money(service.price.amount)}</strong>
         <p>{branch.name} · Giá hiệu lực từ {formatDate(service.price.effectiveFrom)}</p></div>
         <div className="detail-columns"><section className="panel"><h2>Thông tin dịch vụ</h2>
@@ -126,9 +128,9 @@ export function ServiceDetailPage() {
           <Info label="Nhóm dịch vụ" value={service.category.name} />
           <Info label="Cần bác sĩ" value={service.requiresDoctor ? 'Có' : 'Không'} />
           <Link className="button full detail-book" to={bookingUrl({ branchId: branch.publicId, serviceId: service.publicId })}>
-            Chọn lịch cho dịch vụ này →</Link>
+            Chọn lịch cho dịch vụ này</Link>
         </section><section className="panel"><div className="panel-head"><h2>Bác sĩ thực hiện</h2>
-          <Link className="inline-link" to={`/explore?view=doctors&branch=${branch.publicId}&service=${service.publicId}`}>Xem tất cả ↗</Link></div>
+          <Link className="inline-link" to={`/explore?view=doctors&branch=${branch.publicId}&service=${service.publicId}`}>Xem tất cả</Link></div>
           {doctors.isLoading ? <p>Đang tải bác sĩ…</p>
             : doctors.isError ? <Retry error={doctors.error} retry={() => void doctors.refetch()} />
             : doctors.data?.length ? doctors.data.slice(0, 3).map((item) =>
@@ -159,7 +161,7 @@ export function DoctorDetailPage() {
     {doctors.isLoading ? <div className="state">Đang tải bác sĩ…</div>
       : doctors.isError ? <Retry error={doctors.error} retry={() => void doctors.refetch()} />
       : !doctor ? <Empty title="Không tìm thấy bác sĩ" />
-      : <><div className="detail-hero doctor-detail-hero"><div className="doctor-avatar large">{doctor.fullName.charAt(0)}</div>
+      : <><div className="detail-hero doctor-detail-hero"><DoctorPortrait doctor={doctor} className="doctor-avatar large" />
         <span className="eyebrow">{doctor.academicTitle || 'BÁC SĨ'}</span>
         <h1>{doctor.fullName}</h1><p>{doctor.specialties.map((item) => item.name).join(' · ') || 'Đa khoa'}</p></div>
         <section className="panel detail-intro"><h2>Giới thiệu</h2>
@@ -178,7 +180,7 @@ export function DoctorDetailPage() {
               : <Empty title="Chưa có dịch vụ tại cơ sở này" body="Chọn chi nhánh khác của bác sĩ." />}
           {branch && availableServices.length > 0 && <Link className="button detail-book"
             to={bookingUrl({ branchId: branch.publicId, doctorId: doctor.publicId,
-              serviceId: availableServices[0].publicId })}>Đặt lịch với bác sĩ →</Link>}
+              serviceId: availableServices[0].publicId })}>Đặt lịch với bác sĩ</Link>}
         </section></>}
   </DetailLayout>
 }

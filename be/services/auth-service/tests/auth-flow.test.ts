@@ -199,6 +199,33 @@ describe('authentication vertical slice', () => {
     expect(response.body.requestId).toBe(requestId);
   });
 
+  it('isolates portal cookies through login, refresh and logout in the same browser', async () => {
+    const browser = request.agent(app(repository));
+    const credentials = { identifier: 'admin', password: 'CorrectPassword123!', clientType: 'web' };
+    const adminLogin = await browser.post('/api/v1/auth/login').set('x-clinic-portal', 'admin').send(credentials);
+    const patientLogin = await browser.post('/api/v1/auth/login').set('x-clinic-portal', 'patient').send(credentials);
+    expect(adminLogin.status).toBe(200);
+    expect(patientLogin.status).toBe(200);
+    const adminName = adminLogin.headers['set-cookie'][0].split('=')[0];
+    const patientName = patientLogin.headers['set-cookie'][0].split('=')[0];
+    expect(adminName).not.toBe(patientName);
+    expect(adminName).toMatch(/_admin$/);
+    expect(patientName).toMatch(/_patient$/);
+    expect((await browser.post('/api/v1/auth/refresh').set('x-clinic-portal', 'admin').send({})).status).toBe(200);
+    expect((await browser.post('/api/v1/auth/refresh').set('x-clinic-portal', 'patient').send({})).status).toBe(200);
+    await browser.post('/api/v1/auth/logout').set('x-clinic-portal', 'patient').send({}).expect(200);
+    await browser.post('/api/v1/auth/refresh').set('x-clinic-portal', 'patient').send({}).expect(401);
+    await browser.post('/api/v1/auth/refresh').set('x-clinic-portal', 'admin').send({}).expect(200);
+  });
+
+  it('does not use the legacy cookie when a portal has no session', async () => {
+    const browser = request.agent(app(repository));
+    await browser.post('/api/v1/auth/login').send({ identifier: 'admin', password: 'CorrectPassword123!', clientType: 'web' }).expect(200);
+    await browser.post('/api/v1/auth/refresh').set('x-clinic-portal', 'patient').send({}).expect(401);
+    await browser.post('/api/v1/auth/refresh').send({}).expect(200);
+    await browser.post('/api/v1/auth/refresh').set('x-clinic-portal', 'unknown').send({}).expect(400);
+  });
+
   it('does not reveal whether an identifier exists', async () => {
     const known = await request(app(repository)).post('/api/v1/auth/login').send({
       identifier: 'admin', password: 'WrongPassword123!', clientType: 'web',

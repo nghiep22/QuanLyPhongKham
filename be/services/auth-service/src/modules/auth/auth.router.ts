@@ -73,8 +73,18 @@ function metadata(request: Request) {
   };
 }
 
-function setRefreshCookie(response: Response, refreshToken: string) {
-  response.cookie(env.JWT_COOKIE_NAME, refreshToken, {
+// Portal selection isolates browser sessions. Permissions come from the authenticated principal.
+function refreshCookieName(request: Request) {
+  const portal = request.header('x-clinic-portal');
+  if (!portal) return env.JWT_COOKIE_NAME;
+  if (portal !== 'admin' && portal !== 'patient') {
+    throw new HttpError(400, 'INVALID_PORTAL', 'Cổng đăng nhập không hợp lệ.');
+  }
+  return `${env.JWT_COOKIE_NAME}_${portal}`;
+}
+
+function setRefreshCookie(request: Request, response: Response, refreshToken: string) {
+  response.cookie(refreshCookieName(request), refreshToken, {
     httpOnly: true,
     secure: env.JWT_COOKIE_SECURE,
     sameSite: 'strict',
@@ -83,8 +93,8 @@ function setRefreshCookie(response: Response, refreshToken: string) {
   });
 }
 
-function clearRefreshCookie(response: Response) {
-  response.clearCookie(env.JWT_COOKIE_NAME, {
+function clearRefreshCookie(request: Request, response: Response) {
+  response.clearCookie(refreshCookieName(request), {
     httpOnly: true,
     secure: env.JWT_COOKIE_SECURE,
     sameSite: 'strict',
@@ -106,7 +116,8 @@ async function authenticate(request: Request, auth: AuthService) {
 
 export function createAuthRouter(auth: AuthService) {
   const router = Router();
-  router.use((_request, response, next) => {
+  router.use((request, response, next) => {
+    refreshCookieName(request);
     response.set('cache-control', 'no-store');
     next();
   });
@@ -114,7 +125,7 @@ export function createAuthRouter(auth: AuthService) {
   router.post('/login', asyncRoute(async (request, response) => {
     const input = validate(loginSchema, request.body);
     const result = await auth.login({ ...input, ...metadata(request) }, response.locals.requestId);
-    if (input.clientType === 'web') setRefreshCookie(response, result.refreshToken);
+    if (input.clientType === 'web') setRefreshCookie(request, response, result.refreshToken);
     success(response, {
       accessToken: result.accessToken,
       expiresIn: result.expiresIn,
@@ -125,11 +136,11 @@ export function createAuthRouter(auth: AuthService) {
 
   router.post('/refresh', asyncRoute(async (request, response) => {
     const body = validate(refreshSchema, request.body ?? {});
-    const refreshToken = body.refreshToken ?? request.cookies[env.JWT_COOKIE_NAME];
+    const refreshToken = body.refreshToken ?? request.cookies[refreshCookieName(request)];
     if (!refreshToken) throw new HttpError(401, 'INVALID_REFRESH_TOKEN', 'Không tìm thấy refresh token.');
     try {
       const result = await auth.refresh(refreshToken, metadata(request), response.locals.requestId);
-      if (!body.refreshToken) setRefreshCookie(response, result.refreshToken);
+      if (!body.refreshToken) setRefreshCookie(request, response, result.refreshToken);
       success(response, {
         accessToken: result.accessToken,
         expiresIn: result.expiresIn,
@@ -137,23 +148,23 @@ export function createAuthRouter(auth: AuthService) {
         user: result.principal,
       });
     } catch (error) {
-      clearRefreshCookie(response);
+      clearRefreshCookie(request, response);
       throw error;
     }
   }));
 
   router.post('/logout', asyncRoute(async (request, response) => {
     const body = validate(refreshSchema, request.body ?? {});
-    const refreshToken = body.refreshToken ?? request.cookies[env.JWT_COOKIE_NAME];
+    const refreshToken = body.refreshToken ?? request.cookies[refreshCookieName(request)];
     await auth.logout(refreshToken, response.locals.requestId);
-    clearRefreshCookie(response);
+    clearRefreshCookie(request, response);
     success(response, { loggedOut: true });
   }));
 
   router.post('/logout-all', asyncRoute(async (request, response) => {
     const principal = await authenticate(request, auth);
     await auth.logoutAll(principal.userId, response.locals.requestId);
-    clearRefreshCookie(response);
+    clearRefreshCookie(request, response);
     success(response, { loggedOut: true, allDevices: true });
   }));
 
@@ -161,7 +172,7 @@ export function createAuthRouter(auth: AuthService) {
     const principal = await authenticate(request, auth);
     const body = validate(changePasswordSchema, request.body);
     await auth.changePassword(principal.userId, body.currentPassword, body.newPassword, response.locals.requestId);
-    clearRefreshCookie(response);
+    clearRefreshCookie(request, response);
     success(response, { passwordChanged: true, allSessionsRevoked: true });
   }));
 
@@ -176,7 +187,7 @@ export function createAuthRouter(auth: AuthService) {
   router.post('/password/reset', asyncRoute(async (request, response) => {
     const body = validate(resetPasswordSchema, request.body);
     await auth.resetPassword(body.token, body.newPassword, response.locals.requestId);
-    clearRefreshCookie(response);
+    clearRefreshCookie(request, response);
     success(response, { passwordChanged: true, allSessionsRevoked: true });
   }));
 

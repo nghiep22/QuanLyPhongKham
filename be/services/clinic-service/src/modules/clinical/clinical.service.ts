@@ -2,7 +2,7 @@ import { HttpError } from '../../shared/http/errors.js';
 import type { ClinicPrincipal } from '../identity/index.js';
 import type {
   AmendmentInput, ClinicalNotesInput, ClinicalRepository, DiagnosisInput, EncounterStatus,
-  FinalizeResultInput, OrderServiceInput, VitalSignsInput,
+  CorrectResultInput, FinalizeResultInput, OrderServiceInput, VitalSignsInput,
 } from './clinical.types.js';
 
 function errorNumber(error: unknown): number | undefined {
@@ -13,6 +13,9 @@ function errorNumber(error: unknown): number | undefined {
 
 function mapError(error: unknown): never {
   const code = errorNumber(error);
+  if (code === 54108) throw new HttpError(422, 'PAYMENT_RECEIPT_REQUIRED', 'Cần đối chiếu phiếu có dấu đỏ đã thanh toán tại lễ tân trước khi khám.');
+  if (code === 54109) throw new HttpError(409, 'CLINICAL_SERVICE_NOT_PAID', 'Dịch vụ chưa thanh toán đủ. Bệnh nhân cần đến lễ tân thanh toán và lấy dấu đỏ trước khi khám.');
+  if (code === 54103) throw new HttpError(409, 'CLINICAL_PAYMENT_BUSY', 'Lễ tân đang xử lý khoản thanh toán. Tải lại trước khi bắt đầu khám.');
   if (code === 53930) {
     throw new HttpError(409, 'CLINICAL_VERSION_CONFLICT', 'Nội dung khám đã được cập nhật ở phiên khác. Tải lại để đối chiếu.');
   }
@@ -46,6 +49,13 @@ function mapError(error: unknown): never {
   if (code === 53240) {
     throw new HttpError(409, 'CLINICAL_DRAFT_PRESCRIPTION', 'Đơn thuốc còn ở bản nháp. Mở kê đơn để phát hành hoặc hủy đơn trước khi hoàn tất.');
   }
+  if (code === 53282) throw new HttpError(409, 'ENCOUNTER_BILLING_BUSY', 'Nhà thuốc hoặc thu ngân đang xử lý lượt khám này. Hãy thử lại.');
+  if (code === 53283) throw new HttpError(409, 'SERVICE_ORDER_NOT_CANCELLABLE', 'Chỉ hủy được chỉ định chưa có kết quả; công khám không hủy riêng. Hãy tải lại hồ sơ.');
+  if (code === 53284) throw new HttpError(409, 'SERVICE_PAID_AT_REGISTRATION', 'Dịch vụ này đã thu cùng phí tiếp nhận. Cần hoàn phí tiếp nhận trước khi hủy.');
+  if (code === 53285) throw new HttpError(409, 'SERVICE_RESULT_LOCKED', 'Chỉ đính chính được kết quả đã chốt khi lượt khám còn đang khám. Sau khi ký, bác sĩ bổ sung bằng phụ lục.');
+  if (code === 53286) throw new HttpError(409, 'SERVICE_RESULT_CHANGED', 'Kết quả đã có phiên bản mới. Tải lại để đối chiếu trước khi đính chính.');
+  if (code === 53287) throw new HttpError(403, 'SERVICE_RESULT_NOT_OWNED', 'Kỹ thuật viên chỉ đính chính kết quả do mình nhập. Hãy báo bác sĩ phụ trách.');
+  if (code === 53281) throw new HttpError(422, 'SERVICE_ROOM_UNAVAILABLE', 'Phòng mặc định của dịch vụ không còn khả dụng. Liên hệ quản lý danh mục trước khi chỉ định.');
   if (code === 53271) {
     throw new HttpError(409, 'CLINICAL_SERVICE_NOT_PAID', 'Chỉ định chưa được quầy ghi nhận thanh toán.');
   }
@@ -70,11 +80,14 @@ function mapError(error: unknown): never {
 export class ClinicalService {
   constructor(private readonly repository: ClinicalRepository) {}
 
+  async careWorkspace(actor: ClinicPrincipal, requestId: string) {
+    try { return await this.repository.careWorkspace(actor, requestId); } catch (error) { mapError(error); }
+  }
   async branches(actor: ClinicPrincipal, requestId: string) {
     try { return await this.repository.branches(actor, requestId); } catch (error) { mapError(error); }
   }
-  async list(actor: ClinicPrincipal, branchPublicId: string, statuses: EncounterStatus[], requestId: string) {
-    try { return await this.repository.list(actor, branchPublicId, statuses, requestId); } catch (error) { mapError(error); }
+  async list(actor: ClinicPrincipal, branchPublicId: string, statuses: EncounterStatus[], query: string | undefined, requestId: string) {
+    try { return await this.repository.list(actor, branchPublicId, statuses, query, requestId); } catch (error) { mapError(error); }
   }
   async nextQueueTicket(actor: ClinicPrincipal, branchPublicId: string, requestId: string) {
     try { return await this.repository.nextQueueTicket(actor, branchPublicId, requestId); }
@@ -89,8 +102,8 @@ export class ClinicalService {
     catch (error) { mapError(error); }
   }
   async start(actor: ClinicPrincipal, encounterPublicId: string, roomPublicId: string | null,
-    queueBypassReason: string | null, requestId: string) {
-    try { await this.repository.start(actor, encounterPublicId, roomPublicId, queueBypassReason, requestId); }
+    queueBypassReason: string | null, requestId: string, paymentReceiptChecked = false) {
+    try { await this.repository.start(actor, encounterPublicId, roomPublicId, queueBypassReason, requestId, paymentReceiptChecked); }
     catch (error) { mapError(error); }
   }
   async updateNotes(actor: ClinicPrincipal, encounterPublicId: string, input: ClinicalNotesInput,
@@ -104,8 +117,21 @@ export class ClinicalService {
   async addDiagnosis(actor: ClinicPrincipal, encounterPublicId: string, input: DiagnosisInput, requestId: string) {
     try { return await this.repository.addDiagnosis(actor, encounterPublicId, input, requestId); } catch (error) { mapError(error); }
   }
+  async updateDiagnosis(actor: ClinicPrincipal, encounterPublicId: string, diagnosisPublicId: string,
+    input: DiagnosisInput & { reason: string }, expectedRowVersion: string, requestId: string) {
+    try { await this.repository.updateDiagnosis(actor, encounterPublicId, diagnosisPublicId, input, expectedRowVersion, requestId); }
+    catch (error) { mapError(error); }
+  }
   async orderService(actor: ClinicPrincipal, encounterPublicId: string, input: OrderServiceInput, requestId: string) {
     try { return await this.repository.orderService(actor, encounterPublicId, input, requestId); } catch (error) { mapError(error); }
+  }
+  async cancelServiceOrder(actor: ClinicPrincipal, encounterPublicId: string, servicePublicId: string,
+    reason: string, expectedRowVersion: string, requestId: string) {
+    try { await this.repository.cancelServiceOrder(actor, encounterPublicId, servicePublicId, reason, expectedRowVersion, requestId); }
+    catch (error) { mapError(error); }
+  }
+  async correctResult(actor: ClinicPrincipal, servicePublicId: string, input: CorrectResultInput, requestId: string) {
+    try { return await this.repository.correctResult(actor, servicePublicId, input, requestId); } catch (error) { mapError(error); }
   }
   async finalizeResult(actor: ClinicPrincipal, servicePublicId: string, input: FinalizeResultInput, requestId: string) {
     try { return await this.repository.finalizeResult(actor, servicePublicId, input, requestId); } catch (error) { mapError(error); }

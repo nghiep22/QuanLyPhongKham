@@ -2,19 +2,20 @@ import type { NextFunction, Request, Response } from 'express';
 import { Router } from 'express';
 import { z } from 'zod';
 import { HttpError } from '../../shared/http/errors.js';
+import { money, quantity } from '../../shared/http/decimal-amounts.js';
 import type { PrincipalAuthenticator } from '../identity/index.js';
 import { BillingService } from './billing.service.js';
 
 const guid = z.guid();
 const uuid = z.uuid();
-const money = z.number().min(0).max(999_999_999_999).refine((value) => Number.isInteger(value * 100));
 const positiveMoney = money.refine((value) => value > 0);
 const method = z.enum(['CASH', 'CARD', 'BANK_TRANSFER', 'EWALLET', 'OTHER']);
 const branchQuery = z.object({ branchPublicId: guid }).strict();
+const workspaceQuery = branchQuery.extend({ query: z.string().trim().max(100).optional(),
+  encounterPublicId: guid.optional() }).strict();
 const createInvoice = z.object({ supersedesInvoicePublicId: guid.nullable().optional() }).strict();
 const manualItem = z.object({ code: z.string().trim().max(40).nullable().optional(), name: z.string().trim().min(2).max(300),
-  quantity: z.number().positive().max(999_999_999).refine((value) => Number.isInteger(value * 1000)),
-  unitPrice: money, discountAmount: money.optional(), taxRatePercent: z.number().min(0).max(100).optional() }).strict();
+  quantity, unitPrice: money, discountAmount: money.optional(), taxRatePercent: z.number().min(0).max(100).optional() }).strict();
 const insurance = z.object({ amount: money }).strict();
 const issue = z.object({ dueAtUtc: z.iso.datetime({ offset: true }).nullable().optional() }).strict();
 const financial = z.object({ amount: positiveMoney, method, externalTransactionId: z.string().trim().min(1).max(150).nullable().optional(),
@@ -27,6 +28,7 @@ const refund = z.object({ amount: positiveMoney, method, externalTransactionId: 
     if (value.method !== 'CASH' && !value.externalTransactionId)
       context.addIssue({ code: 'custom', path: ['externalTransactionId'], message: 'Mã giao dịch là bắt buộc.' });
   });
+const detailedRefund = refund.safeExtend({ reason: z.string().trim().min(10).max(500) });
 const reasonBody = z.object({ reason: z.string().trim().min(5).max(500) }).strict();
 
 function validate<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -55,8 +57,26 @@ export function createBillingRouter(auth: PrincipalAuthenticator, service: Billi
     const current = await actor(req, auth); success(res, await service.run(() => db.branches(current, res.locals.requestId)));
   }));
   router.get('/billing/workspace', route(async (req, res) => {
+    const { branchPublicId, ...filter } = validate(workspaceQuery, req.query); const current = await actor(req, auth);
+    success(res, await service.run(() => db.workspace(current, branchPublicId, filter, res.locals.requestId)));
+  }));
+  router.get('/billing/service-refunds', route(async (req, res) => {
     const { branchPublicId } = validate(branchQuery, req.query); const current = await actor(req, auth);
-    success(res, await service.run(() => db.workspace(current, branchPublicId, res.locals.requestId)));
+    success(res, await service.run(() => db.serviceRefunds(current, branchPublicId, res.locals.requestId)));
+  }));
+  router.post('/billing/service-refunds/:serviceId', route(async (req, res) => {
+    const input = validate(detailedRefund, req.body); const current = await actor(req, auth);
+    const serviceId = validate(guid, req.params.serviceId);
+    success(res, { publicId: await service.run(() => db.refundService(current, serviceId, input, key(req), res.locals.requestId)) }, 201);
+  }));
+  router.get('/billing/medicine-return-refunds', route(async (req, res) => {
+    const { branchPublicId } = validate(branchQuery, req.query); const current = await actor(req, auth);
+    success(res, await service.run(() => db.medicineRefunds(current, branchPublicId, res.locals.requestId)));
+  }));
+  router.post('/billing/medicine-return-refunds/:dispensationId', route(async (req, res) => {
+    const input = validate(detailedRefund, req.body); const current = await actor(req, auth);
+    const dispensationId = validate(guid, req.params.dispensationId);
+    success(res, { publicId: await service.run(() => db.refundMedicineReturn(current, dispensationId, input, key(req), res.locals.requestId)) }, 201);
   }));
   router.get('/invoices/:invoiceId', route(async (req, res) => {
     const current = await actor(req, auth); const invoiceId = validate(guid, req.params.invoiceId);

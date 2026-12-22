@@ -15,6 +15,12 @@ const employmentStatus = z.enum(['ACTIVE', 'ON_LEAVE', 'SUSPENDED', 'TERMINATED'
 const gender = z.enum(['MALE', 'FEMALE', 'OTHER']);
 const rowVersion = '[A-Za-z0-9+/]{11}=';
 const etagPattern = new RegExp(`^"(${rowVersion})(?::(${rowVersion}))?"$`);
+const portrait = z.string().max(409600).pipe(z.base64()).refine((value) => {
+  const bytes = Buffer.from(value, 'base64');
+  return bytes.length >= 128 && bytes.length <= 307200
+    && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
+    && bytes.at(-2) === 0xff && bytes.at(-1) === 0xd9;
+}, 'Ảnh bác sĩ phải là JPEG có dung lượng tối đa 300 KB.');
 
 const listSchema = z.object({
   query: z.string().trim().max(100).optional(),
@@ -57,6 +63,7 @@ const updateSchema = createBaseSchema.omit({
 }).safeExtend({
   employmentStatus,
   terminationDate: dateOnly.optional(),
+  portraitBase64: portrait.nullable().optional(),
 }).superRefine((value, context) => {
   if (value.employmentStatus === 'TERMINATED' && !value.terminationDate) {
     context.addIssue({ code: 'custom', path: ['terminationDate'], message: 'Nhân viên nghỉ việc phải có ngày nghỉ.' });

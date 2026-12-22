@@ -1,17 +1,31 @@
 import { executeCommand, sql } from '../../infrastructure/database/sql-database.js';
+import { limitedRows } from '../../shared/database/limited-rows.js';
 import type { ClinicPrincipal } from '../identity/index.js';
-import type { BatchInput, MedicineInput, PharmacyRepository, PrescriptionInput, PrescriptionItemInput } from './pharmacy.types.js';
+import type { BatchInput, MedicineBatch, MedicineInput, MedicineReturnInput, PharmacyRepository, PrescriptionInput, PrescriptionItemInput, WorkspaceFilter } from './pharmacy.types.js';
 
 type Row = Record<string, unknown>;
 const ctx = (actor: ClinicPrincipal, requestId: string) => ({ actorUserId: actor.userId, requestId });
 const actorParam = (actor: ClinicPrincipal) => ({ name: 'actor_user_id', type: sql.BigInt, value: actor.userId });
-const uid = (name: string, value: string) => ({ name, type: sql.UniqueIdentifier, value });
+const uid = (name: string, value: string | null) => ({ name, type: sql.UniqueIdentifier, value });
 const out = (name: string) => ({ name, type: sql.UniqueIdentifier, value: null, direction: 'output' as const });
+const version = (value: string) => ({ name: 'expected_version', type: sql.VarBinary(8), value: Buffer.from(value, 'base64') });
+const itemParams = (input: PrescriptionItemInput) => [uid('medicine_public_id', input.medicinePublicId),
+  { name: 'prescribed_quantity', type: sql.Decimal(18, 3), value: input.prescribedQuantity },
+  { name: 'dose', type: sql.NVarChar(100), value: input.dose },
+  { name: 'frequency', type: sql.NVarChar(100), value: input.frequency },
+  { name: 'duration_days', type: sql.SmallInt, value: input.durationDays ?? null },
+  { name: 'timing_instruction', type: sql.NVarChar(200), value: input.timingInstruction ?? null },
+  { name: 'usage_instruction', type: sql.NVarChar(1000), value: input.usageInstruction },
+  { name: 'allergy_override_reason', type: sql.NVarChar(500), value: input.allergyOverrideReason ?? null }];
 const date = (value: unknown) => value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
 const utc = (value: unknown) => value == null ? null : value instanceof Date ? value.toISOString() : String(value);
 const str = (value: unknown) => value == null ? null : String(value);
 const id = (value: unknown) => String(value);
 const rows = (result: Awaited<ReturnType<typeof executeCommand<Row>>>) => result.recordsets as unknown as Row[][];
+const mapBatch = (r: Row): MedicineBatch => ({ publicId: id(r.publicId), medicinePublicId: id(r.medicinePublicId),
+  locationPublicId: id(r.locationPublicId), batchNumber: id(r.batchNumber), expiryDate: date(r.expiryDate),
+  status: id(r.status), salePrice: id(r.salePrice), quantityOnHand: id(r.quantityOnHand),
+  availableQuantity: id(r.availableQuantity) });
 const allergenNames = (value: unknown): string[] => {
   if (typeof value !== 'string') return [];
   try {
@@ -25,9 +39,12 @@ export class SqlPharmacyRepository implements PharmacyRepository {
     const result = await executeCommand<Row>('dbo.sp_clinic_pharmacy_branches', [actorParam(actor)], ctx(actor, requestId));
     return result.recordset.map((r) => ({ publicId: id(r.publicId), code: id(r.code), name: id(r.name), timezoneName: id(r.timezoneName) }));
   }
-  async workspace(actor: ClinicPrincipal, branchPublicId: string, requestId: string) {
+  async workspace(actor: ClinicPrincipal, branchPublicId: string, filter: WorkspaceFilter, requestId: string) {
     const sets = rows(await executeCommand<Row>('dbo.sp_clinic_pharmacy_workspace', [actorParam(actor),
-      uid('branch_public_id', branchPublicId)], ctx(actor, requestId)));
+      uid('branch_public_id', branchPublicId),
+      { name: 'query', type: sql.NVarChar(100), value: filter.query || null },
+      uid('encounter_public_id', filter.encounterPublicId ?? null)], ctx(actor, requestId)));
+    const prescriptions = limitedRows(sets[3] ?? [], 150);
     return {
       locations: (sets[0] ?? []).map((r) => ({ publicId: id(r.publicId), code: id(r.code), name: id(r.name),
         type: id(r.type), isDispensing: Boolean(r.isDispensing) })),
@@ -35,17 +52,20 @@ export class SqlPharmacyRepository implements PharmacyRepository {
         brandName: str(r.brandName), activeIngredient: id(r.activeIngredient), strength: id(r.strength),
         dosageForm: id(r.dosageForm), route: id(r.route), baseUnit: id(r.baseUnit),
         salePrice: id(r.salePrice), isActive: Boolean(r.isActive), allergenNames: allergenNames(r.allergensJson) })),
-      batches: (sets[2] ?? []).map((r) => ({ publicId: id(r.publicId), medicinePublicId: id(r.medicinePublicId),
-        locationPublicId: id(r.locationPublicId), batchNumber: id(r.batchNumber), expiryDate: date(r.expiryDate),
-        status: id(r.status), salePrice: id(r.salePrice), quantityOnHand: id(r.quantityOnHand),
-        availableQuantity: id(r.availableQuantity) })),
-      prescriptions: (sets[3] ?? []).map((r) => ({ publicId: id(r.publicId), code: id(r.code), status: id(r.status),
+      batches: (sets[2] ?? []).map(mapBatch),
+      prescriptionsTruncated: prescriptions.truncated,
+      prescriptions: prescriptions.items.map((r) => ({ publicId: id(r.publicId), code: id(r.code), status: id(r.status),
         encounterPublicId: id(r.encounterPublicId), patientPublicId: id(r.patientPublicId),
         patientCode: id(r.patientCode), patientName: id(r.patientName), issuedAtUtc: utc(r.issuedAtUtc),
         validUntil: r.validUntil == null ? null : date(r.validUntil), itemCount: Number(r.itemCount) })),
       lowStock: (sets[4] ?? []).map((r) => ({ medicinePublicId: id(r.medicinePublicId),
         medicineName: id(r.medicineName), availableQuantity: id(r.availableQuantity), reorderLevel: id(r.reorderLevel) })),
     };
+  }
+  async listDispensingBatches(actor: ClinicPrincipal, dispensationId: string, prescriptionItemId: string, requestId: string) {
+    const result = await executeCommand<Row>('dbo.sp_clinic_list_dispensing_batches', [actorParam(actor),
+      uid('dispensation_public_id', dispensationId), uid('prescription_item_public_id', prescriptionItemId)], ctx(actor, requestId));
+    return result.recordset.map(mapBatch);
   }
   async get(actor: ClinicPrincipal, publicId: string, requestId: string) {
     const sets = rows(await executeCommand<Row>('dbo.sp_clinic_get_prescription', [actorParam(actor),
@@ -72,13 +92,15 @@ export class SqlPharmacyRepository implements PharmacyRepository {
         prescribedQuantity: id(x.prescribedQuantity), dispensedQuantity: id(x.dispensedQuantity),
         dose: id(x.dose), frequency: id(x.frequency), durationDays: x.durationDays == null ? null : Number(x.durationDays),
         timingInstruction: str(x.timingInstruction), usageInstruction: id(x.usageInstruction),
-        allergenNames: allergenNames(x.allergensJson), allergyOverrideReason: str(x.allergyOverrideReason) })),
+        allergenNames: allergenNames(x.allergensJson), allergyOverrideReason: str(x.allergyOverrideReason),
+        rowVersion: Buffer.from(x.rowVersion as Buffer).toString('base64') })),
       dispensations: (sets[2] ?? []).map((x) => ({ publicId: id(x.publicId), code: id(x.code), status: id(x.status),
-        locationPublicId: id(x.locationPublicId), openedAtUtc: utc(x.openedAtUtc)!, completedAtUtc: utc(x.completedAtUtc) })),
+        locationPublicId: id(x.locationPublicId), openedAtUtc: utc(x.openedAtUtc)!, completedAtUtc: utc(x.completedAtUtc),
+        handedOverAtUtc: utc(x.handedOverAtUtc) })),
       dispensedItems: (sets[3] ?? []).map((x) => ({ publicId: id(x.publicId), dispensationPublicId: id(x.dispensationPublicId),
         prescriptionItemPublicId: id(x.prescriptionItemPublicId), batchPublicId: id(x.batchPublicId),
         batchNumber: id(x.batchNumber), quantity: id(x.quantity), unitPrice: id(x.unitPrice),
-        dispensedAtUtc: utc(x.dispensedAtUtc)!, reversed: Boolean(x.reversed),
+        dispensedAtUtc: utc(x.dispensedAtUtc)!, reversed: Boolean(x.reversed), returnedQuantity: id(x.returnedQuantity ?? '0'),
         allergyOverrideReason: str(x.allergyOverrideReason) })),
       drugAllergies: (sets[4] ?? []).map((x) => ({ allergenName: id(x.allergenName),
         severity: id(x.severity), reaction: str(x.reaction) })),
@@ -130,16 +152,18 @@ export class SqlPharmacyRepository implements PharmacyRepository {
   }
   async addItem(actor: ClinicPrincipal, prescriptionId: string, input: PrescriptionItemInput, requestId: string) {
     return this.create(actor, 'dbo.sp_clinic_add_prescription_item', [uid('prescription_public_id', prescriptionId),
-      uid('medicine_public_id', input.medicinePublicId),
-      { name: 'prescribed_quantity', type: sql.Decimal(18, 3), value: input.prescribedQuantity },
-      { name: 'dose', type: sql.NVarChar(100), value: input.dose },
-      { name: 'frequency', type: sql.NVarChar(100), value: input.frequency },
-      { name: 'duration_days', type: sql.SmallInt, value: input.durationDays ?? null },
-      { name: 'timing_instruction', type: sql.NVarChar(200), value: input.timingInstruction ?? null },
-      { name: 'usage_instruction', type: sql.NVarChar(1000), value: input.usageInstruction },
-      { name: 'sort_order', type: sql.SmallInt, value: input.sortOrder ?? 0 },
-      { name: 'allergy_override_reason', type: sql.NVarChar(500), value: input.allergyOverrideReason ?? null }],
+      ...itemParams(input), { name: 'sort_order', type: sql.SmallInt, value: input.sortOrder ?? 0 }],
     'item_public_id', requestId);
+  }
+  updateItem(actor: ClinicPrincipal, prescriptionId: string, itemId: string, input: PrescriptionItemInput,
+    rowVersion: string, requestId: string) {
+    return this.command(actor, 'dbo.sp_clinic_update_prescription_item', [uid('prescription_public_id', prescriptionId),
+      uid('item_public_id', itemId), version(rowVersion), ...itemParams(input),
+      { name: 'sort_order', type: sql.SmallInt, value: input.sortOrder ?? null }], requestId);
+  }
+  removeItem(actor: ClinicPrincipal, prescriptionId: string, itemId: string, rowVersion: string, requestId: string) {
+    return this.command(actor, 'dbo.sp_clinic_remove_prescription_item', [uid('prescription_public_id', prescriptionId),
+      uid('item_public_id', itemId), version(rowVersion)], requestId);
   }
   private async command(actor: ClinicPrincipal, procedure: string, parameters: Parameters<typeof executeCommand>[1], requestId: string) {
     await executeCommand(procedure, [actorParam(actor), ...parameters], ctx(actor, requestId));
@@ -185,6 +209,13 @@ export class SqlPharmacyRepository implements PharmacyRepository {
       { name: 'reason', type: sql.NVarChar(500), value: reason },
       { name: 'sellable_inspection_confirmed', type: sql.Bit, value: sellableInspectionConfirmed }],
     'movement_public_id', requestId);
+  }
+  returnMedicine(actor: ClinicPrincipal, itemId: string, input: MedicineReturnInput, idempotencyKey: string, requestId: string) {
+    return this.create(actor, 'dbo.sp_clinic_return_medicine', [uid('dispensation_item_public_id', itemId),
+      { name: 'quantity', type: sql.Decimal(18, 3), value: input.quantity },
+      uid('return_location_public_id', input.returnLocationPublicId),
+      { name: 'reason', type: sql.NVarChar(500), value: input.reason }, uid('idempotency_key', idempotencyKey)],
+    'return_public_id', requestId);
   }
   async reconcile(actor: ClinicPrincipal, branchId: string, requestId: string) {
     const result = await executeCommand<Row>('dbo.sp_clinic_reconcile_stock', [actorParam(actor),

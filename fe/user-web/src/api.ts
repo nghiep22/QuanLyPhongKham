@@ -1,4 +1,5 @@
 import { ApiClientError, createApiClient } from '@clinic/generated-api-client'
+import { BookingAttemptError } from '@clinic/patient-appointments'
 
 let accessToken: string | null = null
 const configuredBaseUrl = import.meta.env.VITE_API_BASE_URL?.replace(/\/api\/v1\/?$/, '') ?? 'http://localhost:5000'
@@ -13,11 +14,13 @@ const apiBaseUrl = (() => {
 })()
 export const api = createApiClient({
   baseUrl: apiBaseUrl,
+  webPortal: 'patient',
   getAccessToken: async () => accessToken,
 })
 export function setAccessToken(token: string | null) { accessToken = token }
 
 export function errorMessage(error: unknown) {
+  if (error instanceof BookingAttemptError) return error.message
   if (!(error instanceof ApiClientError)) return 'Không thể kết nối hệ thống. Vui lòng thử lại.'
   const messages: Record<string, string> = {
     SLOT_CONFLICT: 'Khung giờ vừa được người khác giữ. Hãy tìm lại lịch.',

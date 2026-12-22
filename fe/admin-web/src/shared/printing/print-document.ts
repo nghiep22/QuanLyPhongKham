@@ -301,18 +301,17 @@ export function buildPrintDocumentHtml(model: PrintDocumentModel): string {
 </html>`
 }
 
-export function openPrintDocument(model: PrintDocumentModel): boolean {
-  if (typeof window === 'undefined') {
-    return false
-  }
+export function openPrintWindow(): Window | null {
+  if (typeof window === 'undefined') return null
+  const target = window.open('', '_blank', 'popup,width=980,height=760')
+  if (target) target.opener = null
+  return target
+}
 
-  const printWindow = window.open('', '_blank', 'popup,width=980,height=760')
-  if (!printWindow) {
-    return false
-  }
+export function openPrintDocument(model: PrintDocumentModel, printWindow = openPrintWindow()): boolean {
+  if (!printWindow || printWindow.closed) return false
 
   try {
-    printWindow.opener = null
     printWindow.document.open()
     printWindow.document.write(buildPrintDocumentHtml(model))
     printWindow.document.close()

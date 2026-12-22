@@ -3,6 +3,7 @@ import type { DoctorWorkingSchedule } from '@clinic/generated-api-types'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { apiClient } from '../../shared/api/client'
+import { CollapsiblePanel } from '../../shared/ui/collapsible-panel'
 
 const weekdays = ['', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy', 'Chủ nhật']
 const labels = {
@@ -149,10 +150,10 @@ export function DoctorSchedulesPage() {
       <p>Xác nhận ca được đề xuất hoặc báo bận ngay trên ca đã công bố.</p></div></header>
     {schedules.isLoading ? <div className="page-state">Đang tải lịch…</div>
       : schedules.error ? <div className="page-state error-state">{errorMessage(schedules.error)}</div>
-        : schedules.data?.data.length ? <section className="schedule-list">
+        : schedules.data?.data.length ? <CollapsiblePanel title="Ca làm việc của tôi" detail={`${schedules.data.data.length} ca`} scrollable>
           {schedules.data.data.map((schedule) => <ScheduleDecision key={schedule.publicId} schedule={schedule} />)}
-        </section> : <div className="page-state panel">Chưa có ca làm việc nào được đề xuất.</div>}
-    <section className="schedule-list"><h2>Yêu cầu báo bận</h2>
+        </CollapsiblePanel> : <div className="page-state panel">Chưa có ca làm việc nào được đề xuất.</div>}
+    <CollapsiblePanel title="Yêu cầu báo bận" detail={`${timeOff.data?.data.length ?? 0} yêu cầu`} defaultOpen={false} scrollable>
       {timeOff.isLoading ? <div className="page-state">Đang tải yêu cầu…</div>
         : timeOff.error ? <div className="page-state error-state">{errorMessage(timeOff.error)}</div>
           : timeOff.data?.data.length ? timeOff.data.data.map((item) => <article className="panel schedule-card" key={item.publicId}>
@@ -163,6 +164,6 @@ export function DoctorSchedulesPage() {
               onClick={() => cancel.mutate(item.publicId)}>Hủy yêu cầu</button>}
           </article>) : <div className="page-state panel">Chưa có yêu cầu báo bận.</div>}
       {cancel.error && <div className="form-error" role="alert">{errorMessage(cancel.error)}</div>}
-    </section>
+    </CollapsiblePanel>
   </>
 }

@@ -49,12 +49,10 @@ BEGIN TRY
       @branch_id bigint=(SELECT branch_id FROM dbo.branches WHERE branch_code='MAIN'),@business_date date;
     EXEC dbo.sp_get_branch_business_date @branch_id,NULL,@business_date OUTPUT;
     DECLARE @branch_public_id uniqueidentifier=(SELECT public_id FROM dbo.branches WHERE branch_id=@branch_id),
-      @doctor_id bigint=(SELECT TOP(1) d.doctor_id FROM dbo.doctors d
-        JOIN dbo.doctor_branch_assignments a ON a.doctor_id=d.doctor_id AND a.branch_id=@branch_id AND a.is_active=1
-        WHERE d.is_active=1 ORDER BY d.doctor_id),
+      @specialty_id bigint=(SELECT specialty_id FROM dbo.specialties WHERE specialty_code='GENERAL'),
       @service_id bigint=(SELECT TOP(1) service_id FROM dbo.services WHERE is_active=1 ORDER BY service_id);
-    IF @branch_id IS NULL OR @doctor_id IS NULL OR @service_id IS NULL
-      THROW 55952,N'Thiếu seed chi nhánh, bác sĩ hoặc dịch vụ.',1;
+    IF @branch_id IS NULL OR @specialty_id IS NULL OR @service_id IS NULL
+      THROW 55952,N'Thiếu seed chi nhánh, chuyên khoa hoặc dịch vụ.',1;
 
     INSERT dbo.users(username,password_hash,display_name,status)
     VALUES(CONCAT(N'billing-admin-',@suffix),REPLICATE('x',60),N'Billing Admin','ACTIVE');
@@ -64,6 +62,18 @@ BEGIN TRY
     EXEC sys.sp_set_session_context @key=N'request_id',@value=@request_id;
     EXEC sys.sp_set_session_context @key=N'actor_user_id',@value=@admin_id;
     EXEC sys.sp_set_session_context @key=N'branch_id',@value=@branch_id;
+
+    DECLARE @doctor_id bigint,@doctor_user_id bigint,@employee_id bigint,
+      @doctor_username nvarchar(80)=CONCAT(N'billing-doctor-',@suffix),
+      @doctor_code varchar(30)=CONCAT('BD',LEFT(@suffix,20)),
+      @doctor_license nvarchar(100)=CONCAT(N'BILLING-',@suffix),
+      @license_expiry date=DATEADD(YEAR,1,@business_date),@doctor_password varchar(255)=REPLICATE('x',60);
+    EXEC dbo.sp_create_staff_account @actor_user_id=@admin_id,@branch_id=@branch_id,
+      @username=@doctor_username,@password_hash=@doctor_password,
+      @employee_code=@doctor_code,@employee_type='DOCTOR',@full_name=N'Bác sĩ kiểm thử thu ngân',
+      @hire_date=@business_date,@medical_license_no=@doctor_license,@license_issued_date=@business_date,
+      @license_expiry_date=@license_expiry,@default_slot_minutes=30,@specialty_id=@specialty_id,
+      @user_id=@doctor_user_id OUTPUT,@employee_id=@employee_id OUTPUT,@doctor_id=@doctor_id OUTPUT;
 
     DECLARE @patient_id bigint,@patient_public_id uniqueidentifier;
     EXEC dbo.sp_create_patient @actor_user_id=@admin_id,@branch_id=@branch_id,
@@ -111,8 +121,8 @@ BEGIN TRY
     IF NOT EXISTS (SELECT 1 FROM dbo.invoices WHERE invoice_id=@invoice_id AND status='ISSUED')
       OR (SELECT COUNT(*) FROM dbo.invoice_items WHERE invoice_id=@invoice_id)<>2
       THROW 55955,N'Phát hành không đồng bộ và khóa đúng charge.',1;
-    IF NOT EXISTS (SELECT 1 FROM dbo.outbox_events WHERE aggregate_id=CONVERT(varchar(36),@invoice_public_id)
-      AND event_type='INVOICE_ISSUED') THROW 55956,N'Phát hành thiếu outbox.',1;
+    IF (SELECT COUNT(*) FROM dbo.outbox_events WHERE aggregate_id=CONVERT(varchar(36),@invoice_public_id)
+      AND event_type='INVOICE_ISSUED')<>1 THROW 55956,N'Phát hành và gửi lại phải có đúng một sự kiện outbox.',1;
 
     DECLARE @first_amount decimal(19,2)=ROUND(@payable/2,2),@second_amount decimal(19,2),
       @payment_one uniqueidentifier,@payment_one_replay uniqueidentifier,@payment_two uniqueidentifier,

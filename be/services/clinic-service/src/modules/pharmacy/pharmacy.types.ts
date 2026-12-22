@@ -11,8 +11,9 @@ export type MedicineBatch = { publicId: string; medicinePublicId: string; locati
 export type PrescriptionSummary = { publicId: string; code: string; status: string; encounterPublicId: string;
   patientPublicId: string; patientCode: string; patientName: string; issuedAtUtc: string | null;
   validUntil: string | null; itemCount: number };
+export type WorkspaceFilter = { query?: string | undefined; encounterPublicId?: string | undefined };
 export type PharmacyWorkspace = { locations: PharmacyLocation[]; medicines: Medicine[]; batches: MedicineBatch[];
-  prescriptions: PrescriptionSummary[]; lowStock: Array<{ medicinePublicId: string; medicineName: string;
+  prescriptions: PrescriptionSummary[]; prescriptionsTruncated: boolean; lowStock: Array<{ medicinePublicId: string; medicineName: string;
     availableQuantity: string; reorderLevel: string }> };
 export type PrescriptionDetail = PrescriptionSummary & {
   branch: { publicId: string; code: string; name: string; timezoneName: string;
@@ -25,12 +26,12 @@ export type PrescriptionDetail = PrescriptionSummary & {
   items: Array<{ publicId: string; medicinePublicId: string; medicineName: string; strength: string;
     dosageForm: string; route: string; prescribedQuantity: string; dispensedQuantity: string;
     dose: string; frequency: string; durationDays: number | null; timingInstruction: string | null;
-    usageInstruction: string; allergenNames: string[]; allergyOverrideReason: string | null }>;
+    usageInstruction: string; allergenNames: string[]; allergyOverrideReason: string | null; rowVersion: string }>;
   dispensations: Array<{ publicId: string; code: string; status: string; locationPublicId: string;
-    openedAtUtc: string; completedAtUtc: string | null }>;
+    openedAtUtc: string; completedAtUtc: string | null; handedOverAtUtc: string | null }>;
   dispensedItems: Array<{ publicId: string; dispensationPublicId: string; prescriptionItemPublicId: string;
     batchPublicId: string; batchNumber: string; quantity: string; unitPrice: string;
-    dispensedAtUtc: string; reversed: boolean; allergyOverrideReason: string | null }>;
+    dispensedAtUtc: string; reversed: boolean; returnedQuantity: string; allergyOverrideReason: string | null }>;
   drugAllergies: Array<{ allergenName: string; severity: string; reaction: string | null }>;
   allergyAlerts: Array<{ prescriptionItemPublicId: string; medicinePublicId: string; medicineName: string;
     allergenName: string; severity: string; reaction: string | null; prescribingOverrideReason: string | null }>;
@@ -39,6 +40,7 @@ export type ReconciliationDifference = { locationPublicId: string; batchPublicId
   batchNumber: string; balanceQuantity: string; ledgerQuantity: string };
 export type MedicineInput = { code: string; genericName: string; activeIngredient: string; strength: string;
   dosageForm: string; route: string; baseUnit: string; salePrice: number; allergenNames: string[] };
+export type MedicineReturnInput = { quantity: number; returnLocationPublicId: string; reason: string };
 export type BatchInput = { branchPublicId: string; medicinePublicId: string; batchNumber: string;
   expiryDate: string; purchasePrice: number; salePrice: number };
 export type PrescriptionInput = { validDays: number; clinicalNotes?: string | null;
@@ -49,7 +51,9 @@ export type PrescriptionItemInput = { medicinePublicId: string; prescribedQuanti
 
 export interface PharmacyRepository {
   branches(actor: ClinicPrincipal, requestId: string): Promise<PharmacyBranch[]>;
-  workspace(actor: ClinicPrincipal, branchPublicId: string, requestId: string): Promise<PharmacyWorkspace>;
+  workspace(actor: ClinicPrincipal, branchPublicId: string, filter: WorkspaceFilter, requestId: string): Promise<PharmacyWorkspace>;
+  listDispensingBatches(actor: ClinicPrincipal, dispensationId: string, prescriptionItemId: string,
+    requestId: string): Promise<MedicineBatch[]>;
   get(actor: ClinicPrincipal, publicId: string, requestId: string): Promise<PrescriptionDetail>;
   createMedicine(actor: ClinicPrincipal, input: MedicineInput, requestId: string): Promise<string>;
   createBatch(actor: ClinicPrincipal, input: BatchInput, requestId: string): Promise<string>;
@@ -57,6 +61,9 @@ export interface PharmacyRepository {
     type: 'WAREHOUSE' | 'PHARMACY' | 'CABINET' | 'QUARANTINE'; isDispensing: boolean }, requestId: string): Promise<string>;
   createPrescription(actor: ClinicPrincipal, encounterId: string, input: PrescriptionInput, requestId: string): Promise<string>;
   addItem(actor: ClinicPrincipal, prescriptionId: string, input: PrescriptionItemInput, requestId: string): Promise<string>;
+  updateItem(actor: ClinicPrincipal, prescriptionId: string, itemId: string, input: PrescriptionItemInput,
+    rowVersion: string, requestId: string): Promise<void>;
+  removeItem(actor: ClinicPrincipal, prescriptionId: string, itemId: string, rowVersion: string, requestId: string): Promise<void>;
   issue(actor: ClinicPrincipal, prescriptionId: string, requestId: string): Promise<void>;
   cancelPrescription(actor: ClinicPrincipal, prescriptionId: string, reason: string, requestId: string): Promise<void>;
   receive(actor: ClinicPrincipal, locationId: string, batchId: string, quantity: number,
@@ -70,5 +77,7 @@ export interface PharmacyRepository {
   reverse(actor: ClinicPrincipal, dispensationItemId: string, returnLocationId: string,
     disposition: 'SELLABLE' | 'QUARANTINE', reason: string, sellableInspectionConfirmed: boolean,
     requestId: string): Promise<string>;
+  returnMedicine(actor: ClinicPrincipal, dispensationItemId: string, input: MedicineReturnInput,
+    idempotencyKey: string, requestId: string): Promise<string>;
   reconcile(actor: ClinicPrincipal, branchId: string, requestId: string): Promise<ReconciliationDifference[]>;
 }

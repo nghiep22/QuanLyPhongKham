@@ -27,7 +27,7 @@ function appointment(row: Row): Appointment {
     patient: { publicId: String(row.patientPublicId), code: String(row.patientCode), fullName: String(row.patientName) },
     doctor: { publicId: String(row.doctorPublicId), fullName: String(row.doctorName) },
     service: { publicId: String(row.servicePublicId), code: String(row.serviceCode), name: String(row.serviceName) },
-    roomName: String(row.roomName), rowVersion: Buffer.from(row.rowVersion as Uint8Array).toString('base64'),
+    roomName: String(row.roomName), roomLocation: row.roomLocation == null ? null : String(row.roomLocation), rowVersion: Buffer.from(row.rowVersion as Uint8Array).toString('base64'),
   };
 }
 
@@ -258,13 +258,15 @@ export class SqlAppointmentRepository implements AppointmentRepository {
   }
 
   async listAdmin(actor: ClinicPrincipal, branchPublicId: string, serviceDate: string, requestId: string,
-    status?: AppointmentStatus, query?: string) {
+    status?: AppointmentStatus, query?: string, endDate?: string, overdueOnly = false) {
     const result = await executeCommand<Row>('dbo.sp_clinic_list_admin_appointments', [
       { name: 'actor_user_id', type: sql.BigInt, value: actor.userId },
       { name: 'branch_public_id', type: sql.UniqueIdentifier, value: branchPublicId },
       { name: 'service_date_local', type: sql.Date, value: serviceDate },
       { name: 'status', type: sql.VarChar(20), value: status ?? null },
       { name: 'query', type: sql.NVarChar(100), value: query ?? null },
+        { name: 'service_date_to', type: sql.Date, value: endDate ?? null },
+        { name: 'overdue_only', type: sql.Bit, value: overdueOnly },
     ], { requestId, actorUserId: actor.userId });
     return result.recordset.map(appointment);
   }
