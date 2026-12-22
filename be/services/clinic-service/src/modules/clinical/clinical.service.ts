@@ -13,6 +13,9 @@ function errorNumber(error: unknown): number | undefined {
 
 function mapError(error: unknown): never {
   const code = errorNumber(error);
+  if (code === 54108) throw new HttpError(422, 'PAYMENT_RECEIPT_REQUIRED', 'Cần đối chiếu phiếu có dấu đỏ đã thanh toán tại lễ tân trước khi khám.');
+  if (code === 54109) throw new HttpError(409, 'CLINICAL_SERVICE_NOT_PAID', 'Dịch vụ chưa thanh toán đủ. Bệnh nhân cần đến lễ tân thanh toán và lấy dấu đỏ trước khi khám.');
+  if (code === 54103) throw new HttpError(409, 'CLINICAL_PAYMENT_BUSY', 'Lễ tân đang xử lý khoản thanh toán. Tải lại trước khi bắt đầu khám.');
   if (code === 53930) {
     throw new HttpError(409, 'CLINICAL_VERSION_CONFLICT', 'Nội dung khám đã được cập nhật ở phiên khác. Tải lại để đối chiếu.');
   }
@@ -46,6 +49,7 @@ function mapError(error: unknown): never {
   if (code === 53240) {
     throw new HttpError(409, 'CLINICAL_DRAFT_PRESCRIPTION', 'Đơn thuốc còn ở bản nháp. Mở kê đơn để phát hành hoặc hủy đơn trước khi hoàn tất.');
   }
+  if (code === 53281) throw new HttpError(422, 'SERVICE_ROOM_UNAVAILABLE', 'Phòng mặc định của dịch vụ không còn khả dụng. Liên hệ quản lý danh mục trước khi chỉ định.');
   if (code === 53271) {
     throw new HttpError(409, 'CLINICAL_SERVICE_NOT_PAID', 'Chỉ định chưa được quầy ghi nhận thanh toán.');
   }
@@ -70,6 +74,9 @@ function mapError(error: unknown): never {
 export class ClinicalService {
   constructor(private readonly repository: ClinicalRepository) {}
 
+  async careWorkspace(actor: ClinicPrincipal, requestId: string) {
+    try { return await this.repository.careWorkspace(actor, requestId); } catch (error) { mapError(error); }
+  }
   async branches(actor: ClinicPrincipal, requestId: string) {
     try { return await this.repository.branches(actor, requestId); } catch (error) { mapError(error); }
   }
@@ -89,8 +96,8 @@ export class ClinicalService {
     catch (error) { mapError(error); }
   }
   async start(actor: ClinicPrincipal, encounterPublicId: string, roomPublicId: string | null,
-    queueBypassReason: string | null, requestId: string) {
-    try { await this.repository.start(actor, encounterPublicId, roomPublicId, queueBypassReason, requestId); }
+    queueBypassReason: string | null, requestId: string, paymentReceiptChecked = false) {
+    try { await this.repository.start(actor, encounterPublicId, roomPublicId, queueBypassReason, requestId, paymentReceiptChecked); }
     catch (error) { mapError(error); }
   }
   async updateNotes(actor: ClinicPrincipal, encounterPublicId: string, input: ClinicalNotesInput,
@@ -103,6 +110,11 @@ export class ClinicalService {
   }
   async addDiagnosis(actor: ClinicPrincipal, encounterPublicId: string, input: DiagnosisInput, requestId: string) {
     try { return await this.repository.addDiagnosis(actor, encounterPublicId, input, requestId); } catch (error) { mapError(error); }
+  }
+  async updateDiagnosis(actor: ClinicPrincipal, encounterPublicId: string, diagnosisPublicId: string,
+    input: DiagnosisInput & { reason: string }, expectedRowVersion: string, requestId: string) {
+    try { await this.repository.updateDiagnosis(actor, encounterPublicId, diagnosisPublicId, input, expectedRowVersion, requestId); }
+    catch (error) { mapError(error); }
   }
   async orderService(actor: ClinicPrincipal, encounterPublicId: string, input: OrderServiceInput, requestId: string) {
     try { return await this.repository.orderService(actor, encounterPublicId, input, requestId); } catch (error) { mapError(error); }

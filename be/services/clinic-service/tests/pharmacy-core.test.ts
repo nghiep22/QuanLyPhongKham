@@ -35,6 +35,7 @@ function fixture() {
     branches: vi.fn().mockResolvedValue([{ publicId: branchId, code: 'MAIN', name: 'Chi nhánh chính',
       timezoneName: 'SE Asia Standard Time' }]),
     workspace: vi.fn().mockResolvedValue({ locations: [], medicines: [], batches: [], prescriptions: [], lowStock: [] }),
+    listDispensingBatches: vi.fn().mockResolvedValue([]),
     get: vi.fn().mockImplementation(async () => rx),
     createPrescription: vi.fn().mockResolvedValue(prescriptionId),
     addItem: vi.fn().mockImplementation(async () => { rx.itemCount += 1; return itemId; }),
@@ -51,6 +52,11 @@ function fixture() {
 }
 
 describe('pharmacy API', () => {
+  it('reports a rejected over-dispense as correctable without an uncertain transaction', async () => {
+    const service = new PharmacyService({} as PharmacyRepository);
+    await expect(service.run(async () => { throw { number: 53328 }; }))
+      .rejects.toMatchObject({ status: 422, code: 'PHARMACY_QUANTITY_EXCEEDED' });
+  });
   it('requires authentication and returns public identifiers only', async () => {
     const { app } = fixture();
     expect((await request(app).get('/api/v1/pharmacy/branches')).status).toBe(401);
@@ -60,6 +66,27 @@ describe('pharmacy API', () => {
     expect(result.body.data[0]).not.toHaveProperty('branchId');
     expect((await request(app).get('/api/v1/pharmacy/workspace')
       .query({ branchPublicId: result.body.data[0].publicId }).set(authorization)).status).toBe(200);
+  });
+  it('loads batches for the requested session and prescription item', async () => {
+    const { app, repository } = fixture();
+    const sessionId = randomUUID();
+    const batch = { publicId: batchId, medicinePublicId: randomUUID(), locationPublicId: locationId,
+      batchNumber: 'FEFO-QA', expiryDate: '2026-12-30', status: 'AVAILABLE', salePrice: '1000.00',
+      quantityOnHand: '2.001', availableQuantity: '1.001' };
+    vi.mocked(repository.listDispensingBatches).mockResolvedValue([batch]);
+    const endpoint = `/api/v1/dispensations/${sessionId}/items/${itemId}/batches`;
+    expect((await request(app).get(endpoint)).status).toBe(401);
+    expect((await request(app).get(`/api/v1/dispensations/${sessionId}/items/invalid/batches`).set(authorization)).status).toBe(400);
+    const result = await request(app).get(endpoint).set(authorization);
+    expect(result.status).toBe(200);
+    expect(result.body.data).toEqual([batch]);
+    expect(vi.mocked(repository.listDispensingBatches).mock.calls).toEqual([[principal, sessionId, itemId, expect.any(String)]]);
+  });
+  it.each([[51002, 403], [53914, 404], [53325, 409]])('maps a rejected batch lookup from SQL %i to HTTP %i', async (number, status) => {
+    const { app, repository } = fixture();
+    vi.mocked(repository.listDispensingBatches).mockRejectedValue({ number });
+    const result = await request(app).get(`/api/v1/dispensations/${randomUUID()}/items/${itemId}/batches`).set(authorization);
+    expect(result.status).toBe(status);
   });
   it('creates, adds an item and issues a draft with validated UUIDs', async () => {
     const { app } = fixture();
@@ -91,16 +118,50 @@ describe('pharmacy API', () => {
     expect(vi.mocked(repository.receive).mock.calls[0]?.[5]).toBe(key);
     expect(vi.mocked(repository.dispense).mock.calls[0]?.[6]).toBe(key);
   });
-  it('maps FEFO/stock conflict to a safe 409 response', async () => {
+  it('forwards stock quantities with three decimal places without changing their value', async () => {
     const { app, repository } = fixture();
-    vi.mocked(repository.dispense).mockRejectedValueOnce({ number: 53333, message: 'internal batch details' });
+    const quantity = 1.001;
+    const received = await request(app).post('/api/v1/pharmacy/receipts')
+      .set(authorization).set('Idempotency-Key', randomUUID())
+      .send({ locationPublicId: locationId, batchPublicId: batchId, quantity });
+    const dispensed = await request(app).post(`/api/v1/dispensations/${randomUUID()}/items`)
+      .set(authorization).set('Idempotency-Key', randomUUID())
+      .send({ prescriptionItemPublicId: itemId, batchPublicId: batchId, quantity });
+    expect([received.status, dispensed.status]).toEqual([201, 201]);
+    expect(vi.mocked(repository.receive).mock.calls[0]?.[3]).toBe(quantity);
+    expect(vi.mocked(repository.dispense).mock.calls[0]?.[4]).toBe(quantity);
+  });
+  it('rejects a quantity that would need rounding before recording stock', async () => {
+    const { app, repository } = fixture();
+    const result = await request(app).post(`/api/v1/dispensations/${randomUUID()}/items`)
+      .set(authorization).set('Idempotency-Key', randomUUID())
+      .send({ prescriptionItemPublicId: itemId, batchPublicId: batchId, quantity: 1.0011 });
+    expect(result.status).toBe(400);
+    expect(result.body.error.details.fields).toContainEqual(expect.objectContaining({ path: 'quantity' }));
+    expect(repository.dispense).not.toHaveBeenCalled();
+  });
+  it.each([
+    [53329, 'PHARMACY_BATCH_UNAVAILABLE'], [53331, 'PHARMACY_BATCH_EXPIRED'],
+    [53332, 'PHARMACY_STOCK_CHANGED'], [53333, 'PHARMACY_FEFO_REQUIRED'], [53334, 'PHARMACY_STOCK_CHANGED'],
+  ])('returns a correctable stock rejection for SQL %i', async (number, code) => {
+    const { app, repository } = fixture();
+    vi.mocked(repository.dispense).mockRejectedValueOnce({ number, message: 'internal batch details' });
     const result = await request(app).post(`/api/v1/dispensations/${randomUUID()}/items`)
       .set(authorization).set('Idempotency-Key', randomUUID())
       .send({ prescriptionItemPublicId: itemId, batchPublicId: batchId, quantity: 1 });
-    expect(result.status).toBe(409);
-    expect(result.body.error.code).toBe('PHARMACY_CONFLICT');
+    expect(result.status).toBe(422);
+    expect(result.body.error.code).toBe(code);
     expect(JSON.stringify(result.body)).not.toContain('internal batch details');
   });
+  it.each([53321, 53330])('reports prescription expiry separately for SQL %i', async (number) => {
+    const service = new PharmacyService(fixture().repository);
+    await expect(service.run(async () => { throw { number }; })).rejects.toMatchObject({ status: 409, code: 'PHARMACY_PRESCRIPTION_EXPIRED' });
+  });
+  it.each([[53356, 'PHARMACY_ENCOUNTER_CANCELLED'], [53432, 'PHARMACY_INSURANCE_EXCEEDS_TOTAL']])(
+    'explains the business conflict for SQL %i', async (number, code) => {
+      const service = new PharmacyService(fixture().repository);
+      await expect(service.run(async () => { throw { number }; })).rejects.toMatchObject({ status: 409, code });
+    });
   it('maps post-invoice dispensing to a safe conflict', async () => {
     const { app, repository } = fixture();
     vi.mocked(repository.openDispensation).mockRejectedValueOnce({ number: 53354, message: 'invoice details' });

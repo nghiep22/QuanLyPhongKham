@@ -29,10 +29,10 @@ export const healthVideos: HealthVideo[] = [
     description: 'Hướng dẫn những bước rửa tay giúp giữ vệ sinh cho bản thân và gia đình.',
   },
   {
-    youtubeId: 'kBvuYYokSRA',
-    title: 'Khám sức khỏe định kỳ cho cả gia đình',
+    youtubeId: 'O7D9z3QQY1w',
+    title: 'Khám sức khỏe định kỳ cho trẻ dưới 24 tháng tuổi',
     publisher: 'Báo Sức khỏe & Đời sống',
-    description: 'Tìm hiểu vai trò của việc kiểm tra sức khỏe định kỳ và chăm sóc chủ động.',
+    description: 'Tìm hiểu vai trò của khám định kỳ trong việc theo dõi sự phát triển của trẻ.',
   },
   {
     youtubeId: '5tK1xkOTFwU',

@@ -75,6 +75,25 @@ describe('billing API', () => {
     expect(vi.mocked(repository.recordPayment).mock.calls[0]?.[3]).toBe(key);
     expect(vi.mocked(repository.refund).mock.calls[0]?.[3]).toBe(key);
   });
+  it('forwards fractional invoice quantities and monetary amounts exactly as submitted', async () => {
+    const { app, repository } = fixture();
+    const item = { name: 'Khoản thu kiểm thử', quantity: 1.001, unitPrice: 0.29, discountAmount: 0.07 };
+    const payment = { amount: 0.29, method: 'CASH' };
+    const added = await request(app).post(`/api/v1/invoices/${invoiceId}/items`).set(authorization).send(item);
+    const paid = await request(app).post(`/api/v1/invoices/${invoiceId}/payments`)
+      .set(authorization).set('Idempotency-Key', randomUUID()).send(payment);
+    expect([added.status, paid.status]).toEqual([201, 201]);
+    expect(vi.mocked(repository.addManualItem).mock.calls[0]?.[2]).toEqual(item);
+    expect(vi.mocked(repository.recordPayment).mock.calls[0]?.[2]).toEqual(payment);
+  });
+  it.each([['quantity', 1.0011], ['unitPrice', 0.291]] as const)('rejects excess decimal places in %s', async (field, value) => {
+    const { app, repository } = fixture();
+    const item = { name: 'Khoản thu kiểm thử', quantity: 1, unitPrice: 100, [field]: value };
+    const result = await request(app).post(`/api/v1/invoices/${invoiceId}/items`).set(authorization).send(item);
+    expect(result.status).toBe(400);
+    expect(result.body.error.details.fields).toContainEqual(expect.objectContaining({ path: field }));
+    expect(repository.addManualItem).not.toHaveBeenCalled();
+  });
   it('maps completeness and overpayment races to a safe conflict', async () => {
     const { app, repository } = fixture();
     vi.mocked(repository.issue).mockRejectedValueOnce({ number: 53429, message: 'internal charge details' });
@@ -83,4 +102,18 @@ describe('billing API', () => {
     expect(result.status).toBe(409); expect(result.body.error.code).toBe('BILLING_CONFLICT');
     expect(JSON.stringify(result.body)).not.toContain('internal charge details');
   });
+  it.each([
+    [53424, 'BILLING_ENCOUNTER_NOT_COMPLETE'], [53425, 'BILLING_SERVICES_NOT_COMPLETE'],
+    [53426, 'BILLING_DRAFT_PRESCRIPTION'], [53427, 'BILLING_OPEN_DISPENSATION'],
+    [53430, 'BILLING_PREPAYMENT_EXCEEDS_PAYABLE'], [53431, 'BILLING_INSURANCE_EXCEEDS_TOTAL'],
+  ])('identifies the workflow blocking invoice issuance for SQL %i', async (number, code) => {
+    const { app, repository } = fixture();
+    vi.mocked(repository.issue).mockRejectedValueOnce({ number, message: 'private clinical details' });
+    const result = await request(app).post(`/api/v1/invoices/${invoiceId}/issue`).set(authorization)
+      .set('Idempotency-Key', randomUUID()).send({});
+    expect(result.status).toBe(409);
+    expect(result.body.error.code).toBe(code);
+    expect(JSON.stringify(result.body)).not.toContain('private clinical details');
+  });
+
 });

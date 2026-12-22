@@ -1,3 +1,4 @@
+import { useWorkingBranch } from '../../shared/use-working-branch'
 import { ApiClientError } from '@clinic/generated-api-client'
 import type { Appointment, AppointmentStatus, AvailabilitySlot } from '@clinic/generated-api-types'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -17,6 +18,7 @@ const statuses: Array<['' | AppointmentStatus, string]> = [['', 'Tất cả'], [
   ['CONFIRMED', 'Đã xác nhận'], ['CHECKED_IN', 'Đã check-in'], ['IN_PROGRESS', 'Đang khám'],
   ['COMPLETED', 'Hoàn tất'], ['CANCELLED', 'Đã hủy'], ['NO_SHOW', 'Không đến'], ['EXPIRED', 'Hết giữ chỗ']]
 const today = () => { const value = new Date(); return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}` }
+const daysBefore = (value: string, days: number) => new Date(Date.parse(`${value}T00:00:00Z`) - days * 86_400_000).toISOString().slice(0, 10)
 function message(error: unknown) {
   if (!(error instanceof ApiClientError)) return error instanceof Error ? error.message : 'Không thể kết nối hệ thống.'
   if (error.code === 'SLOT_CONFLICT') return 'Khung giờ vừa được đặt hoặc xung đột lịch bệnh nhân.'
@@ -28,7 +30,7 @@ function message(error: unknown) {
 
 export function AppointmentsPage() {
   const { user } = useAuth()
-  const { canManagePatients, canManageReception, canUseClinical } = getAdminAccess(user)
+  const { canManagePatients, canManageReception, canIssueReceptionNumber, canUseClinical } = getAdminAccess(user)
   const doctorOnly = Boolean(user?.roles.some((role) => role.code === 'DOCTOR')) && !canManageReception
   const [params] = useSearchParams()
   const client = useQueryClient()
@@ -38,16 +40,25 @@ export function AppointmentsPage() {
     if (canUseClinical) return (await apiClient.clinical.branches()).data
     return (await apiClient.reception.branches()).data
   } })
-  const [branchId, setBranchId] = useState(params.get('branchId') ?? '')
+  const [branchId, setBranchId] = useWorkingBranch(branches.data)
   const [date, setDate] = useState(params.get('serviceDate') ?? today())
+  const [overdueOnly, setOverdueOnly] = useState(false)
+  const [overdueFrom, setOverdueFrom] = useState(() => daysBefore(today(), 30))
+  const [overdueTo, setOverdueTo] = useState(today)
   const [status, setStatus] = useState<'' | AppointmentStatus>(''); const [query, setQuery] = useState('')
   const selectedBranchId = branches.data?.some((branch) => branch.publicId === branchId)
     ? branchId : branches.data?.[0]?.publicId || ''
   const initialPatientId = (!params.get('branchId') || params.get('branchId') === selectedBranchId)
     ? params.get('patientId') ?? '' : ''
-  const list = useQuery({ queryKey: ['appointments-admin', selectedBranchId, date, status, query],
-    queryFn: () => apiClient.appointmentAdmin.list({ branchPublicId: selectedBranchId, serviceDate: date,
-      ...(status ? { status } : {}), ...(query.trim() ? { query: query.trim() } : {}) }), enabled: Boolean(selectedBranchId && date) })
+  const fromDate = overdueOnly ? overdueFrom : date
+  const endDate = overdueOnly ? overdueTo : date
+  const validRange = Boolean(fromDate && endDate && endDate >= fromDate
+    && Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${fromDate}T00:00:00Z`) <= 30 * 86_400_000)
+  const list = useQuery({ queryKey: ['appointments-admin', selectedBranchId, fromDate, endDate, overdueOnly, status, query],
+    queryFn: () => apiClient.appointmentAdmin.list({ branchPublicId: selectedBranchId, serviceDate: fromDate,
+      ...(overdueOnly ? { endDate, overdueOnly: true } : {}),
+      ...(status ? { status } : {}), ...(query.trim() ? { query: query.trim() } : {}) }), enabled: Boolean(selectedBranchId && validRange),
+    refetchInterval: overdueOnly ? 30_000 : false })
   const refresh = () => void client.invalidateQueries({ queryKey: ['appointments-admin', selectedBranchId] })
   useEffect(() => {
     const updateNow = () => setNow(Date.now())
@@ -55,6 +66,7 @@ export function AppointmentsPage() {
     const timer = window.setInterval(updateNow, 30_000)
     return () => { window.clearTimeout(initial); window.clearInterval(timer) }
   }, [])
+  const visibleAppointments = list.data?.data ?? []
   if (branches.isLoading) return <div className="page-state">Đang tải phạm vi lịch hẹn…</div>
   if (branches.error) return <div className="page-state error-state">{message(branches.error)}</div>
   if (!branches.data?.length) return <div className="page-state panel">Tài khoản chưa có chi nhánh được phân công quản lý lịch hẹn.</div>
@@ -64,21 +76,30 @@ export function AppointmentsPage() {
     <section className="panel appointment-toolbar">
       <label>Chi nhánh<select value={selectedBranchId} onChange={(event) => setBranchId(event.target.value)}>
         {branches.data.map((item) => <option key={item.publicId} value={item.publicId}>{item.name}</option>)}</select></label>
-      <label>Ngày khám<input type="date" value={date} onChange={(event) => setDate(event.target.value)} /></label>
-      <label>Trạng thái<select value={status} onChange={(event) => setStatus(event.target.value as typeof status)}>
+      {overdueOnly ? <><label>Từ ngày<input type="date" value={overdueFrom} onChange={(event) => setOverdueFrom(event.target.value)} /></label>
+        <label>Đến ngày<input type="date" value={overdueTo} onChange={(event) => setOverdueTo(event.target.value)} /></label></>
+        : <label>Ngày khám<input type="date" value={date} onChange={(event) => setDate(event.target.value)} /></label>}
+      <label>Trạng thái<select value={status} onChange={(event) => { setStatus(event.target.value as typeof status); setOverdueOnly(false) }}>
         {statuses.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+      <label className="checkbox"><input type="checkbox" checked={overdueOnly} onChange={(event) => {
+        setOverdueOnly(event.target.checked); if (event.target.checked) setStatus('CONFIRMED')
+      }} />Chỉ lịch quá giờ chờ đối soát</label>
       <label>Tìm kiếm<input value={query} maxLength={100} placeholder="Mã lịch, mã BN, họ tên" onChange={(event) => setQuery(event.target.value)} /></label>
     </section>
-    {canManagePatients && selectedBranchId && <CounterBooking key={selectedBranchId} branchId={selectedBranchId}
+    {overdueOnly && <p>Tổng hợp lịch đã hết giờ chờ đối soát, tối đa 31 ngày mỗi lần. Chọn khoảng ngày cũ hơn để rà tồn đọng.</p>}
+    {!validRange && <div className="form-error" role="alert">Chọn khoảng ngày hợp lệ, tối đa 31 ngày.</div>}
+    {!overdueOnly && canManagePatients && selectedBranchId && <CounterBooking key={selectedBranchId} branchId={selectedBranchId}
       initialDate={date} initialPatientId={initialPatientId} startOpen={params.get('new') === '1'}
-      canReceive={canManageReception}
+      canIssueReceptionNumber={canIssueReceptionNumber}
       onBooked={(bookedDate) => { setDate(bookedDate); refresh() }} />}
-    <CollapsiblePanel title="Lịch trong ngày" detail={list.data ? `${list.data.data.length} lịch theo bộ lọc` : undefined}>
+    <CollapsiblePanel title={overdueOnly ? 'Lịch quá giờ chờ đối soát' : 'Lịch trong ngày'} detail={validRange && list.data ? `${visibleAppointments.length} lịch theo bộ lọc` : undefined} scrollable>
     <div className="appointment-list">
-      {list.isLoading ? <div className="page-state panel">Đang tải lịch hẹn…</div>
+      {!validRange ? <div className="page-state panel">Điều chỉnh khoảng ngày để tra cứu.</div>
+        : list.isLoading ? <div className="page-state panel">Đang tải lịch hẹn…</div>
         : list.error ? <div className="page-state error-state">{message(list.error)}</div>
-          : list.data?.data.length ? list.data.data.map((item) => <AppointmentCard key={item.publicId} item={item} now={now}
+          : visibleAppointments.length ? visibleAppointments.map((item) => <AppointmentCard key={item.publicId} item={item} now={now}
               canManageReception={canManageReception}
+              canIssueReceptionNumber={canIssueReceptionNumber}
               onDone={refresh} onRescheduled={(newDate) => {
                 setDate(newDate); refresh()
               }} />)
@@ -162,8 +183,8 @@ function RescheduleEditor({ item, onDone }: { item: Appointment; onDone: (newDat
   </section>
 }
 
-function AppointmentCard({ item, now, canManageReception, onDone, onRescheduled }: {
-  item: Appointment; now: number; canManageReception: boolean;
+function AppointmentCard({ item, now, canManageReception, canIssueReceptionNumber, onDone, onRescheduled }: {
+  item: Appointment; now: number; canManageReception: boolean; canIssueReceptionNumber: boolean;
   onDone: () => void; onRescheduled: (newDate: string) => void
 }) {
   const [error, setError] = useState<unknown>(null); const [busy, setBusy] = useState(false)
@@ -171,8 +192,8 @@ function AppointmentCard({ item, now, canManageReception, onDone, onRescheduled 
   const run = async (action: () => Promise<unknown>) => { setBusy(true); setError(null); try { await action(); onDone() } catch (cause) { setError(cause) } finally { setBusy(false) } }
   const cancel = () => { const reason = window.prompt('Lý do hủy lịch (tối thiểu 3 ký tự):'); if (reason?.trim() && reason.trim().length >= 3)
     void run(() => apiClient.appointmentAdmin.cancel(item.publicId, { reason: reason.trim() })) }
-  return <article className="appointment-card"><div className="catalog-card-heading"><div><span className={`status status-${item.status.toLowerCase()}`}>{statuses.find(([value]) => value === item.status)?.[1]}</span>
-    <h3>{item.startTimeLocal} · {item.patient.fullName}</h3><p>{item.code} · {item.patient.code} · {item.service.name}</p></div>
+  return <article className="appointment-card"><div className="catalog-card-heading"><div><span className={`status status-${item.status.toLowerCase()}`}>{canMarkAppointmentNoShow(item, now) ? 'Quá giờ · chờ đối soát' : statuses.find(([value]) => value === item.status)?.[1]}</span>
+    <h3>{item.serviceDateLocal.split('-').reverse().join('/')} · {item.startTimeLocal} · {item.patient.fullName}</h3><p>{item.code} · {item.patient.code} · {item.service.name}</p></div>
     <strong>{item.doctor.fullName}</strong></div>
     <p>{item.roomName}{item.chiefComplaint ? ` · ${item.chiefComplaint}` : ''}</p>
     {item.holdExpiresAtUtc && <p className="appointment-warning">Giữ chỗ đến {new Date(item.holdExpiresAtUtc).toLocaleString('vi-VN')}</p>}
@@ -180,8 +201,11 @@ function AppointmentCard({ item, now, canManageReception, onDone, onRescheduled 
       {(['CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS', 'COMPLETED'] as AppointmentStatus[]).includes(item.status)
         && <button className="secondary" type="button"
           onClick={() => openPrintDocument(appointmentPrintDocument(item))}>In phiếu hẹn</button>}
-      {canManageReception && ((['CHECKED_IN', 'IN_PROGRESS'] as AppointmentStatus[]).includes(item.status)
-        || (item.status === 'CONFIRMED' && item.serviceDateLocal === today()))
+      {canIssueReceptionNumber && item.status === 'CONFIRMED' && item.serviceDateLocal === today()
+        && <Link className="secondary workflow-link" to={workflowUrl('/reception/issue', {
+          branchId: item.branch.publicId, appointmentId: item.publicId,
+        })}>Mở tại Phát số</Link>}
+      {canManageReception && (['CHECKED_IN', 'IN_PROGRESS'] as AppointmentStatus[]).includes(item.status)
         && <Link className="secondary workflow-link" to={workflowUrl('/reception', {
           branchId: item.branch.publicId, appointmentId: item.publicId, patientId: item.patient.publicId,
         })}>Mở tại tiếp nhận</Link>}

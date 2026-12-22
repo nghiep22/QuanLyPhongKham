@@ -1,0 +1,10 @@
+{
+  "name": "@clinic/patient-appointments",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@clinic/generated-api-types": "0.1.0"
+  }
+}

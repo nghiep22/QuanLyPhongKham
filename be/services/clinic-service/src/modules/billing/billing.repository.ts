@@ -50,6 +50,8 @@ export class SqlBillingRepository implements BillingRepository {
     return { ...summary(r), supersedesInvoicePublicId: nullable(r.supersedesInvoicePublicId),
       subtotalAmount: id(r.subtotalAmount), discountAmount: id(r.discountAmount), taxAmount: id(r.taxAmount),
       totalAmount: id(r.totalAmount), insuranceAmount: id(r.insuranceAmount), dueAtUtc: utc(r.dueAtUtc),
+      unappliedPrepaymentAmount: String(r.unappliedPrepaymentAmount ?? '0.00'),
+      estimatedBalanceDue: String(r.estimatedBalanceDue ?? r.balanceDue),
       voidedAtUtc: utc(r.voidedAtUtc), voidReason: nullable(r.voidReason),
       items: (sets[1] ?? []).map((x) => ({ publicId: id(x.publicId), type: id(x.type), code: nullable(x.code),
         name: id(x.name), quantity: id(x.quantity), unitPrice: id(x.unitPrice), discountAmount: id(x.discountAmount),

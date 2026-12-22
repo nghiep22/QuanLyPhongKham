@@ -4,12 +4,12 @@ import { ApiClientError } from '@clinic/generated-api-client'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import {
-  Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigate, useSearchParams,
+  createPath, Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useSearchParams,
 } from 'react-router-dom'
 import { z } from 'zod'
 import './App.css'
 import { useAuth } from './features/auth/auth-context'
-import { canOpenAdminPath, getAdminAccess, hasStaffRole } from './features/auth/admin-access'
+import { canOpenAdminPath, getAdminAccess, getAdminLoginDestination, hasStaffRole } from './features/auth/admin-access'
 import { ChangePasswordPage, ForgotPasswordPage, ResetPasswordPage } from './features/auth/password-pages'
 import { PasswordInput } from './features/auth/password-input'
 import { DashboardPage } from './features/dashboard/dashboard-page'
@@ -22,6 +22,7 @@ const AppointmentsPage = lazy(() => import('./features/appointments/appointments
 const SchedulingPage = lazy(() => import('./features/appointments/scheduling-page').then(({ SchedulingPage }) => ({ default: SchedulingPage })))
 const DoctorSchedulesPage = lazy(() => import('./features/appointments/doctor-schedules-page').then(({ DoctorSchedulesPage }) => ({ default: DoctorSchedulesPage })))
 const ReceptionPage = lazy(() => import('./features/reception/reception-page').then(({ ReceptionPage }) => ({ default: ReceptionPage })))
+const IssueNumberPage = lazy(() => import('./features/reception/issue-number-page').then(({ IssueNumberPage }) => ({ default: IssueNumberPage })))
 const QueueDisplayPage = lazy(() => import('./features/reception/queue-display-page').then(({ QueueDisplayPage }) => ({ default: QueueDisplayPage })))
 const ClinicalPage = lazy(() => import('./features/clinical/clinical-page').then(({ ClinicalPage }) => ({ default: ClinicalPage })))
 const PharmacyPage = lazy(() => import('./features/pharmacy/pharmacy-page').then(({ PharmacyPage }) => ({ default: PharmacyPage })))
@@ -33,7 +34,7 @@ const DeliveryPage = lazy(() => import('./features/delivery/delivery-page').then
 const pageTitles: Record<string, string> = {
   '/dashboard': 'Tổng quan', '/staff': 'Nhân sự', '/patient-links': 'Liên kết hồ sơ',
   '/catalog': 'Danh mục', '/patients': 'Bệnh nhân', '/appointments': 'Lịch hẹn',
-  '/schedules': 'Ca và khung giờ', '/my-schedules': 'Lịch của tôi', '/reception': 'Tiếp nhận',
+  '/schedules': 'Ca và khung giờ', '/my-schedules': 'Lịch của tôi', '/reception': 'Tiếp nhận', '/reception/issue': 'Phát số',
   '/clinical': 'Khám bệnh', '/pharmacy': 'Nhà thuốc', '/billing': 'Thu ngân',
   '/reports': 'Báo cáo', '/audit': 'Nhật ký vận hành', '/delivery': 'Xử lý nền', '/change-password': 'Đổi mật khẩu',
   '/login': 'Đăng nhập nhân viên', '/forgot-password': 'Quên mật khẩu', '/reset-password': 'Đặt lại mật khẩu',
@@ -54,7 +55,7 @@ function NavGroup({ title, items, onNavigate }: { title: string; items: NavItem[
   if (!available.length) return null
   return <div className="sidebar-group">
     <span className="sidebar-group-title">{title}</span>
-    {available.map((item) => <NavLink key={item.to} to={item.to} onClick={onNavigate}>
+    {available.map((item) => <NavLink key={item.to} to={item.to} end={item.to === '/reception'} onClick={onNavigate}>
       <span className="nav-code" aria-hidden="true">{item.code}</span><span>{item.label}</span>
     </NavLink>)}
   </div>
@@ -68,7 +69,6 @@ type LoginValues = z.infer<typeof loginSchema>
 
 function LoginPage() {
   const { user, isRestoring, login } = useAuth()
-  const navigate = useNavigate()
   const location = useLocation()
   const [searchParams] = useSearchParams()
   const [serverError, setServerError] = useState<string | null>(null)
@@ -78,15 +78,14 @@ function LoginPage() {
   })
 
   if (isRestoring) return <main className="loading-screen">Đang khôi phục phiên đăng nhập…</main>
-  const requestedPath = (location.state as { from?: string } | null)?.from
-  const destination = requestedPath?.startsWith('/') && !requestedPath.startsWith('//') ? requestedPath : '/dashboard'
-  if (user) return hasStaffRole(user) ? <Navigate to={destination} replace /> : <StaffAccessMessage />
+  if (user) return hasStaffRole(user)
+    ? <Navigate to={getAdminLoginDestination(user, location.state?.from)} replace />
+    : <StaffAccessMessage />
 
   const submit = handleSubmit(async (values) => {
     setServerError(null)
     try {
       await login(values)
-      navigate(destination, { replace: true })
     } catch (error) {
       if (error instanceof ApiClientError) {
         setServerError(error.code === 'ACCOUNT_LOCKED'
@@ -153,7 +152,7 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
   const { user, isRestoring } = useAuth()
   const location = useLocation()
   if (isRestoring) return <main className="loading-screen">Đang khôi phục phiên đăng nhập…</main>
-  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />
+  if (!user) return <Navigate to="/login" replace state={{ from: createPath(location) }} />
   if (!hasStaffRole(user)) return <StaffAccessMessage />
   if (!canOpenAdminPath(user, location.pathname)) return <main className="restricted-page">
     <section className="panel restricted-card">
@@ -174,7 +173,7 @@ function AdminLayout() {
   const isMobileNavOpen = mobileNavPath === location.pathname
   const {
     canManageStaff, canManagePatientLinks, canManageCatalog, canManagePatients,
-    canManageAppointments, canManageSchedules, canManageReception, canUseClinical,
+    canManageAppointments, canManageSchedules, canIssueReceptionNumber, canManageReception, canUseClinical,
     canUsePharmacy, canUseBilling, canViewReports, canViewAudit, canViewDelivery,
   } = getAdminAccess(user)
 
@@ -198,8 +197,9 @@ function AdminLayout() {
     ] },
     { title: 'Vận hành', items: [
       { to: '/appointments', label: 'Lịch hẹn', code: 'LH', allowed: canManageAppointments },
+      { to: '/reception/issue', label: 'Phát số', code: 'PS', allowed: canIssueReceptionNumber },
       { to: '/reception', label: 'Tiếp nhận', code: 'TN', allowed: canManageReception },
-      { to: '/clinical', label: 'Khám bệnh', code: 'KB', allowed: canUseClinical },
+      { to: '/clinical', label: user?.roles.some((role) => role.code === 'DOCTOR') ? 'Khám bệnh' : 'Chăm sóc & kết quả', code: 'KB', allowed: canUseClinical },
       { to: '/schedules', label: 'Ca và khung giờ', code: 'CA', allowed: canManageSchedules },
       { to: '/my-schedules', label: 'Lịch của tôi', code: 'BS', allowed: Boolean(user?.roles.some((role) => role.code === 'DOCTOR')) },
     ] },
@@ -278,6 +278,7 @@ export default function App() {
         <Route path="/schedules" element={<SchedulingPage />} />
         <Route path="/my-schedules" element={<DoctorSchedulesPage />} />
         <Route path="/reception" element={<ReceptionPage />} />
+        <Route path="/reception/issue" element={<IssueNumberPage />} />
         <Route path="/clinical" element={<ClinicalPage />} />
         <Route path="/pharmacy" element={<PharmacyPage />} />
         <Route path="/billing" element={<BillingPage />} />

@@ -18,7 +18,7 @@ const listQuery = z.object({ branchPublicId: uuid,
     return statuses as EncounterStatus[];
   }) }).strict();
 const branchQuery = z.object({ branchPublicId: uuid }).strict();
-const start = z.object({ roomPublicId: uuid.nullable().optional(),
+const start = z.object({ roomPublicId: uuid.nullable().optional(), paymentReceiptChecked: z.literal(true),
   queueBypassReason: z.string().trim().min(10).max(500).nullable().optional() }).strict();
 const queueAction = z.object({ action: z.enum(['SKIP', 'RECALL']), reason: z.string().trim().min(10).max(500) }).strict();
 const notes = z.object({ historyOfPresentIllness: nullableText(10_000), physicalExamination: nullableText(10_000),
@@ -77,6 +77,8 @@ function success(response: Response, data: unknown, status = 200) {
 
 export function createClinicalRouter(auth: PrincipalAuthenticator, service: ClinicalService) {
   const router = Router();
+  router.get('/clinical/care-workspace', asyncRoute(async (request, response) => success(response,
+    await service.careWorkspace(await actor(request, auth), response.locals.requestId))));
   router.get('/clinical/branches', asyncRoute(async (request, response) => success(response,
     await service.branches(await actor(request, auth), response.locals.requestId))));
   router.get('/encounters', asyncRoute(async (request, response) => {
@@ -98,7 +100,7 @@ export function createClinicalRouter(auth: PrincipalAuthenticator, service: Clin
   router.post('/encounters/:encounterId/start', asyncRoute(async (request, response) => {
     const input = validate(start, request.body ?? {}); const encounterId = validate(uuid, request.params.encounterId);
     const current = await actor(request, auth); await service.start(current, encounterId, input.roomPublicId ?? null,
-      input.queueBypassReason ?? null, response.locals.requestId);
+      input.queueBypassReason ?? null, response.locals.requestId, input.paymentReceiptChecked);
     success(response, await service.get(current, encounterId, response.locals.requestId));
   }));
   router.patch('/encounters/:encounterId/clinical-notes', asyncRoute(async (request, response) => {
@@ -113,6 +115,13 @@ export function createClinicalRouter(auth: PrincipalAuthenticator, service: Clin
   router.post('/encounters/:encounterId/diagnoses', asyncRoute(async (request, response) => success(response,
     await service.addDiagnosis(await actor(request, auth), validate(uuid, request.params.encounterId),
       validate(diagnosis, request.body), response.locals.requestId), 201)));
+  router.patch('/encounters/:encounterId/diagnoses/:diagnosisId', asyncRoute(async (request, response) => {
+    const input = validate(diagnosis.extend({ reason: z.string().trim().min(10).max(500) }), request.body);
+    const encounterId = validate(uuid, request.params.encounterId); const current = await actor(request, auth);
+    await service.updateDiagnosis(current, encounterId, validate(uuid, request.params.diagnosisId), input,
+      ifMatch(request), response.locals.requestId);
+    success(response, await service.get(current, encounterId, response.locals.requestId));
+  }));
   router.post('/encounters/:encounterId/services', asyncRoute(async (request, response) => success(response,
     await service.orderService(await actor(request, auth), validate(uuid, request.params.encounterId),
       validate(orderService, request.body), response.locals.requestId), 201)));

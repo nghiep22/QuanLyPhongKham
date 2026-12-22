@@ -864,6 +864,23 @@ paths:
                 $ref: '#/components/schemas/PublicDoctorListResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
+  /api/v1/public/doctors/{doctorId}/portrait:
+    get:
+      operationId: getPublicDoctorPortrait
+      summary: Read the portrait of a doctor listed in the public directory
+      parameters:
+        - name: doctorId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Published doctor portrait
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/v1/admin/patients/reference-data:
     get:
       operationId: getPatientReferenceData
@@ -1761,7 +1778,7 @@ paths:
   /api/v1/admin/appointments:
     get:
       operationId: listAdminAppointments
-      summary: List a branch appointment day for operational staff
+      summary: List branch appointments for up to 31 days, optionally only overdue confirmed appointments
       security: [{ bearerAuth: [] }]
       parameters:
         - $ref: '#/components/parameters/BranchPublicIdQuery'
@@ -1772,18 +1789,31 @@ paths:
         - name: status
           in: query
           schema: { $ref: '#/components/schemas/AppointmentStatus' }
+        - name: endDate
+          in: query
+          description: Inclusive end date, at most 30 days after serviceDate. Defaults to serviceDate.
+          schema: { type: string, format: date }
+        - name: overdueOnly
+          in: query
+          description: Only CONFIRMED appointments whose scheduled end has passed, evaluated by the server.
+          schema: { type: boolean, default: false }
         - name: query
           in: query
           schema: { type: string, maxLength: 100 }
       responses:
         '200':
-          description: Branch-scoped appointments.
+          description: Branch-scoped appointments, with at most 200 matching rows. Narrow the query after a 422 response.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AppointmentListResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '422':
+          description: More than 200 appointments match. Narrow the date range or search text.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiErrorResponse' }
     post:
       operationId: bookStaffAppointment
       summary: Book and immediately confirm a phone or counter appointment
@@ -2406,7 +2436,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
     post:
       operationId: issueReceptionArrival
-      summary: Issue a physical arrival number after checking identity at reception
+      summary: Issue an arrival number for a walk-in or an existing appointment
       security: [{ bearerAuth: [] }]
       parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody:
@@ -2461,6 +2491,11 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '422':
+          description: Confirmed amount differs from the amount to collect; no new payment was recorded.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiErrorResponse' }
   /api/v1/reception/arrivals/call-next:
     post:
       operationId: callNextReceptionArrival
@@ -2535,6 +2570,11 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '422':
+          description: Confirmed amount differs from the amount to collect; no new payment was recorded.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiErrorResponse' }
   /api/v1/reception/arrivals/{arrivalId}/cancel:
     post:
       operationId: cancelReceptionArrival
@@ -2761,6 +2801,20 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/clinical/care-workspace:
+    get:
+      tags: [Clinical]
+      operationId: getClinicalCareWorkspace
+      summary: Read active nursing encounters or technician orders at the assigned branch
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Care workspace
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClinicalCareWorkspaceResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/v1/clinical/branches:
     get:
       operationId: listClinicalBranches
@@ -2937,6 +2991,36 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/encounters/{encounterId}/diagnoses/{diagnosisId}:
+    patch:
+      operationId: updateClinicalDiagnosis
+      summary: Correct a diagnosis before completion with an audited reason
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/EncounterId' }
+        - { $ref: '#/components/parameters/ClinicalIfMatch' }
+        - name: diagnosisId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ClinicalDiagnosisCorrectionRequest' }
+      responses:
+        '200':
+          description: Updated encounter, including the new rowversion.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClinicalEncounterResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '428':
+          description: If-Match is required.
   /api/v1/encounters/{encounterId}/services:
     post:
       operationId: orderClinicalService
@@ -3309,6 +3393,27 @@ paths:
               schema: { $ref: '#/components/schemas/PharmacyResourceResponse' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/dispensations/{dispensationId}/items/{prescriptionItemId}/batches:
+    get:
+      operationId: listDispensingBatches
+      summary: List in-stock batches for a prescription item at its dispensing counter
+      description: Requires PHARMACY_DISPENSE in the session branch. Batches are ordered by expiry date, and the dispense command rechecks stock and FEFO before writing.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/DispensationId' }
+        - name: prescriptionItemId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Available batches with expiry dates after the current branch date.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DispensingBatchListResponse' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v1/dispensations/{dispensationId}/items:
     post:
       operationId: dispensePharmacyItem
@@ -3330,6 +3435,11 @@ paths:
               schema: { $ref: '#/components/schemas/PharmacyResourceResponse' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '422':
+          description: Quantity, batch expiry, FEFO order or stock validation rejected this attempt before any new dispensing was committed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiErrorResponse' }
   /api/v1/dispensations/{dispensationId}/complete:
     post:
       operationId: completePharmacyDispensation
@@ -3643,6 +3753,207 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/admin/catalog/services/{serviceId}/default-room:
+    put:
+      tags: [Catalog]
+      operationId: setCatalogServiceDefaultRoom
+      summary: Set the default performing room for a branch service
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: serviceId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [branchPublicId, roomPublicId]
+              properties:
+                branchPublicId: { type: string, format: uuid }
+                roomPublicId: { type: [string, 'null'], format: uuid }
+      responses:
+        '200':
+          description: Updated branch service destination
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CatalogServiceResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422':
+          description: Invalid service room configuration
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiErrorResponse' }
+  /api/v1/reception/medicine-payments:
+    get:
+      operationId: listMedicinePaymentOrders
+      summary: List medicine preparation, reception payments and handover status
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/BranchPublicIdQuery'
+        - name: prescriptionPublicId
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Current medicine payment or handover result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MedicinePaymentOrderListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          description: Amount, receipt or refund validation failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+  /api/v1/reception/medicine-payments/{dispensationId}/pay:
+    post:
+      operationId: recordMedicinePayment
+      summary: Collect the prepared medicine amount at reception
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: dispensationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MedicinePaymentRequest'
+      responses:
+        '200':
+          description: Current medicine payment or handover result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MedicinePaymentActionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          description: Amount, receipt or refund validation failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+  /api/v1/reception/medicine-payments/{dispensationId}/refund:
+    post:
+      operationId: refundMedicinePrepayment
+      summary: Refund medicine prepayment before handover and invoice allocation
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: dispensationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MedicineRefundRequest'
+      responses:
+        '200':
+          description: Current medicine payment or handover result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MedicinePaymentActionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          description: Amount, receipt or refund validation failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+  /api/v1/dispensations/{dispensationId}/handover:
+    post:
+      operationId: handoverPreparedMedicine
+      summary: Hand over paid medicines after checking the stamped receipt
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: dispensationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MedicineHandoverRequest'
+      responses:
+        '200':
+          description: Current medicine payment or handover result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MedicinePaymentActionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          description: Amount, receipt or refund validation failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+
 components:
   parameters:
     WorkingScheduleId:
@@ -5082,6 +5393,8 @@ components:
         - acceptsOnlineBooking
         - rowVersion
       properties:
+        hasPortrait:
+          type: boolean
         publicId:
           type: string
           format: uuid
@@ -5304,6 +5617,12 @@ components:
       additionalProperties: false
       required: [fullName, hireDate, employmentStatus]
       properties:
+        portraitBase64:
+          type: [string, 'null']
+          maxLength: 409600
+          contentEncoding: base64
+          contentMediaType: image/jpeg
+          description: JPEG up to 300 KiB. Omit to keep the current portrait or send null to remove it.
         email:
           type: string
           format: email
@@ -5515,6 +5834,9 @@ components:
       additionalProperties: false
       required: [publicId, fullName, academicTitle, biography, defaultSlotMinutes, branches, specialties, servicePublicIds]
       properties:
+        portraitVersion:
+          type: [string, 'null']
+          description: Cache version for a published portrait, when present.
         publicId:
           type: string
           format: uuid
@@ -5771,6 +6093,8 @@ components:
       additionalProperties: false
       required: [publicId, branch, code, name, type, floorNo, capacity, isActive, rowVersion]
       properties:
+        locationDescription: { type: [string, 'null'], maxLength: 300 }
+        location: { type: [string, 'null'] }
         publicId:
           type: string
           format: uuid
@@ -5862,6 +6186,7 @@ components:
         - branchPrices
         - rowVersion
       properties:
+        defaultRoom: { $ref: '#/components/schemas/ServiceRoomDestination' }
         publicId:
           type: string
           format: uuid
@@ -5952,6 +6277,7 @@ components:
       additionalProperties: false
       required: [branchPublicId, code, name, type, capacity]
       properties:
+        locationDescription: { type: [string, 'null'], maxLength: 300 }
         branchPublicId:
           type: string
           format: uuid
@@ -5978,6 +6304,7 @@ components:
       additionalProperties: false
       required: [name, type, capacity, isActive]
       properties:
+        locationDescription: { type: [string, 'null'], maxLength: 300 }
         name:
           type: string
           minLength: 2
@@ -6193,6 +6520,7 @@ components:
             code: { type: string }
             name: { type: string }
         roomName: { type: string }
+        roomLocation: { type: [string, 'null'] }
         rowVersion: { type: string, pattern: '^[A-Za-z0-9+/]{11}=$' }
     AppointmentResponse:
       type: object
@@ -6568,6 +6896,7 @@ components:
               properties:
                 publicId: { type: string, format: uuid }
                 name: { type: string }
+                location: { type: [string, 'null'] }
             - type: 'null'
         initialService:
           oneOf:
@@ -6621,6 +6950,7 @@ components:
           properties:
             publicId: { type: string, format: uuid }
             name: { type: string }
+            location: { type: [string, 'null'] }
         scheduledStartUtc: { type: string, format: date-time }
         scheduledEndUtc: { type: string, format: date-time }
         startTimeLocal: { type: string }
@@ -6630,6 +6960,7 @@ components:
       additionalProperties: false
       required: [publicId, code, fullName, dateOfBirth, gender, phone]
       properties:
+        nationalIdLast4: { type: [string, 'null'] }
         publicId: { type: string, format: uuid }
         code: { type: string }
         fullName: { type: string }
@@ -6700,6 +7031,7 @@ components:
       required: [publicId, encounterPublicId, encounterCode, patientName, patientCode,
         serviceName, serviceCode, amount, status, displayNumber, doctorName, paymentNumber, paidAtUtc]
       properties:
+        destinationRoom: { $ref: '#/components/schemas/ServiceRoomDestination' }
         publicId: { type: string, format: uuid }
         encounterPublicId: { type: string, format: uuid }
         encounterCode: { type: string }
@@ -6726,6 +7058,11 @@ components:
       additionalProperties: false
       required: [method]
       properties:
+        expectedAmount:
+          type: number
+          minimum: 0
+          maximum: 99999999999999
+          description: Amount confirmed by staff. A changed server amount rejects the entire transaction with 422; omitted for legacy callers.
         method: { type: string, enum: [CASH, CARD, BANK_TRANSFER, EWALLET, OTHER] }
         externalTransactionId: { type: [string, 'null'], maxLength: 150 }
     ServicePrepaymentReceiptResponse:
@@ -6769,6 +7106,11 @@ components:
       additionalProperties: false
       required: [patientPublicId, paymentMethod]
       properties:
+        expectedAmount:
+          type: number
+          minimum: 0
+          maximum: 99999999999999
+          description: Amount confirmed by staff. A changed server amount rejects the entire transaction with 422; omitted for legacy callers.
         patientPublicId: { type: string, format: uuid }
         doctorPublicId: { type: [string, 'null'], format: uuid }
         roomPublicId: { type: [string, 'null'], format: uuid }
@@ -6888,6 +7230,21 @@ components:
             checkInLateMinutes: { type: integer, minimum: 0, maximum: 1440 }
             walkInMaxWaitMinutes: { type: integer, minimum: 15, maximum: 180 }
         queue: { type: array, items: { $ref: '#/components/schemas/QueueTicket' } }
+        walkInRooms:
+          type: array
+          description: Available service-room mappings with current responsible doctors, independent of appointment schedules.
+          items:
+            type: object
+            additionalProperties: false
+            required: [doctorPublicId, doctorName, roomPublicId, roomName, servicePublicId, pendingCount]
+            properties:
+              doctorPublicId: { type: string, format: uuid }
+              doctorName: { type: string }
+              roomPublicId: { type: string, format: uuid }
+              roomName: { type: string }
+              roomLocation: { type: [string, 'null'] }
+              servicePublicId: { type: string, format: uuid }
+              pendingCount: { type: integer, minimum: 0 }
         walkInSlots:
           type: array
           items:
@@ -6920,6 +7277,7 @@ components:
               publicId: { type: string, format: uuid }
               code: { type: string }
               name: { type: string }
+              location: { type: [string, 'null'] }
         services:
           type: array
           items:
@@ -6927,6 +7285,8 @@ components:
             additionalProperties: false
             required: [publicId, code, name, priceAmount, currencyCode]
             properties:
+              serviceType: { type: string }
+              categoryName: { type: string }
               publicId: { type: string, format: uuid }
               code: { type: string }
               name: { type: string }
@@ -7302,6 +7662,7 @@ components:
               properties:
                 publicId: { type: string, format: uuid }
                 name: { type: string }
+                location: { type: [string, 'null'] }
             - type: 'null'
         queue:
           oneOf:
@@ -7327,9 +7688,233 @@ components:
         treatmentPlan: { type: [string, 'null'], maxLength: 10000 }
         followUpInstructions: { type: [string, 'null'], maxLength: 10000 }
         followUpDate: { type: [string, 'null'], format: date }
+    MedicinePaymentOrder:
+      type: object
+      required:
+        - publicId
+        - dispensationPublicId
+        - prescriptionPublicId
+        - prescriptionCode
+        - dispensationCode
+        - encounterPublicId
+        - encounterCode
+        - patientCode
+        - patientName
+        - preparationStatus
+        - amount
+        - paidAmount
+        - balanceDue
+        - paymentNumber
+        - paymentPublicId
+        - paidAtUtc
+        - handedOverAtUtc
+        - paymentCleared
+        - refundableAmount
+        - refundAllowed
+        - items
+      properties:
+        publicId:
+          type: string
+          format: uuid
+        dispensationPublicId:
+          type:
+            - string
+            - 'null'
+          format: uuid
+        prescriptionPublicId:
+          type: string
+          format: uuid
+        prescriptionCode:
+          type: string
+        dispensationCode:
+          type:
+            - string
+            - 'null'
+        encounterPublicId:
+          type: string
+          format: uuid
+        encounterCode:
+          type: string
+        patientCode:
+          type: string
+        patientName:
+          type: string
+        preparationStatus:
+          type: string
+        amount:
+          type: string
+        paidAmount:
+          type: string
+        balanceDue:
+          type: string
+        paymentNumber:
+          type:
+            - string
+            - 'null'
+        paymentPublicId:
+          type:
+            - string
+            - 'null'
+          format: uuid
+        paidAtUtc:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        handedOverAtUtc:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        paymentCleared:
+          type: boolean
+        refundableAmount:
+          type: string
+        refundAllowed:
+          type: boolean
+        items:
+          type: array
+          items:
+            type: object
+            required:
+              - medicineName
+              - batchNumber
+              - quantity
+              - unitPrice
+            properties:
+              medicineName:
+                type: string
+              batchNumber:
+                type: string
+              quantity:
+                type: string
+              unitPrice:
+                type: string
+    MedicinePaymentOrderListResponse:
+      type: object
+      required:
+        - data
+        - meta
+        - requestId
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/MedicinePaymentOrder'
+        meta:
+          $ref: '#/components/schemas/ResponseMeta'
+        requestId:
+          $ref: '#/components/schemas/RequestId'
+    MedicinePaymentActionResponse:
+      type: object
+      required:
+        - data
+        - meta
+        - requestId
+      properties:
+        data:
+          type: object
+          required:
+            - status
+          properties:
+            status:
+              type: string
+              enum:
+                - PAID
+                - REFUNDED
+                - HANDED_OVER
+        meta:
+          $ref: '#/components/schemas/ResponseMeta'
+        requestId:
+          $ref: '#/components/schemas/RequestId'
+    MedicinePaymentRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - method
+        - expectedAmount
+      properties:
+        method:
+          type: string
+          enum:
+            - CASH
+            - CARD
+            - BANK_TRANSFER
+            - EWALLET
+            - OTHER
+        expectedAmount:
+          type: number
+          minimum: 0
+          maximum: 99999999999999
+          multipleOf: 0.01
+        externalTransactionId:
+          type:
+            - string
+            - 'null'
+          minLength: 1
+          maxLength: 150
+    MedicineRefundRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - paymentPublicId
+        - amount
+        - method
+        - reason
+      properties:
+        paymentPublicId:
+          type: string
+          format: uuid
+        amount:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 99999999999999
+          multipleOf: 0.01
+        method:
+          type: string
+          enum:
+            - CASH
+            - CARD
+            - BANK_TRANSFER
+            - EWALLET
+            - OTHER
+        externalTransactionId:
+          type:
+            - string
+            - 'null'
+          minLength: 1
+          maxLength: 150
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 500
+    MedicineHandoverRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - paymentReceiptChecked
+        - receiptNumber
+      properties:
+        paymentReceiptChecked:
+          type: boolean
+          enum:
+            - true
+        receiptNumber:
+          type: string
+          minLength: 1
+          maxLength: 40
+        allergyOverrideReason:
+          type:
+            - string
+            - 'null'
+          minLength: 10
+          maxLength: 500
+
     ClinicalStartRequest:
       type: object
+      required: [paymentReceiptChecked]
       properties:
+        paymentReceiptChecked: { type: boolean, enum: [true], description: Staff checked the reception receipt bearing the paid stamp. }
         roomPublicId: { type: [string, 'null'], format: uuid }
         queueBypassReason:
           type: [string, 'null']
@@ -7358,6 +7943,13 @@ components:
         type: { type: string, enum: [PROVISIONAL, DIFFERENTIAL, FINAL], default: FINAL }
         isPrimary: { type: boolean, default: false }
         notes: { type: [string, 'null'], maxLength: 1000 }
+    ClinicalDiagnosisCorrectionRequest:
+      allOf:
+        - { $ref: '#/components/schemas/ClinicalDiagnosisRequest' }
+        - type: object
+          required: [reason]
+          properties:
+            reason: { type: string, minLength: 10, maxLength: 500 }
     ClinicalOrderServiceRequest:
       type: object
       required: [servicePublicId]
@@ -7382,6 +7974,93 @@ components:
       properties:
         reason: { type: string, minLength: 10, maxLength: 1000 }
         content: { type: string, minLength: 1, maxLength: 20000 }
+    ClinicalEncounterService:
+      type: object
+      required: [publicId, catalogPublicId, code, name, type, quantity, unitPrice, status, notes,
+        requiresPrepayment, prepaymentNumber, prepaidAtUtc, resultSchema, result]
+      properties:
+        destinationRoom: { $ref: '#/components/schemas/ServiceRoomDestination' }
+        publicId: { type: string, format: uuid }
+        catalogPublicId: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        type: { type: string }
+        quantity: { type: string }
+        unitPrice: { type: string }
+        status: { type: string, enum: [ORDERED, IN_PROGRESS, COMPLETED, CANCELLED] }
+        notes: { type: [string, 'null'] }
+        requiresPrepayment: { type: boolean }
+        prepaymentNumber: { type: [string, 'null'] }
+        prepaidAtUtc: { type: [string, 'null'], format: date-time }
+        resultSchema:
+          oneOf:
+            - $ref: '#/components/schemas/ClinicalResultSchema'
+            - type: 'null'
+        result:
+          oneOf:
+            - type: object
+              required: [publicId, version, status, summary, conclusion, result, finalizedAtUtc]
+              properties:
+                publicId: { type: string, format: uuid }
+                version: { type: integer }
+                status: { type: string, enum: [FINAL] }
+                summary: { type: [string, 'null'] }
+                conclusion: { type: [string, 'null'] }
+                result: {}
+                finalizedAtUtc: { type: string, format: date-time }
+            - type: 'null'
+    ClinicalCarePatient:
+      type: object
+      required: [publicId, code, status, patientCode, patientName, dateOfBirth, gender, roomName, displayNumber, vitalSigns]
+      properties:
+        publicId: { type: string, format: uuid }
+        code: { type: string }
+        status: { type: string }
+        patientCode: { type: string }
+        patientName: { type: string }
+        dateOfBirth: { type: string, format: date }
+        gender: { type: string }
+        roomName: { type: [string, 'null'] }
+        displayNumber: { type: [string, 'null'] }
+        vitalSigns:
+          type: array
+          items:
+            allOf:
+              - { $ref: '#/components/schemas/ClinicalVitalSignsRequest' }
+              - type: object
+                required: [measuredAtUtc, measuredBy, bmi]
+                properties:
+                  measuredAtUtc: { type: string, format: date-time }
+                  measuredBy: { type: string }
+                  bmi: { type: [number, 'null'] }
+    ClinicalCareService:
+      allOf:
+        - { $ref: '#/components/schemas/ClinicalEncounterService' }
+        - type: object
+          required: [encounterCode, patientCode, patientName, dateOfBirth, gender, roomName, displayNumber]
+          properties:
+            encounterCode: { type: string }
+            patientCode: { type: string }
+            patientName: { type: string }
+            dateOfBirth: { type: string, format: date }
+            gender: { type: string }
+            roomName: { type: [string, 'null'] }
+            displayNumber: { type: [string, 'null'] }
+    ClinicalCareWorkspaceResponse:
+      type: object
+      required: [data, meta, requestId]
+      properties:
+        data:
+          type: object
+          required: [role, branchPublicId, branchName, patients, services]
+          properties:
+            role: { type: string, enum: [NURSE, LAB_TECH] }
+            branchPublicId: { type: string, format: uuid }
+            branchName: { type: string }
+            patients: { type: array, items: { $ref: '#/components/schemas/ClinicalCarePatient' } }
+            services: { type: array, items: { $ref: '#/components/schemas/ClinicalCareService' } }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+        requestId: { type: string }
     ClinicalEncounterDetail:
       allOf:
         - $ref: '#/components/schemas/ClinicalEncounterSummary'
@@ -7441,40 +8120,7 @@ components:
                       recordedBy: { type: string }
             services:
               type: array
-              items:
-                type: object
-                required: [publicId, catalogPublicId, code, name, type, quantity, unitPrice, status, notes,
-                  requiresPrepayment, prepaymentNumber, prepaidAtUtc, resultSchema, result]
-                properties:
-                  publicId: { type: string, format: uuid }
-                  catalogPublicId: { type: string, format: uuid }
-                  code: { type: string }
-                  name: { type: string }
-                  type: { type: string }
-                  quantity: { type: string }
-                  unitPrice: { type: string }
-                  status: { type: string, enum: [ORDERED, IN_PROGRESS, COMPLETED, CANCELLED] }
-                  notes: { type: [string, 'null'] }
-                  requiresPrepayment: { type: boolean }
-                  prepaymentNumber: { type: [string, 'null'] }
-                  prepaidAtUtc: { type: [string, 'null'], format: date-time }
-                  resultSchema:
-                    oneOf:
-                      - $ref: '#/components/schemas/ClinicalResultSchema'
-                      - type: 'null'
-                  result:
-                    oneOf:
-                      - type: object
-                        required: [publicId, version, status, summary, conclusion, result, finalizedAtUtc]
-                        properties:
-                          publicId: { type: string, format: uuid }
-                          version: { type: integer }
-                          status: { type: string, enum: [FINAL] }
-                          summary: { type: [string, 'null'] }
-                          conclusion: { type: [string, 'null'] }
-                          result: {}
-                          finalizedAtUtc: { type: string, format: date-time }
-                      - type: 'null'
+              items: { $ref: '#/components/schemas/ClinicalEncounterService' }
             amendments:
               type: array
               items:
@@ -7499,6 +8145,7 @@ components:
                   name: { type: string }
                   type: { type: string }
                   priceAmount: { type: string }
+                  defaultRoom: { $ref: '#/components/schemas/ServiceRoomDestination' }
     ClinicalEncounterResponse:
       type: object
       required: [data, meta, requestId]
@@ -7725,6 +8372,13 @@ components:
         salePrice: { type: string }
         quantityOnHand: { type: string }
         availableQuantity: { type: string }
+    DispensingBatchListResponse:
+      type: object
+      required: [data, meta, requestId]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/PharmacyBatch' } }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+        requestId: { $ref: '#/components/schemas/RequestId' }
     PharmacyPrescriptionSummary:
       type: object
       required: [publicId, code, status, encounterPublicId, patientPublicId, patientCode, patientName, issuedAtUtc, validUntil, itemCount]
@@ -8139,6 +8793,8 @@ components:
           required: [supersedesInvoicePublicId, subtotalAmount, discountAmount, taxAmount, totalAmount,
             insuranceAmount, dueAtUtc, voidedAtUtc, voidReason, items, payments, refunds]
           properties:
+            unappliedPrepaymentAmount: { $ref: '#/components/schemas/MoneyDecimal' }
+            estimatedBalanceDue: { $ref: '#/components/schemas/MoneyDecimal' }
             supersedesInvoicePublicId: { type: [string, 'null'], format: uuid }
             subtotalAmount: { $ref: '#/components/schemas/MoneyDecimal' }
             discountAmount: { $ref: '#/components/schemas/MoneyDecimal' }
@@ -8387,3 +9043,13 @@ components:
         details:
           type: object
           additionalProperties: true
+
+    ServiceRoomDestination:
+      type: [object, 'null']
+      additionalProperties: false
+      required: [publicId, name, location]
+      properties:
+        publicId: { type: string, format: uuid }
+        name: { type: string }
+        location: { type: [string, 'null'] }
+        isActive: { type: boolean }

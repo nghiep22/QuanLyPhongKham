@@ -46,6 +46,7 @@ const createCategorySchema = categoryFields.omit({ isActive: true }).extend({ co
 const createRoomSchema = z.object({
   branchPublicId: uuid, code: z.string().trim().min(1).max(30),
   name: z.string().trim().min(2).max(150), type: z.enum(roomTypes),
+  locationDescription: z.string().trim().max(300).nullable().optional(),
   floorNo: z.number().int().min(-5).max(200).optional(),
   capacity: z.number().int().min(1).max(500).default(1),
 }).strict();
@@ -161,6 +162,13 @@ export function createPublicCatalogRouter(catalog: CatalogService) {
       query.branchPublicId, query.specialtyPublicId, query.servicePublicId, query.query,
     ));
   }));
+  router.get('/doctors/:doctorId/portrait', asyncRoute(async (request, response) => {
+    const portrait = await catalog.publicDoctorPortrait(validate(uuid, request.params.doctorId));
+    if (!portrait) throw new HttpError(404, 'DOCTOR_PORTRAIT_NOT_FOUND', 'Không tìm thấy ảnh bác sĩ.');
+    response.set('Cross-Origin-Resource-Policy', 'cross-origin')
+      .set('Cache-Control', 'no-cache')
+      .type('jpeg').send(portrait);
+  }));
   return router;
 }
 
@@ -243,6 +251,10 @@ export function createAdminCatalogRouter(auth: PrincipalAuthenticator, catalog: 
       validate(setPriceSchema, request.body), response.locals.requestId,
     );
     response.status(201); setEtag(response, updated); success(response, updated);
+  }));
+  router.put('/services/:serviceId/default-room', asyncRoute(async (request, response) => {
+    const input = validate(z.object({ branchPublicId: uuid, roomPublicId: uuid.nullable() }).strict(), request.body);
+    success(response, await catalog.setDefaultRoom(await actor(request, auth), validate(uuid, request.params.serviceId), input, response.locals.requestId));
   }));
   return router;
 }

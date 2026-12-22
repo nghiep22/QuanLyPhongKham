@@ -73,6 +73,7 @@ export type PublicService = {
 
 export type PublicDoctor = {
   publicId: string;
+  portraitVersion?: string | null;
   fullName: string;
   academicTitle: string | null;
   biography: string | null;
@@ -91,6 +92,8 @@ export type Room = {
   name: string;
   type: RoomType;
   floorNo: number | null;
+  locationDescription?: string | null;
+  location?: string | null;
   capacity: number;
   isActive: boolean;
   rowVersion: string;
@@ -105,7 +108,9 @@ export type BranchPrice = {
   isAvailable: boolean;
 };
 
+export type ServiceRoom = { publicId: string; name: string; location: string | null; isActive?: boolean };
 export type CatalogService = {
+  defaultRoom?: ServiceRoom | null;
   id: number;
   publicId: string;
   code: string;
@@ -128,6 +133,7 @@ export type CreateRoomInput = {
   name: string;
   type: RoomType;
   floorNo?: number;
+  locationDescription?: string | null;
   capacity: number;
 };
 export type UpdateRoomInput = Omit<CreateRoomInput, 'branchPublicId' | 'code'> & { isActive: boolean };
@@ -152,6 +158,7 @@ export type SetBranchPriceInput = {
 };
 
 export interface CatalogRepository {
+  setDefaultRoom(actor: ClinicPrincipal, branchId: number, serviceId: number, roomPublicId: string | null, requestId: string): Promise<void>;
   listOrganizationBranches(): Promise<OrganizationBranch[]>;
   listOrganizationSpecialties(): Promise<OrganizationSpecialty[]>;
   listOrganizationCategories(): Promise<OrganizationCategory[]>;
@@ -165,6 +172,7 @@ export interface CatalogRepository {
   listPublicSpecialties(): Promise<PublicSpecialty[]>;
   listPublicServices(branchPublicId: string, specialtyPublicId?: string, query?: string): Promise<PublicService[]>;
   listPublicDoctors(branchPublicId?: string, specialtyPublicId?: string, servicePublicId?: string, query?: string): Promise<PublicDoctor[]>;
+  getPublicDoctorPortrait(publicId: string): Promise<Buffer | null>;
   hasPermission(actorUserId: number, branchId: number | null): Promise<boolean>;
   listManageableBranches(actorUserId: number): Promise<BranchReference[]>;
   listCategories(): Promise<CategoryReference[]>;

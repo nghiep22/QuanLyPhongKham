@@ -1,5 +1,6 @@
 export type ApiClientOptions = {
   baseUrl: string;
+  webPortal?: 'admin' | 'patient';
   getAccessToken?: () => Promise<string | null>;
 };
 
@@ -13,6 +14,7 @@ export function createApiClient(options: ApiClientOptions) {
         ...init,
         headers: {
           'content-type': 'application/json',
+          ...(options.webPortal && path.startsWith('/api/v1/auth/') ? { 'x-clinic-portal': options.webPortal } : {}),
           ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}),
           ...init.headers,
         },
@@ -144,6 +146,8 @@ export function createApiClient(options: ApiClientOptions) {
         ),
     },
     publicCatalog: {
+      doctorPortraitUrl: (doctorId: string, revision?: string) =>
+        `${options.baseUrl}/api/v1/public/doctors/${encodeURIComponent(doctorId)}/portrait${revision ? `?v=${encodeURIComponent(revision)}` : ''}`,
       queueBoard: (branchPublicId: string) => request<import('@clinic/generated-api-types').PublicQueueBoardResponse>(
         `/api/v1/public/queue-board?${new URLSearchParams({ branchPublicId }).toString()}`,
       ),
@@ -204,9 +208,9 @@ export function createApiClient(options: ApiClientOptions) {
           `/api/v1/admin/appointments/availability?${new URLSearchParams({ branchPublicId, servicePublicId, serviceDate })}`,
         ),
       list: (query: { branchPublicId: string; serviceDate: string;
-        status?: import('@clinic/generated-api-types').AppointmentStatus; query?: string }) => {
+        status?: import('@clinic/generated-api-types').AppointmentStatus; query?: string; endDate?: string; overdueOnly?: boolean }) => {
         const search = new URLSearchParams();
-        Object.entries(query).forEach(([name, value]) => { if (value) search.set(name, value); });
+        Object.entries(query).forEach(([name, value]) => { if (value) search.set(name, String(value)); });
         return request<import('@clinic/generated-api-types').AppointmentListResponse>(
           `/api/v1/admin/appointments?${search.toString()}`,
         );
@@ -333,6 +337,17 @@ export function createApiClient(options: ApiClientOptions) {
         ),
     },
     registration: {
+      medicinePayments: (branchPublicId: string, prescriptionPublicId?: string) =>
+        request<import('@clinic/generated-api-types').MedicinePaymentOrderListResponse>(
+          `/api/v1/reception/medicine-payments?${new URLSearchParams({ branchPublicId, ...(prescriptionPublicId ? { prescriptionPublicId } : {}) })}`),
+      payMedicine: (dispensationId: string, body: import('@clinic/generated-api-types').MedicinePaymentRequest, idempotencyKey: string) =>
+        request<import('@clinic/generated-api-types').MedicinePaymentActionResponse>(
+          `/api/v1/reception/medicine-payments/${encodeURIComponent(dispensationId)}/pay`,
+          { method: 'POST', headers: { 'idempotency-key': idempotencyKey }, body: JSON.stringify(body) }),
+      refundMedicine: (dispensationId: string, body: import('@clinic/generated-api-types').MedicineRefundRequest, idempotencyKey: string) =>
+        request<import('@clinic/generated-api-types').MedicinePaymentActionResponse>(
+          `/api/v1/reception/medicine-payments/${encodeURIComponent(dispensationId)}/refund`,
+          { method: 'POST', headers: { 'idempotency-key': idempotencyKey }, body: JSON.stringify(body) }),
       servicePrepayments: (branchPublicId: string) =>
         request<import('@clinic/generated-api-types').ServicePrepaymentListResponse>(
           `/api/v1/reception/service-prepayments?${new URLSearchParams({ branchPublicId })}`,
@@ -412,9 +427,16 @@ export function createApiClient(options: ApiClientOptions) {
         ),
     },
     pharmacy: {
+      handover: (dispensationId: string, body: import('@clinic/generated-api-types').MedicineHandoverRequest) =>
+        request<import('@clinic/generated-api-types').MedicinePaymentActionResponse>(
+          `/api/v1/dispensations/${encodeURIComponent(dispensationId)}/handover`, { method: 'POST', body: JSON.stringify(body) }),
       branches: () => request<import('@clinic/generated-api-types').PharmacyBranchListResponse>('/api/v1/pharmacy/branches'),
       workspace: (branchPublicId: string) => request<import('@clinic/generated-api-types').PharmacyWorkspaceResponse>(
         `/api/v1/pharmacy/workspace?${new URLSearchParams({ branchPublicId })}`),
+      listDispensingBatches: (dispensationId: string, prescriptionItemId: string, signal?: AbortSignal) =>
+        request<import('@clinic/generated-api-types').DispensingBatchListResponse>(
+          `/api/v1/dispensations/${encodeURIComponent(dispensationId)}/items/${encodeURIComponent(prescriptionItemId)}/batches`,
+          { signal }),
       reconcile: (branchPublicId: string) => request<import('@clinic/generated-api-types').PharmacyReconciliationResponse>(
         `/api/v1/pharmacy/reconciliation?${new URLSearchParams({ branchPublicId })}`),
       getPrescription: (id: string) => request<import('@clinic/generated-api-types').PrescriptionDetailResponse>(
@@ -518,6 +540,7 @@ export function createApiClient(options: ApiClientOptions) {
           `/api/v1/reports/inventory?${new URLSearchParams({ branchPublicId, from, to })}`),
     },
     clinical: {
+      careWorkspace: () => request<import('@clinic/generated-api-types').ClinicalCareWorkspaceResponse>('/api/v1/clinical/care-workspace'),
       branches: () => request<import('@clinic/generated-api-types').ClinicalBranchListResponse>(
         '/api/v1/clinical/branches',
       ),
@@ -536,7 +559,7 @@ export function createApiClient(options: ApiClientOptions) {
           `/api/v1/encounters/${encodeURIComponent(encounterId)}/queue-action`,
           { method: 'POST', body: JSON.stringify(body) },
         ),
-      start: (encounterId: string, body: import('@clinic/generated-api-types').ClinicalStartRequest = {}) =>
+      start: (encounterId: string, body: import('@clinic/generated-api-types').ClinicalStartRequest) =>
         request<import('@clinic/generated-api-types').ClinicalEncounterResponse>(
           `/api/v1/encounters/${encodeURIComponent(encounterId)}/start`,
           { method: 'POST', body: JSON.stringify(body) },
@@ -556,6 +579,12 @@ export function createApiClient(options: ApiClientOptions) {
         request<import('@clinic/generated-api-types').ClinicalCommandResponse>(
           `/api/v1/encounters/${encodeURIComponent(encounterId)}/diagnoses`,
           { method: 'POST', body: JSON.stringify(body) },
+        ),
+      updateDiagnosis: (encounterId: string, diagnosisId: string,
+        body: import('@clinic/generated-api-types').ClinicalDiagnosisCorrectionRequest, rowVersion: string) =>
+        request<import('@clinic/generated-api-types').ClinicalEncounterResponse>(
+          `/api/v1/encounters/${encodeURIComponent(encounterId)}/diagnoses/${encodeURIComponent(diagnosisId)}`,
+          { method: 'PATCH', headers: { 'if-match': `"${rowVersion}"` }, body: JSON.stringify(body) },
         ),
       orderService: (encounterId: string, body: import('@clinic/generated-api-types').ClinicalOrderServiceRequest) =>
         request<import('@clinic/generated-api-types').ClinicalCommandResponse>(
@@ -729,6 +758,11 @@ export function createApiClient(options: ApiClientOptions) {
         request<import('@clinic/generated-api-types').CatalogServiceResponse>(
           `/api/v1/admin/catalog/services/${encodeURIComponent(serviceId)}?${new URLSearchParams({ branchPublicId }).toString()}`,
           { method: 'PUT', headers: { 'if-match': `"${rowVersion}"` }, body: JSON.stringify(body) },
+        ),
+      setDefaultRoom: (serviceId: string, body: { branchPublicId: string; roomPublicId: string | null }) =>
+        request<import('@clinic/generated-api-types').CatalogServiceResponse>(
+          `/api/v1/admin/catalog/services/${encodeURIComponent(serviceId)}/default-room`,
+          { method: 'PUT', body: JSON.stringify(body) },
         ),
       setBranchPrice: (serviceId: string, body: import('@clinic/generated-api-types').SetCatalogBranchPriceRequest) =>
         request<import('@clinic/generated-api-types').CatalogServiceResponse>(

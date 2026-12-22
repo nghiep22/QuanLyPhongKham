@@ -2,19 +2,18 @@ import type { NextFunction, Request, Response } from 'express';
 import { Router } from 'express';
 import { z } from 'zod';
 import { HttpError } from '../../shared/http/errors.js';
+import { money, quantity } from '../../shared/http/decimal-amounts.js';
 import type { PrincipalAuthenticator } from '../identity/index.js';
 import { BillingService } from './billing.service.js';
 
 const guid = z.guid();
 const uuid = z.uuid();
-const money = z.number().min(0).max(999_999_999_999).refine((value) => Number.isInteger(value * 100));
 const positiveMoney = money.refine((value) => value > 0);
 const method = z.enum(['CASH', 'CARD', 'BANK_TRANSFER', 'EWALLET', 'OTHER']);
 const branchQuery = z.object({ branchPublicId: guid }).strict();
 const createInvoice = z.object({ supersedesInvoicePublicId: guid.nullable().optional() }).strict();
 const manualItem = z.object({ code: z.string().trim().max(40).nullable().optional(), name: z.string().trim().min(2).max(300),
-  quantity: z.number().positive().max(999_999_999).refine((value) => Number.isInteger(value * 1000)),
-  unitPrice: money, discountAmount: money.optional(), taxRatePercent: z.number().min(0).max(100).optional() }).strict();
+  quantity, unitPrice: money, discountAmount: money.optional(), taxRatePercent: z.number().min(0).max(100).optional() }).strict();
 const insurance = z.object({ amount: money }).strict();
 const issue = z.object({ dueAtUtc: z.iso.datetime({ offset: true }).nullable().optional() }).strict();
 const financial = z.object({ amount: positiveMoney, method, externalTransactionId: z.string().trim().min(1).max(150).nullable().optional(),

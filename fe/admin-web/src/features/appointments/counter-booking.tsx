@@ -30,9 +30,9 @@ const key = () => {
   })
 }
 
-export function CounterBooking({ branchId, initialDate, initialPatientId, startOpen, canReceive, onBooked }: {
+export function CounterBooking({ branchId, initialDate, initialPatientId, startOpen, canIssueReceptionNumber, onBooked }: {
   branchId: string; initialDate: string; initialPatientId: string; startOpen: boolean;
-  canReceive: boolean; onBooked: (date: string) => void
+  canIssueReceptionNumber: boolean; onBooked: (date: string) => void
 }) {
   const client = useQueryClient()
   const [open, setOpen] = useState(startOpen || Boolean(initialPatientId))
@@ -124,12 +124,12 @@ export function CounterBooking({ branchId, initialDate, initialPatientId, startO
       {created ? <div className="booking-success" role="status"><span className="eyebrow">ĐẶT LỊCH THÀNH CÔNG</span>
         <h3>{created.code} · {created.patient.fullName}</h3>
         <p>{created.serviceDateLocal} · {created.startTimeLocal}–{created.endTimeLocal} · {created.doctor.fullName}</p>
-        <p>Bệnh nhân nhận số thứ tự khi đến quầy tiếp nhận.</p>
+        <p>Bệnh nhân nhận số thứ tự tại quầy phát số khi đến khám.</p>
         <div className="action-row"><button type="button" onClick={() => openPrintDocument(appointmentPrintDocument(created))}>In phiếu hẹn</button>
           <button type="button" className="secondary" onClick={reset}>Đặt lịch cho người khác</button>
-          {canReceive && <Link className="secondary workflow-link" to={workflowUrl('/reception', {
+          {canIssueReceptionNumber && <Link className="secondary workflow-link" to={workflowUrl('/reception/issue', {
             branchId, appointmentId: created.publicId,
-          })}>Mở quầy tiếp nhận</Link>}</div>
+          })}>Mở màn hình phát số</Link>}</div>
       </div> : <>
         <nav className="workflow-steps" aria-label="Các bước đặt lịch">
           {(['Bệnh nhân', 'Giờ khám', 'Xác nhận'] as const).map((label, index) => <button type="button" key={label}
@@ -169,7 +169,7 @@ export function CounterBooking({ branchId, initialDate, initialPatientId, startO
             onChange={(event) => { setServiceId(event.target.value); setDoctorId(''); setSlotId(''); setError(null) }}>
             <option value="">Chọn dịch vụ</option>
             {services.data?.data.map((item) => <option key={item.publicId} value={item.publicId}>
-              {item.name} · {Number(item.price.amount).toLocaleString('vi-VN')} ₫</option>)}</select></label>
+              {item.name} · {item.code} · {item.durationMinutes} phút · {Number(item.price.amount).toLocaleString('vi-VN')} ₫</option>)}</select></label>
             <label>Ngày khám<input type="date" min={today()} value={date} disabled={busy}
               onChange={(event) => changeDate(event.target.value)} /></label>
             <label>Bác sĩ<select value={doctorId} disabled={busy || !slots.length}

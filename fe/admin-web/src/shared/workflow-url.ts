@@ -8,7 +8,7 @@ type WorkflowContext = {
   new?: string
 }
 
-export function workflowUrl(path: '/appointments' | '/reception' | '/clinical' | '/pharmacy' | '/billing',
+export function workflowUrl(path: '/appointments' | '/reception' | '/reception/issue' | '/clinical' | '/pharmacy' | '/billing',
   context: WorkflowContext): string {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(context)) {

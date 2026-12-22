@@ -50,6 +50,8 @@ export type PrescriptionItemInput = { medicinePublicId: string; prescribedQuanti
 export interface PharmacyRepository {
   branches(actor: ClinicPrincipal, requestId: string): Promise<PharmacyBranch[]>;
   workspace(actor: ClinicPrincipal, branchPublicId: string, requestId: string): Promise<PharmacyWorkspace>;
+  listDispensingBatches(actor: ClinicPrincipal, dispensationId: string, prescriptionItemId: string,
+    requestId: string): Promise<MedicineBatch[]>;
   get(actor: ClinicPrincipal, publicId: string, requestId: string): Promise<PrescriptionDetail>;
   createMedicine(actor: ClinicPrincipal, input: MedicineInput, requestId: string): Promise<string>;
   createBatch(actor: ClinicPrincipal, input: BatchInput, requestId: string): Promise<string>;

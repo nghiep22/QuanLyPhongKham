@@ -140,7 +140,7 @@ export function DeliveryPage() {
                 <button type="button" className="secondary" disabled={retry.isPending} onClick={() => setSelected(null)}>Hủy</button></div>
             </form>
           </section>}
-          <CollapsiblePanel title="Xử lý gần đây" detail={`${data.recentActions.length} thao tác mới nhất`} defaultOpen={false} className="delivery-history">
+          <CollapsiblePanel title="Xử lý gần đây" detail={`${data.recentActions.length} thao tác mới nhất`} defaultOpen={false} className="delivery-history" scrollable>
             {data.recentActions.length ? <div className="audit-table-wrap"><table className="audit-table"><thead><tr>
               <th scope="col">Thời điểm</th><th scope="col">Loại</th><th scope="col">Người thực hiện</th><th scope="col">Mã truy vết</th>
             </tr></thead><tbody>{data.recentActions.map((entry) => <tr key={entry.id}>

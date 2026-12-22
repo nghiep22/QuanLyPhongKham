@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import { ClinicalService } from '../src/modules/clinical/clinical.service.js';
 import type {
@@ -40,6 +40,10 @@ function encounter(): ClinicalEncounterDetail {
 }
 
 class MemoryClinical implements ClinicalRepository {
+  careWorkspace() {
+    if (this.denied) return Promise.reject({ number: 53224 });
+    return Promise.resolve({ role: 'NURSE' as const, branchPublicId: branchId, branchName: 'Chi nhánh chính', patients: [], services: [] });
+  }
   item = encounter();
   denied = false; linked = true;
   startError: number | null = null;
@@ -94,6 +98,17 @@ class MemoryClinical implements ClinicalRepository {
     const publicId = randomUUID(); this.item.diagnoses.push({ ...input, publicId,
       createdAtUtc: '2026-09-13T02:20:00.000Z', recordedBy: 'Bác sĩ Bình' });
     return Promise.resolve({ publicId });
+  }
+  updateDiagnosis(_actor: ClinicPrincipal, _encounterId: string, diagnosisId: string,
+    input: DiagnosisInput & { reason: string }, version: string) {
+    if (this.denied) return Promise.reject({ number: 53226 });
+    if (this.item.status !== 'IN_PROGRESS') return Promise.reject({ number: 53227 });
+    if (this.item.rowVersion !== version) return Promise.reject({ number: 53930 });
+    const diagnosis = this.item.diagnoses.find((entry) => entry.publicId === diagnosisId);
+    if (!diagnosis) return Promise.reject({ number: 53803 });
+    if (input.isPrimary) this.item.diagnoses.forEach((entry) => { entry.isPrimary = false; });
+    Object.assign(diagnosis, input); this.item.rowVersion = 'AAAAAAAAAAM=';
+    return Promise.resolve();
   }
   orderService(_actor: ClinicPrincipal, _id: string, _input: OrderServiceInput) {
     return Promise.resolve({ publicId: randomUUID() });
@@ -164,6 +179,15 @@ function app(repository: MemoryClinical) {
 describe('clinical core API', () => {
   let repository: MemoryClinical;
   beforeEach(() => { repository = new MemoryClinical(); });
+  it('authenticates the care workspace and preserves denial from staff assignment checks', async () => {
+    expect((await request(app(repository)).get('/api/v1/clinical/care-workspace')).status).toBe(401);
+    const result = await request(app(repository)).get('/api/v1/clinical/care-workspace').set('authorization', 'Bearer doctor');
+    expect(result.status).toBe(200);
+    expect(result.body.data.role).toBe('NURSE');
+    expect(result.body.data).not.toHaveProperty('clinicalAssessment');
+    repository.denied = true;
+    expect((await request(app(repository)).get('/api/v1/clinical/care-workspace').set('authorization', 'Bearer doctor')).status).toBe(403);
+  });
 
   it('requires a token and lists only the actor-scoped branch and encounters', async () => {
     const server = app(repository);
@@ -200,7 +224,7 @@ describe('clinical core API', () => {
 
   it('starts, records notes and signs only after a primary diagnosis and completion', async () => {
     const server = app(repository); const base = `/api/v1/encounters/${encounterId}`;
-    const started = await request(server).post(`${base}/start`).set(auth).send({});
+    const started = await request(server).post(`${base}/start`).set(auth).send({ paymentReceiptChecked: true });
     expect(started.body.data.status).toBe('IN_PROGRESS');
     const notes = await request(server).patch(`${base}/clinical-notes`).set(auth).set('If-Match', '"AAAAAAAAAAE="')
       .send({ historyOfPresentIllness: 'Đau đầu hai ngày', treatmentPlan: 'Theo dõi' });
@@ -215,9 +239,44 @@ describe('clinical core API', () => {
     expect(signed.body.data.sha256).toHaveLength(64);
   });
 
+  it('requires a reason and If-Match before correcting a diagnosis', async () => {
+    const update = vi.spyOn(repository, 'updateDiagnosis');
+    const endpoint = `/api/v1/encounters/${encounterId}/diagnoses/${randomUUID()}`;
+    const body = { code: 'R51', name: 'Headache', reason: 'Updated after examination' };
+    const server = app(repository);
+    expect((await request(server).patch(endpoint).set(auth).send(body)).status).toBe(428);
+    expect((await request(server).patch(endpoint).set(auth).set('If-Match', '"AAAAAAAAAAE="')
+      .send({ ...body, reason: 'short' })).status).toBe(400);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('forwards correction context, promotes a new primary and rejects stale retry', async () => {
+    repository.item.status = 'IN_PROGRESS';
+    await repository.addDiagnosis(principal, encounterId, { code: 'R51', name: 'Headache', type: 'PROVISIONAL', isPrimary: true });
+    const added = await repository.addDiagnosis(principal, encounterId, { code: 'J06', name: 'Infection', type: 'FINAL', isPrimary: false });
+    const update = vi.spyOn(repository, 'updateDiagnosis');
+    const endpoint = `/api/v1/encounters/${encounterId}/diagnoses/${added.publicId}`;
+    const body = { code: 'J06.9', name: 'Acute infection', isPrimary: true, reason: '  Updated after lab result  ' };
+    const server = app(repository);
+    const first = await request(server).patch(endpoint).set(auth).set('If-Match', '"AAAAAAAAAAE="').send(body);
+    expect(first.status).toBe(200);
+    expect(first.body.data.diagnoses.filter((entry: DiagnosisInput) => entry.isPrimary)).toHaveLength(1);
+    expect(update).toHaveBeenCalledWith(principal, encounterId, added.publicId,
+      expect.objectContaining({ reason: 'Updated after lab result', type: 'FINAL' }), 'AAAAAAAAAAE=', expect.any(String));
+    const stale = await request(server).patch(endpoint).set(auth).set('If-Match', '"AAAAAAAAAAE="').send(body);
+    expect(stale.status).toBe(409); expect(stale.body.error.code).toBe('CLINICAL_VERSION_CONFLICT');
+  });
+
+  it.each([[53226, 403], [53227, 409], [53803, 404]])('maps diagnosis correction SQL rejection %i', async (number, status) => {
+    vi.spyOn(repository, 'updateDiagnosis').mockRejectedValueOnce({ number });
+    const response = await request(app(repository)).patch(`/api/v1/encounters/${encounterId}/diagnoses/${randomUUID()}`)
+      .set(auth).set('If-Match', '"AAAAAAAAAAE="').send({ code: 'R51', name: 'Headache', reason: 'Correction with explanation' });
+    expect(response.status).toBe(status);
+  });
+
   it('requires If-Match and rejects a stale clinical note edit from a second session', async () => {
     const server = app(repository); const endpoint = `/api/v1/encounters/${encounterId}/clinical-notes`;
-    await request(server).post(`/api/v1/encounters/${encounterId}/start`).set(auth).send({});
+    await request(server).post(`/api/v1/encounters/${encounterId}/start`).set(auth).send({ paymentReceiptChecked: true });
     const missing = await request(server).patch(endpoint).set(auth).send({ treatmentPlan: 'Kế hoạch A' });
     const first = await request(server).patch(endpoint).set(auth).set('If-Match', '"AAAAAAAAAAE="')
       .send({ treatmentPlan: 'Kế hoạch A' });
@@ -232,9 +291,9 @@ describe('clinical core API', () => {
 
   it('validates and forwards the explicit queue-call bypass reason', async () => {
     const server = app(repository); const endpoint = `/api/v1/encounters/${encounterId}/start`;
-    const invalid = await request(server).post(endpoint).set(auth).send({ queueBypassReason: 'ngắn' });
+    const invalid = await request(server).post(endpoint).set(auth).send({ queueBypassReason: 'ngắn', paymentReceiptChecked: true });
     const valid = await request(server).post(endpoint).set(auth)
-      .send({ queueBypassReason: '  Cần xử lý ngay tại phòng khám  ' });
+      .send({ queueBypassReason: '  Cần xử lý ngay tại phòng khám  ', paymentReceiptChecked: true });
     expect(invalid.status).toBe(400);
     expect(valid.status).toBe(200);
     expect(repository.lastQueueBypassReason).toBe('Cần xử lý ngay tại phòng khám');
@@ -263,7 +322,7 @@ describe('clinical core API', () => {
   it('returns a safe conflict when a higher-priority or earlier ticket is still waiting', async () => {
     repository.startError = 53266;
     const response = await request(app(repository)).post(`/api/v1/encounters/${encounterId}/start`).set(auth)
-      .send({ queueBypassReason: 'Bắt đầu theo ngoại lệ có kiểm soát' });
+      .send({ queueBypassReason: 'Bắt đầu theo ngoại lệ có kiểm soát', paymentReceiptChecked: true });
     expect(response.status).toBe(409);
     expect(response.body.error.code).toBe('CLINICAL_QUEUE_ORDER_CONFLICT');
   });

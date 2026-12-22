@@ -163,8 +163,16 @@ BEGIN TRY
       @reason=N'Bệnh nhân đã trở lại phòng khám';
     IF NOT EXISTS (SELECT 1 FROM dbo.queue_tickets WHERE queue_ticket_id=@ticket_id AND status='CALLED')
       THROW 55932,N'Bác sĩ không gọi lại được số của mình.',1;
+    -- PAID_INITIAL_FIXTURE_BEGIN: synthetic receipt, rolled back with the fixture.
+    DECLARE @qa_initial_service bigint=(SELECT TOP(1) encounter_service_id FROM dbo.encounter_services WHERE encounter_id=@encounter_id ORDER BY encounter_service_id),@qa_initial_payment bigint;
+    INSERT dbo.payments(payment_number,branch_id,patient_id,amount,payment_method,status,idempotency_key,received_by_user_id)
+      SELECT CONCAT('QA-',LEFT(CONVERT(varchar(36),NEWID()),30)),e.branch_id,e.patient_id,es.line_amount,'CASH','SUCCEEDED',NEWID(),@admin_id
+      FROM dbo.encounters e JOIN dbo.encounter_services es ON es.encounter_service_id=@qa_initial_service WHERE e.encounter_id=@encounter_id;
+    SET @qa_initial_payment=SCOPE_IDENTITY();
+    INSERT dbo.encounter_service_prepayments(encounter_service_id,payment_id) VALUES(@qa_initial_service,@qa_initial_payment);
+    -- PAID_INITIAL_FIXTURE_END
     EXEC dbo.sp_clinic_start_encounter @actor_user_id=@doctor_user_id,
-      @encounter_public_id=@encounter_public_id,@room_public_id=@room_public_id;
+      @encounter_public_id=@encounter_public_id,@room_public_id=@room_public_id,@payment_receipt_checked=1;
     IF NOT EXISTS (SELECT 1 FROM dbo.encounters WHERE encounter_id=@encounter_id AND status='IN_PROGRESS')
       THROW 55903,N'Không bắt đầu được lượt đã CALLED.',1;
 
@@ -200,6 +208,12 @@ BEGIN TRY
     IF JSON_VALUE((SELECT result_schema_json FROM dbo.services WHERE service_id=@lab_id),'$.properties.value.type')<>'string'
       OR JSON_VALUE((SELECT result_schema_snapshot_json FROM dbo.encounter_services WHERE public_id=@ordered_public_id),'$.properties.value.type')<>'number'
       THROW 55924,N'Thay đổi catalog đã làm đổi schema snapshot của chỉ định cũ.',1;
+    -- Pay the ordered laboratory service before exercising result validation.
+    EXEC sys.sp_set_session_context @key=N'actor_user_id',@value=@admin_id;
+    DECLARE @qa_lab_payment uniqueidentifier,@qa_lab_payment_key uniqueidentifier=NEWID();
+    EXEC dbo.sp_clinic_record_service_prepayment @actor_user_id=@admin_id,@encounter_service_public_id=@ordered_public_id,
+      @payment_method='CASH',@idempotency_key=@qa_lab_payment_key,@payment_public_id=@qa_lab_payment OUTPUT;
+    EXEC sys.sp_set_session_context @key=N'actor_user_id',@value=@doctor_user_id;
     SET @schema_error=NULL;
     SET XACT_ABORT OFF;
     BEGIN TRY
@@ -320,9 +334,13 @@ BEGIN TRY
     EXEC dbo.sp_allocate_queue_ticket_internal @actor_user_id=@admin_id,@encounter_id=@bypass_encounter_id,
       @queue_type='LAB',@priority_level=9,@queue_ticket_id=@bypass_ticket_id OUTPUT,@display_number=@bypass_display OUTPUT;
     SELECT @bypass_ticket_public_id=public_id FROM dbo.queue_tickets WHERE queue_ticket_id=@bypass_ticket_id;
+    -- The bypass-order test uses a no-charge consultation; payment rules still apply.
+    INSERT dbo.encounter_services(encounter_id,service_id,service_code_snapshot,service_name_snapshot,service_type_snapshot,quantity,unit_price_snapshot,status,ordered_by_user_id)
+      SELECT @bypass_encounter_id,service_id,service_code,service_name,service_type,1,0,'ORDERED',@admin_id FROM dbo.services WHERE service_id=@consult_id;
+
     EXEC dbo.sp_clinic_start_encounter @actor_user_id=@doctor_user_id,
       @encounter_public_id=@bypass_encounter_public_id,@room_public_id=@room_public_id,
-      @queue_bypass_reason=@bypass_reason;
+      @queue_bypass_reason=@bypass_reason,@payment_receipt_checked=1;
     IF NOT EXISTS (SELECT 1 FROM dbo.encounters WHERE encounter_id=@bypass_encounter_id AND status='IN_PROGRESS')
       OR NOT EXISTS (SELECT 1 FROM dbo.queue_tickets WHERE queue_ticket_id=@bypass_ticket_id AND status='SERVING'
         AND called_at_utc IS NOT NULL AND called_by_user_id=@doctor_user_id AND service_started_at_utc IS NOT NULL)

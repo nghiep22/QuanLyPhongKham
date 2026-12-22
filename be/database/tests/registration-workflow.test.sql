@@ -113,6 +113,9 @@ BEGIN TRY
     EXEC dbo.sp_clinic_publish_working_schedule @actor_user_id=@admin_id,
         @working_schedule_public_id=@schedule_public;
 
+    INSERT dbo.room_service_assignments(room_id,service_id) VALUES(@room_id,@service_id);
+    INSERT dbo.room_doctor_coverage(room_id,doctor_id) VALUES(@room_id,@doctor2);
+
     DECLARE @start_utc datetime2(3)=DATEADD(MINUTE,3,SYSUTCDATETIME()),
             @end_utc datetime2(3),@local_start datetime2(3),@local_end datetime2(3);
     SET @end_utc=DATEADD(MINUTE,5,@start_utc);
@@ -160,9 +163,15 @@ BEGIN TRY
         @appointment_public_id=@appointment_public_id,@identity_last4=@last4,
         @idempotency_key=@issue_key,@arrival_public_id=@arrival1 OUTPUT,@display_number=@number1 OUTPUT;
     EXEC dbo.sp_clinic_issue_arrival @actor_user_id=@admin_id,@branch_public_id=@branch_public_id,
-        @display_name=N'Trần Thu Hà',@identity_last4='4567',@idempotency_key=@walk_issue_key,
+        @idempotency_key=@walk_issue_key,
         @arrival_public_id=@arrival2 OUTPUT,@display_number=@number2 OUTPUT;
     IF @number1<>'H0001' OR @number2<>'D0001' THROW 55852,N'Hai quầy chưa có dãy số riêng.',1;
+    IF NOT EXISTS (SELECT 1 FROM dbo.reception_arrivals WHERE public_id=@arrival2 AND display_name=N''
+        AND identity_last4 IS NULL AND patient_id IS NULL AND status='WAITING')
+        THROW 55873,N'Phát số trực tiếp phải đưa vào hàng chờ trước khi nhập hồ sơ.',1;
+    EXEC dbo.sp_clinic_issue_arrival @actor_user_id=@admin_id,@branch_public_id=@branch_public_id,
+        @idempotency_key=@walk_issue_key,@arrival_public_id=@called OUTPUT,@display_number=@called_number OUTPUT;
+    IF @called<>@arrival2 OR @called_number<>@number2 THROW 55874,N'Thử lại đã cấp trùng số trực tiếp.',1;
     EXEC dbo.sp_clinic_call_next_arrival @actor_user_id=@admin_id,@branch_public_id=@branch_public_id,
         @arrival_channel='ONLINE',
         @arrival_public_id=@called OUTPUT,@display_number=@called_number OUTPUT;
@@ -190,6 +199,9 @@ BEGIN TRY
         @payment_public_id=@payment2 OUTPUT,@display_number=@called_number OUTPUT,@payment_amount=@amount OUTPUT;
     IF @called_number<>@number2 OR @amount<>200000 OR @payment2 IS NULL
         THROW 55857,N'Trực tiếp chưa tạo hồ sơ, giữ số và thu phí khám.',1;
+    IF NOT EXISTS (SELECT 1 FROM dbo.reception_arrivals ra JOIN dbo.patients p ON p.patient_id=ra.patient_id
+        WHERE ra.public_id=@arrival2 AND p.public_id=@patient_public2 AND ra.status='REGISTERED')
+        THROW 55875,N'Số trực tiếp chưa liên kết với hồ sơ đã chọn tại quầy tiếp nhận.',1;
     DECLARE @arrival3 uniqueidentifier,@arrival4 uniqueidentifier,@arrival5 uniqueidentifier,
         @number3 varchar(20),@number4 varchar(20),@number5 varchar(20),
         @issue_key3 uniqueidentifier=NEWID(),@issue_key4 uniqueidentifier=NEWID(),@issue_key5 uniqueidentifier=NEWID();
@@ -278,9 +290,10 @@ BEGIN TRY
         THROW 55863,N'Tiền khám đã thu không được đối trừ trên hóa đơn.',1;
 
     SELECT ra.display_number AS arrival_number,CASE WHEN ra.appointment_id IS NULL THEN 'WALK_IN' ELSE 'ONLINE' END AS channel,
-        ra.display_name AS demo_patient,e.encounter_code,emp.full_name AS doctor,r.room_name,
+        patient.full_name AS demo_patient,e.encounter_code,emp.full_name AS doctor,r.room_name,
         qt.display_number AS exam_number,p.payment_number,p.amount AS paid_vnd
     FROM dbo.reception_arrivals ra JOIN dbo.encounters e ON e.encounter_id=ra.encounter_id
+    JOIN dbo.patients patient ON patient.patient_id=ra.patient_id
     JOIN dbo.queue_tickets qt ON qt.encounter_id=e.encounter_id
     JOIN dbo.doctors d ON d.doctor_id=e.attending_doctor_id
     JOIN dbo.employees emp ON emp.employee_id=d.employee_id

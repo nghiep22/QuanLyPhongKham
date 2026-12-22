@@ -13,6 +13,7 @@ const apiBaseUrl = (() => {
 })()
 export const api = createApiClient({
   baseUrl: apiBaseUrl,
+  webPortal: 'patient',
   getAccessToken: async () => accessToken,
 })
 export function setAccessToken(token: string | null) { accessToken = token }

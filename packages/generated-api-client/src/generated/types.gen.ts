@@ -683,6 +683,7 @@ export type StaffRoleAssignment = {
 };
 
 export type DoctorProfile = {
+    hasPortrait?: boolean;
     publicId: string;
     medicalLicenseNo: string;
     licenseIssuedDate: string | null;
@@ -757,6 +758,10 @@ export type CreateStaffRequest = {
 };
 
 export type UpdateStaffRequest = {
+    /**
+     * JPEG up to 300 KiB. Omit to keep the current portrait or send null to remove it.
+     */
+    portraitBase64?: string | null;
     email?: string;
     phone?: string;
     fullName: string;
@@ -843,6 +848,10 @@ export type NamedPublicReference = {
 };
 
 export type PublicDoctor = {
+    /**
+     * Cache version for a published portrait, when present.
+     */
+    portraitVersion?: string | null;
     publicId: string;
     fullName: string;
     academicTitle: string | null;
@@ -994,6 +1003,8 @@ export type CatalogReferenceResponse = {
 };
 
 export type CatalogRoom = {
+    locationDescription?: string | null;
+    location?: string | null;
     publicId: string;
     branch: CatalogReference;
     code: string;
@@ -1032,6 +1043,7 @@ export type ClinicalResultSchema = {
 };
 
 export type CatalogService = {
+    defaultRoom?: ServiceRoomDestination;
     publicId: string;
     code: string;
     name: string;
@@ -1072,6 +1084,7 @@ export type CatalogServiceListResponse = {
 };
 
 export type CreateCatalogRoomRequest = {
+    locationDescription?: string | null;
     branchPublicId: string;
     code: string;
     name: string;
@@ -1081,6 +1094,7 @@ export type CreateCatalogRoomRequest = {
 };
 
 export type UpdateCatalogRoomRequest = {
+    locationDescription?: string | null;
     name: string;
     type: CatalogRoomType;
     floorNo?: number;
@@ -1197,6 +1211,7 @@ export type Appointment = {
         name: string;
     };
     roomName: string;
+    roomLocation?: string | null;
     rowVersion: string;
 };
 
@@ -1476,6 +1491,7 @@ export type QueueTicket = {
     room: {
         publicId: string;
         name: string;
+        location?: string | null;
     } | null;
     initialService: {
         code: string;
@@ -1509,6 +1525,7 @@ export type CheckInCandidate = {
     room: {
         publicId: string;
         name: string;
+        location?: string | null;
     };
     scheduledStartUtc: string;
     scheduledEndUtc: string;
@@ -1517,6 +1534,7 @@ export type CheckInCandidate = {
 };
 
 export type ReceptionPatient = {
+    nationalIdLast4?: string | null;
     publicId: string;
     code: string;
     fullName: string;
@@ -1572,6 +1590,7 @@ export type ArrivalListResponse = {
 };
 
 export type ServicePrepaymentOrder = {
+    destinationRoom?: ServiceRoomDestination;
     publicId: string;
     encounterPublicId: string;
     encounterCode: string;
@@ -1594,6 +1613,10 @@ export type ServicePrepaymentListResponse = {
 };
 
 export type ServicePrepaymentRequest = {
+    /**
+     * Amount confirmed by staff. A changed server amount rejects the entire transaction with 422; omitted for legacy callers.
+     */
+    expectedAmount?: number;
     method: 'CASH' | 'CARD' | 'BANK_TRANSFER' | 'EWALLET' | 'OTHER';
     externalTransactionId?: string | null;
 };
@@ -1624,6 +1647,10 @@ export type NullableArrivalReceiptResponse = {
 };
 
 export type RegisterArrivalRequest = {
+    /**
+     * Amount confirmed by staff. A changed server amount rejects the entire transaction with 422; omitted for legacy callers.
+     */
+    expectedAmount?: number;
     patientPublicId: string;
     doctorPublicId?: string | null;
     roomPublicId?: string | null;
@@ -1710,6 +1737,18 @@ export type ReceptionWorkspace = {
         walkInMaxWaitMinutes: number;
     };
     queue: Array<QueueTicket>;
+    /**
+     * Available service-room mappings with current responsible doctors, independent of appointment schedules.
+     */
+    walkInRooms?: Array<{
+        doctorPublicId: string;
+        doctorName: string;
+        roomPublicId: string;
+        roomName: string;
+        roomLocation?: string | null;
+        servicePublicId: string;
+        pendingCount: number;
+    }>;
     walkInSlots: Array<{
         doctorPublicId: string;
         roomPublicId: string;
@@ -1726,8 +1765,11 @@ export type ReceptionWorkspace = {
         publicId: string;
         code: string;
         name: string;
+        location?: string | null;
     }>;
     services: Array<{
+        serviceType?: string;
+        categoryName?: string;
         publicId: string;
         code: string;
         name: string;
@@ -2004,6 +2046,7 @@ export type ClinicalEncounterSummary = {
     room: {
         publicId: string;
         name: string;
+        location?: string | null;
     } | null;
     queue: {
         displayNumber: string;
@@ -2026,7 +2069,74 @@ export type ClinicalNotesRequest = {
     followUpDate?: string | null;
 };
 
+export type MedicinePaymentOrder = {
+    publicId: string;
+    dispensationPublicId: string | null;
+    prescriptionPublicId: string;
+    prescriptionCode: string;
+    dispensationCode: string | null;
+    encounterPublicId: string;
+    encounterCode: string;
+    patientCode: string;
+    patientName: string;
+    preparationStatus: string;
+    amount: string;
+    paidAmount: string;
+    balanceDue: string;
+    paymentNumber: string | null;
+    paymentPublicId: string | null;
+    paidAtUtc: string | null;
+    handedOverAtUtc: string | null;
+    paymentCleared: boolean;
+    refundableAmount: string;
+    refundAllowed: boolean;
+    items: Array<{
+        medicineName: string;
+        batchNumber: string;
+        quantity: string;
+        unitPrice: string;
+    }>;
+};
+
+export type MedicinePaymentOrderListResponse = {
+    data: Array<MedicinePaymentOrder>;
+    meta: ResponseMeta;
+    requestId: RequestId;
+};
+
+export type MedicinePaymentActionResponse = {
+    data: {
+        status: 'PAID' | 'REFUNDED' | 'HANDED_OVER';
+    };
+    meta: ResponseMeta;
+    requestId: RequestId;
+};
+
+export type MedicinePaymentRequest = {
+    method: 'CASH' | 'CARD' | 'BANK_TRANSFER' | 'EWALLET' | 'OTHER';
+    expectedAmount: number;
+    externalTransactionId?: string | null;
+};
+
+export type MedicineRefundRequest = {
+    paymentPublicId: string;
+    amount: number;
+    method: 'CASH' | 'CARD' | 'BANK_TRANSFER' | 'EWALLET' | 'OTHER';
+    externalTransactionId?: string | null;
+    reason: string;
+};
+
+export type MedicineHandoverRequest = {
+    paymentReceiptChecked: true;
+    receiptNumber: string;
+    allergyOverrideReason?: string | null;
+};
+
 export type ClinicalStartRequest = {
+    /**
+     * Staff checked the reception receipt bearing the paid stamp.
+     */
+    paymentReceiptChecked: true;
     roomPublicId?: string | null;
     /**
      * Required with ENCOUNTERS_QUEUE_BYPASS when the next eligible ticket is still WAITING.
@@ -2055,6 +2165,10 @@ export type ClinicalDiagnosisRequest = {
     notes?: string | null;
 };
 
+export type ClinicalDiagnosisCorrectionRequest = ClinicalDiagnosisRequest & {
+    reason: string;
+};
+
 export type ClinicalOrderServiceRequest = {
     servicePublicId: string;
     quantity?: number;
@@ -2073,6 +2187,71 @@ export type ClinicalFinalizeResultRequest = {
 export type ClinicalAmendmentRequest = {
     reason: string;
     content: string;
+};
+
+export type ClinicalEncounterService = {
+    destinationRoom?: ServiceRoomDestination;
+    publicId: string;
+    catalogPublicId: string;
+    code: string;
+    name: string;
+    type: string;
+    quantity: string;
+    unitPrice: string;
+    status: 'ORDERED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
+    notes: string | null;
+    requiresPrepayment: boolean;
+    prepaymentNumber: string | null;
+    prepaidAtUtc: string | null;
+    resultSchema: ClinicalResultSchema | null;
+    result: {
+        publicId: string;
+        version: number;
+        status: 'FINAL';
+        summary: string | null;
+        conclusion: string | null;
+        result: unknown;
+        finalizedAtUtc: string;
+    } | null;
+};
+
+export type ClinicalCarePatient = {
+    publicId: string;
+    code: string;
+    status: string;
+    patientCode: string;
+    patientName: string;
+    dateOfBirth: string;
+    gender: string;
+    roomName: string | null;
+    displayNumber: string | null;
+    vitalSigns: Array<ClinicalVitalSignsRequest & {
+        measuredAtUtc: string;
+        measuredBy: string;
+        bmi: number | null;
+    }>;
+};
+
+export type ClinicalCareService = ClinicalEncounterService & {
+    encounterCode: string;
+    patientCode: string;
+    patientName: string;
+    dateOfBirth: string;
+    gender: string;
+    roomName: string | null;
+    displayNumber: string | null;
+};
+
+export type ClinicalCareWorkspaceResponse = {
+    data: {
+        role: 'NURSE' | 'LAB_TECH';
+        branchPublicId: string;
+        branchName: string;
+        patients: Array<ClinicalCarePatient>;
+        services: Array<ClinicalCareService>;
+    };
+    meta: ResponseMeta;
+    requestId: string;
 };
 
 export type ClinicalEncounterDetail = ClinicalEncounterSummary & {
@@ -2105,30 +2284,7 @@ export type ClinicalEncounterDetail = ClinicalEncounterSummary & {
         createdAtUtc: string;
         recordedBy: string;
     }>;
-    services: Array<{
-        publicId: string;
-        catalogPublicId: string;
-        code: string;
-        name: string;
-        type: string;
-        quantity: string;
-        unitPrice: string;
-        status: 'ORDERED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
-        notes: string | null;
-        requiresPrepayment: boolean;
-        prepaymentNumber: string | null;
-        prepaidAtUtc: string | null;
-        resultSchema: ClinicalResultSchema | null;
-        result: {
-            publicId: string;
-            version: number;
-            status: 'FINAL';
-            summary: string | null;
-            conclusion: string | null;
-            result: unknown;
-            finalizedAtUtc: string;
-        } | null;
-    }>;
+    services: Array<ClinicalEncounterService>;
     amendments: Array<{
         publicId: string;
         number: number;
@@ -2144,6 +2300,7 @@ export type ClinicalEncounterDetail = ClinicalEncounterSummary & {
         name: string;
         type: string;
         priceAmount: string;
+        defaultRoom?: ServiceRoomDestination;
     }>;
 };
 
@@ -2304,6 +2461,12 @@ export type PharmacyBatch = {
     salePrice: string;
     quantityOnHand: string;
     availableQuantity: string;
+};
+
+export type DispensingBatchListResponse = {
+    data: Array<PharmacyBatch>;
+    meta: ResponseMeta;
+    requestId: RequestId;
 };
 
 export type PharmacyPrescriptionSummary = {
@@ -2641,6 +2804,8 @@ export type InvoiceRefund = {
 };
 
 export type InvoiceDetail = InvoiceSummary & {
+    unappliedPrepaymentAmount?: MoneyDecimal;
+    estimatedBalanceDue?: MoneyDecimal;
     supersedesInvoicePublicId: string | null;
     subtotalAmount: MoneyDecimal;
     discountAmount: MoneyDecimal;
@@ -2840,6 +3005,13 @@ export type ApiError = {
         [key: string]: unknown;
     };
 };
+
+export type ServiceRoomDestination = {
+    publicId: string;
+    name: string;
+    location: string | null;
+    isActive?: boolean;
+} | null;
 
 export type CreateStaffRequestWritable = {
     branchPublicId: string;
@@ -4060,6 +4232,37 @@ export type ListPublicDoctorsResponses = {
 };
 
 export type ListPublicDoctorsResponse = ListPublicDoctorsResponses[keyof ListPublicDoctorsResponses];
+
+export type GetPublicDoctorPortraitData = {
+    body?: never;
+    path: {
+        doctorId: string;
+    };
+    query?: never;
+    url: '/api/v1/public/doctors/{doctorId}/portrait';
+};
+
+export type GetPublicDoctorPortraitErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * The requested resource does not exist in the caller's scope.
+     */
+    404: ApiErrorResponse;
+};
+
+export type GetPublicDoctorPortraitError = GetPublicDoctorPortraitErrors[keyof GetPublicDoctorPortraitErrors];
+
+export type GetPublicDoctorPortraitResponses = {
+    /**
+     * Published doctor portrait
+     */
+    200: Blob | File;
+};
+
+export type GetPublicDoctorPortraitResponse = GetPublicDoctorPortraitResponses[keyof GetPublicDoctorPortraitResponses];
 
 export type GetPatientReferenceDataData = {
     body?: never;
@@ -5601,6 +5804,14 @@ export type ListAdminAppointmentsData = {
         branchPublicId: string;
         serviceDate: string;
         status?: AppointmentStatus;
+        /**
+         * Inclusive end date, at most 30 days after serviceDate. Defaults to serviceDate.
+         */
+        endDate?: string;
+        /**
+         * Only CONFIRMED appointments whose scheduled end has passed, evaluated by the server.
+         */
+        overdueOnly?: boolean;
         query?: string;
     };
     url: '/api/v1/admin/appointments';
@@ -5619,13 +5830,17 @@ export type ListAdminAppointmentsErrors = {
      * The account is unavailable for login.
      */
     403: ApiErrorResponse;
+    /**
+     * More than 200 appointments match. Narrow the date range or search text.
+     */
+    422: ApiErrorResponse;
 };
 
 export type ListAdminAppointmentsError = ListAdminAppointmentsErrors[keyof ListAdminAppointmentsErrors];
 
 export type ListAdminAppointmentsResponses = {
     /**
-     * Branch-scoped appointments.
+     * Branch-scoped appointments, with at most 200 matching rows. Narrow the query after a 422 response.
      */
     200: AppointmentListResponse;
 };
@@ -6940,6 +7155,10 @@ export type RecordReceptionServicePrepaymentErrors = {
      * The operation conflicts with uniqueness, concurrency, or account safety rules.
      */
     409: ApiErrorResponse;
+    /**
+     * Confirmed amount differs from the amount to collect; no new payment was recorded.
+     */
+    422: ApiErrorResponse;
 };
 
 export type RecordReceptionServicePrepaymentError = RecordReceptionServicePrepaymentErrors[keyof RecordReceptionServicePrepaymentErrors];
@@ -7096,6 +7315,10 @@ export type RegisterReceptionArrivalErrors = {
      * The operation conflicts with uniqueness, concurrency, or account safety rules.
      */
     409: ApiErrorResponse;
+    /**
+     * Confirmed amount differs from the amount to collect; no new payment was recorded.
+     */
+    422: ApiErrorResponse;
 };
 
 export type RegisterReceptionArrivalError = RegisterReceptionArrivalErrors[keyof RegisterReceptionArrivalErrors];
@@ -7528,6 +7751,35 @@ export type CancelEncounterResponses = {
 
 export type CancelEncounterResponse = CancelEncounterResponses[keyof CancelEncounterResponses];
 
+export type GetClinicalCareWorkspaceData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/clinical/care-workspace';
+};
+
+export type GetClinicalCareWorkspaceErrors = {
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+};
+
+export type GetClinicalCareWorkspaceError = GetClinicalCareWorkspaceErrors[keyof GetClinicalCareWorkspaceErrors];
+
+export type GetClinicalCareWorkspaceResponses = {
+    /**
+     * Care workspace
+     */
+    200: ClinicalCareWorkspaceResponse;
+};
+
+export type GetClinicalCareWorkspaceResponse = GetClinicalCareWorkspaceResponses[keyof GetClinicalCareWorkspaceResponses];
+
 export type ListClinicalBranchesData = {
     body?: never;
     path?: never;
@@ -7873,6 +8125,60 @@ export type AddClinicalDiagnosisResponses = {
 };
 
 export type AddClinicalDiagnosisResponse = AddClinicalDiagnosisResponses[keyof AddClinicalDiagnosisResponses];
+
+export type UpdateClinicalDiagnosisData = {
+    body: ClinicalDiagnosisCorrectionRequest;
+    headers: {
+        /**
+         * Strong ETag containing the Base64 encounter rowversion.
+         */
+        'If-Match': string;
+    };
+    path: {
+        encounterId: string;
+        diagnosisId: string;
+    };
+    query?: never;
+    url: '/api/v1/encounters/{encounterId}/diagnoses/{diagnosisId}';
+};
+
+export type UpdateClinicalDiagnosisErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The requested resource does not exist in the caller's scope.
+     */
+    404: ApiErrorResponse;
+    /**
+     * The operation conflicts with uniqueness, concurrency, or account safety rules.
+     */
+    409: ApiErrorResponse;
+    /**
+     * If-Match is required.
+     */
+    428: unknown;
+};
+
+export type UpdateClinicalDiagnosisError = UpdateClinicalDiagnosisErrors[keyof UpdateClinicalDiagnosisErrors];
+
+export type UpdateClinicalDiagnosisResponses = {
+    /**
+     * Updated encounter, including the new rowversion.
+     */
+    200: ClinicalEncounterResponse;
+};
+
+export type UpdateClinicalDiagnosisResponse = UpdateClinicalDiagnosisResponses[keyof UpdateClinicalDiagnosisResponses];
 
 export type OrderClinicalServiceData = {
     body: ClinicalOrderServiceRequest;
@@ -8595,6 +8901,42 @@ export type OpenPharmacyDispensationResponses = {
 
 export type OpenPharmacyDispensationResponse = OpenPharmacyDispensationResponses[keyof OpenPharmacyDispensationResponses];
 
+export type ListDispensingBatchesData = {
+    body?: never;
+    path: {
+        dispensationId: string;
+        prescriptionItemId: string;
+    };
+    query?: never;
+    url: '/api/v1/dispensations/{dispensationId}/items/{prescriptionItemId}/batches';
+};
+
+export type ListDispensingBatchesErrors = {
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The requested resource does not exist in the caller's scope.
+     */
+    404: ApiErrorResponse;
+    /**
+     * The operation conflicts with uniqueness, concurrency, or account safety rules.
+     */
+    409: ApiErrorResponse;
+};
+
+export type ListDispensingBatchesError = ListDispensingBatchesErrors[keyof ListDispensingBatchesErrors];
+
+export type ListDispensingBatchesResponses = {
+    /**
+     * Available batches with expiry dates after the current branch date.
+     */
+    200: DispensingBatchListResponse;
+};
+
+export type ListDispensingBatchesResponse = ListDispensingBatchesResponses[keyof ListDispensingBatchesResponses];
+
 export type DispensePharmacyItemData = {
     body: DispenseItemRequest;
     headers: {
@@ -8619,6 +8961,10 @@ export type DispensePharmacyItemErrors = {
      * The operation conflicts with uniqueness, concurrency, or account safety rules.
      */
     409: ApiErrorResponse;
+    /**
+     * Quantity, batch expiry, FEFO order or stock validation rejected this attempt before any new dispensing was committed.
+     */
+    422: ApiErrorResponse;
 };
 
 export type DispensePharmacyItemError = DispensePharmacyItemErrors[keyof DispensePharmacyItemErrors];
@@ -9213,3 +9559,246 @@ export type GetInventoryReportResponses = {
 };
 
 export type GetInventoryReportResponse = GetInventoryReportResponses[keyof GetInventoryReportResponses];
+
+export type SetCatalogServiceDefaultRoomData = {
+    body: {
+        branchPublicId: string;
+        roomPublicId: string | null;
+    };
+    path: {
+        serviceId: string;
+    };
+    query?: never;
+    url: '/api/v1/admin/catalog/services/{serviceId}/default-room';
+};
+
+export type SetCatalogServiceDefaultRoomErrors = {
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The requested resource does not exist in the caller's scope.
+     */
+    404: ApiErrorResponse;
+    /**
+     * Invalid service room configuration
+     */
+    422: ApiErrorResponse;
+};
+
+export type SetCatalogServiceDefaultRoomError = SetCatalogServiceDefaultRoomErrors[keyof SetCatalogServiceDefaultRoomErrors];
+
+export type SetCatalogServiceDefaultRoomResponses = {
+    /**
+     * Updated branch service destination
+     */
+    200: CatalogServiceResponse;
+};
+
+export type SetCatalogServiceDefaultRoomResponse = SetCatalogServiceDefaultRoomResponses[keyof SetCatalogServiceDefaultRoomResponses];
+
+export type ListMedicinePaymentOrdersData = {
+    body?: never;
+    path?: never;
+    query: {
+        branchPublicId: string;
+        prescriptionPublicId?: string;
+    };
+    url: '/api/v1/reception/medicine-payments';
+};
+
+export type ListMedicinePaymentOrdersErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The requested resource does not exist in the caller's scope.
+     */
+    404: ApiErrorResponse;
+    /**
+     * The operation conflicts with uniqueness, concurrency, or account safety rules.
+     */
+    409: ApiErrorResponse;
+    /**
+     * Amount, receipt or refund validation failed.
+     */
+    422: ApiErrorResponse;
+};
+
+export type ListMedicinePaymentOrdersError = ListMedicinePaymentOrdersErrors[keyof ListMedicinePaymentOrdersErrors];
+
+export type ListMedicinePaymentOrdersResponses = {
+    /**
+     * Current medicine payment or handover result.
+     */
+    200: MedicinePaymentOrderListResponse;
+};
+
+export type ListMedicinePaymentOrdersResponse = ListMedicinePaymentOrdersResponses[keyof ListMedicinePaymentOrdersResponses];
+
+export type RecordMedicinePaymentData = {
+    body: MedicinePaymentRequest;
+    headers: {
+        /**
+         * UUID that makes retries with the same operation payload return the original result.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        dispensationId: string;
+    };
+    query?: never;
+    url: '/api/v1/reception/medicine-payments/{dispensationId}/pay';
+};
+
+export type RecordMedicinePaymentErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The requested resource does not exist in the caller's scope.
+     */
+    404: ApiErrorResponse;
+    /**
+     * The operation conflicts with uniqueness, concurrency, or account safety rules.
+     */
+    409: ApiErrorResponse;
+    /**
+     * Amount, receipt or refund validation failed.
+     */
+    422: ApiErrorResponse;
+};
+
+export type RecordMedicinePaymentError = RecordMedicinePaymentErrors[keyof RecordMedicinePaymentErrors];
+
+export type RecordMedicinePaymentResponses = {
+    /**
+     * Current medicine payment or handover result.
+     */
+    200: MedicinePaymentActionResponse;
+};
+
+export type RecordMedicinePaymentResponse = RecordMedicinePaymentResponses[keyof RecordMedicinePaymentResponses];
+
+export type RefundMedicinePrepaymentData = {
+    body: MedicineRefundRequest;
+    headers: {
+        /**
+         * UUID that makes retries with the same operation payload return the original result.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        dispensationId: string;
+    };
+    query?: never;
+    url: '/api/v1/reception/medicine-payments/{dispensationId}/refund';
+};
+
+export type RefundMedicinePrepaymentErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The requested resource does not exist in the caller's scope.
+     */
+    404: ApiErrorResponse;
+    /**
+     * The operation conflicts with uniqueness, concurrency, or account safety rules.
+     */
+    409: ApiErrorResponse;
+    /**
+     * Amount, receipt or refund validation failed.
+     */
+    422: ApiErrorResponse;
+};
+
+export type RefundMedicinePrepaymentError = RefundMedicinePrepaymentErrors[keyof RefundMedicinePrepaymentErrors];
+
+export type RefundMedicinePrepaymentResponses = {
+    /**
+     * Current medicine payment or handover result.
+     */
+    200: MedicinePaymentActionResponse;
+};
+
+export type RefundMedicinePrepaymentResponse = RefundMedicinePrepaymentResponses[keyof RefundMedicinePrepaymentResponses];
+
+export type HandoverPreparedMedicineData = {
+    body: MedicineHandoverRequest;
+    path: {
+        dispensationId: string;
+    };
+    query?: never;
+    url: '/api/v1/dispensations/{dispensationId}/handover';
+};
+
+export type HandoverPreparedMedicineErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The requested resource does not exist in the caller's scope.
+     */
+    404: ApiErrorResponse;
+    /**
+     * The operation conflicts with uniqueness, concurrency, or account safety rules.
+     */
+    409: ApiErrorResponse;
+    /**
+     * Amount, receipt or refund validation failed.
+     */
+    422: ApiErrorResponse;
+};
+
+export type HandoverPreparedMedicineError = HandoverPreparedMedicineErrors[keyof HandoverPreparedMedicineErrors];
+
+export type HandoverPreparedMedicineResponses = {
+    /**
+     * Current medicine payment or handover result.
+     */
+    200: MedicinePaymentActionResponse;
+};
+
+export type HandoverPreparedMedicineResponse = HandoverPreparedMedicineResponses[keyof HandoverPreparedMedicineResponses];

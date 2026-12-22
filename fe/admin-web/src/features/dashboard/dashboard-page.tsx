@@ -1,10 +1,12 @@
+import { useWorkingBranch } from '../../shared/use-working-branch'
 import { ApiClientError } from '@clinic/generated-api-client'
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { apiClient } from '../../shared/api/client'
+import { CollapsiblePanel } from '../../shared/ui/collapsible-panel'
 import { getAdminAccess } from '../auth/admin-access'
 import { useAuth } from '../auth/auth-context'
+import { SummaryBars } from '../reports/report-charts'
 import './dashboard-page.css'
 
 function localDate(value: Date) {
@@ -27,19 +29,15 @@ type MetricCardProps = {
   label: string
   value: string
   detail: string
-  badge: string
-  tone: 'mint' | 'blue' | 'amber' | 'violet' | 'rose'
+  warning?: boolean
   loading?: boolean
   error?: unknown
 }
 
-function MetricCard({ label, value, detail, badge, tone, loading, error }: MetricCardProps) {
+function MetricCard({ label, value, detail, warning, loading, error }: MetricCardProps) {
   return (
-    <article className={`ops-metric ops-metric-${tone}`}>
-      <div className="ops-metric-top">
-        <span>{label}</span>
-        <span className="ops-metric-badge" aria-hidden="true">{badge}</span>
-      </div>
+    <article className={`ops-metric${warning ? ' ops-metric-warning' : ''}`}>
+      <span className="ops-metric-label">{label}</span>
       {loading
         ? <div className="ops-metric-skeleton" aria-label={`Đang tải ${label}`} />
         : <strong>{error ? '—' : value}</strong>}
@@ -59,7 +57,6 @@ type QuickLink = {
 export function DashboardPage() {
   const { user } = useAuth()
   const access = getAdminAccess(user)
-  const [branchId, setBranchId] = useState('')
   const today = localDate(new Date())
 
   const branches = useQuery({
@@ -68,6 +65,7 @@ export function DashboardPage() {
     enabled: access.canViewReports,
     refetchInterval: 5 * 60_000,
   })
+  const [branchId, setBranchId] = useWorkingBranch(branches.data?.data)
   const branch = branches.data?.data.find((item) => item.publicId === branchId)
     ?? branches.data?.data[0]
   const selectedBranchId = branch?.publicId ?? ''
@@ -109,8 +107,9 @@ export function DashboardPage() {
 
   const quickLinks: QuickLink[] = [
     { to: '/appointments', code: 'LH', title: 'Lịch hẹn', description: 'Xác nhận, đổi lịch và theo dõi bệnh nhân hôm nay.', allowed: access.canManageAppointments },
-    { to: '/reception', code: 'TN', title: 'Tiếp nhận', description: 'Check-in, khách vãng lai và điều phối hàng chờ.', allowed: access.canManageReception },
-    { to: '/clinical', code: 'KB', title: 'Khám bệnh', description: 'Mở lượt khám, ghi nhận chỉ định và kết quả.', allowed: access.canUseClinical },
+    { to: '/reception/issue', code: 'PS', title: 'Phát số', description: 'Cấp và in phiếu chờ đăng ký khám.', allowed: access.canIssueReceptionNumber },
+    { to: '/reception', code: 'TN', title: 'Tiếp nhận', description: 'Gọi số, đăng ký khám và điều phối hàng chờ.', allowed: access.canManageReception },
+    { to: '/clinical', code: 'KB', title: 'Công việc lâm sàng', description: 'Mở các công việc chăm sóc và kết quả được phân công.', allowed: access.canUseClinical },
     { to: '/patients', code: 'BN', title: 'Bệnh nhân', description: 'Tra cứu và cập nhật hồ sơ hành chính.', allowed: access.canManagePatients },
     { to: '/pharmacy', code: 'NT', title: 'Nhà thuốc', description: 'Cấp thuốc, nhập kho và đối soát tồn.', allowed: access.canUsePharmacy },
     { to: '/billing', code: 'TN', title: 'Thu ngân', description: 'Phát hành hóa đơn, thu tiền và hoàn tiền.', allowed: access.canUseBilling },
@@ -140,8 +139,7 @@ export function DashboardPage() {
     <div className="ops-dashboard">
       <header className="ops-header">
         <div>
-          <span className="eyebrow">TRUNG TÂM ĐIỀU HÀNH</span>
-          <h1>Chào {user?.displayName}</h1>
+          <h1>Bảng điều hành</h1>
           <p>{new Intl.DateTimeFormat('vi-VN', {
             weekday: 'long', day: '2-digit', month: 'long', year: 'numeric',
           }).format(new Date())}</p>
@@ -163,23 +161,6 @@ export function DashboardPage() {
         ) : null}
       </header>
 
-      <section className="ops-hero">
-        <div className="ops-hero-copy">
-          <span className="ops-live"><i /> TỔNG QUAN HÔM NAY</span>
-          <h2>{branch ? `Vận hành tại ${branch.name}` : 'Mọi phân hệ trong một nơi'}</h2>
-          <p>
-            {access.canViewReports
-              ? 'Số liệu được tổng hợp theo ngày nghiệp vụ và phạm vi chi nhánh của tài khoản.'
-              : 'Truy cập nhanh các công việc được cấp quyền cho tài khoản của bạn.'}
-          </p>
-        </div>
-        <div className="ops-hero-status">
-          <span>Cập nhật gần nhất</span>
-          <strong>{updatedLabel}</strong>
-          <small>Tự động đồng bộ định kỳ</small>
-        </div>
-      </section>
-
       {access.canViewReports && branches.isLoading && (
         <section className="ops-state" aria-live="polite">Đang tải phạm vi chi nhánh…</section>
       )}
@@ -199,40 +180,56 @@ export function DashboardPage() {
 
       {branch && (
         <>
-          <section className="ops-section-heading">
-            <div><span>CHỈ SỐ TRỌNG YẾU</span><h2>Nhịp vận hành trong ngày</h2></div>
-            <small>Dữ liệu ngày {new Intl.DateTimeFormat('vi-VN').format(new Date(`${today}T00:00:00`))}</small>
-          </section>
+          <div className="ops-section-heading">
+            <h2>Thống kê hôm nay</h2>
+            <small>Cập nhật gần nhất · {updatedLabel}</small>
+          </div>
           <section className="ops-metric-grid" aria-live="polite">
             {branch.canViewOperations && (
               <>
                 <MetricCard label="Lịch hẹn" value={number(ops?.appointmentCount ?? 0)}
-                  detail={`${number(ops?.confirmedCount ?? 0)} lịch đã xác nhận`} badge="LH" tone="blue"
+                  detail={`${number(ops?.confirmedCount ?? 0)} lịch đã xác nhận`}
                   loading={operations.isLoading} error={operations.error} />
                 <MetricCard label="Lượt khám" value={number(ops?.encounterCount ?? 0)}
-                  detail={`${number(ops?.completedEncounterCount ?? 0)} hoàn tất · ${completionRate}%`} badge="KB" tone="mint"
+                  detail={`${number(ops?.completedEncounterCount ?? 0)} hoàn tất · ${completionRate}%`}
                   loading={operations.isLoading} error={operations.error} />
                 <MetricCard label="Chờ trung bình" value={ops?.averageWaitMinutes == null ? '—' : `${ops.averageWaitMinutes} phút`}
-                  detail="Từ check-in đến bắt đầu khám" badge="TG" tone="violet"
+                  detail="Từ check-in đến bắt đầu khám"
                   loading={operations.isLoading} error={operations.error} />
               </>
             )}
             {branch.canViewRevenue && (
               <MetricCard label="Thu ròng" value={money(cash?.netCollectedAmount ?? 0)}
-                detail={`${money(cash?.collectedAmount ?? 0)} đã thu`} badge="DT" tone="mint"
+                detail={`${money(cash?.collectedAmount ?? 0)} đã thu`}
                 loading={revenue.isLoading} error={revenue.error} />
             )}
             {branch.canViewInventory && (
               <MetricCard label="Tồn kho cần xử lý" value={number((stock?.lowStockCount ?? 0) + (stock?.expiringBatchCount ?? 0))}
-                detail={`${number(stock?.lowStockCount ?? 0)} tồn thấp · ${number(stock?.expiringBatchCount ?? 0)} sắp hết hạn`} badge="TK" tone="amber"
+                detail={`${number(stock?.lowStockCount ?? 0)} tồn thấp · ${number(stock?.expiringBatchCount ?? 0)} sắp hết hạn`}
+                warning={Boolean(stock?.lowStockCount || stock?.expiringBatchCount)}
                 loading={inventory.isLoading} error={inventory.error} />
             )}
           </section>
 
-          <section className="ops-insight-grid">
-            <article className="ops-panel">
+          <div className="ops-insight-grid">
+            {branch.canViewOperations && <CollapsiblePanel title="Biểu đồ vận hành hôm nay" className="ops-chart-panel">
+              {operations.isLoading ? <p role="status">Đang tổng hợp lượt khám…</p>
+                : operations.error ? <p role="alert">{reportError(operations.error)}</p>
+                : ops && <>
+                  <SummaryBars items={[
+                    { label: 'Lịch hẹn', tone: 'blue', value: ops.appointmentCount },
+                    { label: 'Lượt khám', tone: 'sky', value: ops.encounterCount },
+                    { label: 'Lượt khám hoàn tất', tone: 'navy', value: ops.completedEncounterCount },
+                  ]} />
+                  <div className="ops-chart-footer">
+                    <span>{ops.encounterCount ? `${completionRate}% lượt khám đã hoàn tất` : 'Chưa có lượt khám hôm nay'}</span>
+                    <Link to="/reports">Xem báo cáo chi tiết</Link>
+                  </div>
+                </>}
+            </CollapsiblePanel>}
+            {(branch.canViewOperations || branch.canViewInventory) && <article className="ops-panel">
               <div className="ops-panel-heading">
-                <div><span>CẦN CHÚ Ý</span><h2>Cảnh báo vận hành</h2></div>
+                <h2>Cảnh báo vận hành</h2>
                 {alerts.length > 0 && <span className="ops-count">{alerts.length}</span>}
               </div>
               {(operations.isLoading || inventory.isLoading) && !alerts.length
@@ -247,30 +244,16 @@ export function DashboardPage() {
                       </Link>
                     ))}
                   </div>
+                ) : operations.error || inventory.error ? (
+                  <p className="ops-muted" role="alert">Chưa thể kiểm tra toàn bộ cảnh báo.</p>
                 ) : (
                   <div className="ops-all-clear">
                     <span aria-hidden="true">✓</span>
-                    <div><strong>Chưa có cảnh báo cần xử lý</strong><small>Các chỉ số hiện tại đang trong trạng thái ổn định.</small></div>
+                    <strong>Chưa có cảnh báo cần xử lý</strong>
                   </div>
                 )}
-            </article>
-
-            <article className="ops-panel ops-progress-panel">
-              <div className="ops-panel-heading">
-                <div><span>TIẾN ĐỘ TRONG NGÀY</span><h2>Hoàn tất lượt khám</h2></div>
-              </div>
-              {branch.canViewOperations ? (
-                <>
-                  <div className="ops-progress-value"><strong>{completionRate}%</strong><span>đã hoàn tất</span></div>
-                  <div className="ops-progress-track" aria-label={`${completionRate}% lượt khám đã hoàn tất`}>
-                    <span style={{ width: `${completionRate}%` }} />
-                  </div>
-                  <p>{number(ops?.completedEncounterCount ?? 0)} trên {number(ops?.encounterCount ?? 0)} lượt khám đã hoàn thành.</p>
-                  <Link to="/reports" className="ops-text-link">Xem báo cáo chi tiết <span aria-hidden="true">→</span></Link>
-                </>
-              ) : <p className="ops-muted">Bạn không có quyền xem số liệu vận hành tại chi nhánh này.</p>}
-            </article>
-          </section>
+            </article>}
+          </div>
         </>
       )}
 
@@ -281,10 +264,7 @@ export function DashboardPage() {
         </section>
       )}
 
-      <section className="ops-section-heading ops-module-heading">
-        <div><span>TRUY CẬP NHANH</span><h2>Phân hệ của bạn</h2></div>
-        <small>{quickLinks.length} phân hệ được cấp quyền</small>
-      </section>
+      <div className="ops-section-heading ops-module-heading"><h2>Truy cập nhanh</h2></div>
       <section className="ops-module-grid">
         {quickLinks.map((item) => (
           <Link to={item.to} className="ops-module-card" key={item.to}>

@@ -1,10 +1,13 @@
+import { useWorkingBranch } from '../../shared/use-working-branch'
 import { ApiClientError } from '@clinic/generated-api-client'
 import type { InventoryReport, OperationsReport, ReportBranch, RevenueReport } from '@clinic/generated-api-types'
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { apiClient } from '../../shared/api/client'
 import { downloadExcelCsv, type CsvColumn } from '../../shared/printing'
 import { CollapsiblePanel } from '../../shared/ui/collapsible-panel'
+import { DailyReportChart, SummaryBars } from './report-charts'
+import './reports-page.css'
 
 type ExportMetadata = {
   rowType: string
@@ -215,109 +218,192 @@ function exportInventoryReport(report: InventoryReport, branch: ReportBranch, fr
   downloadExcelCsv(reportFilename('kho', branch.code, from, to), inventoryColumns, rows)
 }
 
-function State({ loading, error }: { loading: boolean; error: unknown }) {
-  if (loading) return <div className="page-state">Đang tổng hợp số liệu…</div>
-  if (error) return <div className="page-state error-state">{message(error)}</div>
-  return null
+type ReportKind = 'operations' | 'revenue' | 'inventory'
+
+function ReportKpis({ items }: { items: { label: string; value: number | string }[] }) {
+  return <dl className="report-kpis">
+    {items.map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+  </dl>
+}
+
+function ReportSection({ title, group, download, children }: {
+  title: string
+  group: string
+  download: () => void
+  children: ReactNode
+}) {
+  return <section className="report-section" aria-labelledby="report-section-title">
+    <div className="report-section-heading">
+      <h2 id="report-section-title">{title}</h2>
+      <button type="button" className="secondary stats-action" aria-label={'Xuất báo cáo ' + group + ' ra CSV'}
+        onClick={download}>Xuất Excel (.csv)</button>
+    </div>
+    {children}
+  </section>
+}
+
+function OperationsContent({ report, branch, from, to }: {
+  report: OperationsReport; branch: ReportBranch; from: string; to: string
+}) {
+  const summary = report.summary
+  return <ReportSection title="Vận hành lịch hẹn & lượt khám" group="vận hành"
+    download={() => exportOperationsReport(report, branch, from, to)}>
+    <ReportKpis items={[
+      { label: 'Lịch hẹn', value: quantity(summary.appointmentCount) },
+      { label: 'Lượt đến', value: quantity(summary.encounterCount) },
+      { label: 'Hoàn tất', value: quantity(summary.completedEncounterCount) },
+      { label: 'Chờ trung bình', value: summary.averageWaitMinutes == null ? '—' : summary.averageWaitMinutes + ' phút' },
+    ]} />
+    <DailyReportChart title="Lịch hẹn và lượt khám" from={from} to={to}
+      rows={report.daily.map((row) => ({ date: row.date, values: [row.appointmentCount, row.arrivedCount, row.completedCount] }))}
+      series={[{ label: 'Lịch hẹn', tone: 'blue' }, { label: 'Lượt đến', tone: 'sky' }, { label: 'Hoàn tất', tone: 'navy' }]}
+      formatValue={quantity} empty="Không có hoạt động trong khoảng đã chọn." />
+    <CollapsiblePanel title="Số liệu chi tiết theo ngày" className="report-details" defaultOpen={false}>
+      <ReportKpis items={[
+        { label: 'Không đến', value: quantity(summary.noShowCount) },
+        { label: 'Đã hủy', value: quantity(summary.cancelledCount) },
+        { label: 'Chờ P90', value: summary.p90WaitMinutes == null ? '—' : summary.p90WaitMinutes + ' phút' },
+        { label: 'Khách đến trực tiếp', value: quantity(summary.walkInEncounterCount) },
+      ]} />
+      {report.daily.length ? <div className="report-table-wrap" role="region" aria-label="Bảng vận hành theo ngày" tabIndex={0}>
+        <table className="report-table"><thead><tr><th>Ngày</th><th>Lịch hẹn</th><th>Lượt đến</th>
+          <th>Hoàn tất</th><th>Không đến</th><th>Đã hủy</th></tr></thead>
+          <tbody>{report.daily.map((row) => <tr key={row.date}>
+            <th scope="row">{dateName(row.date)}</th><td>{row.appointmentCount}</td><td>{row.arrivedCount}</td>
+            <td>{row.completedCount}</td><td>{row.noShowCount}</td><td>{row.cancelledCount}</td>
+          </tr>)}</tbody>
+        </table>
+      </div> : <p>Không có hoạt động trong khoảng đã chọn.</p>}
+    </CollapsiblePanel>
+  </ReportSection>
+}
+
+function RevenueContent({ report, branch, from, to }: {
+  report: RevenueReport; branch: ReportBranch; from: string; to: string
+}) {
+  const summary = report.summary
+  return <ReportSection title="Doanh thu thu tiền ròng" group="doanh thu"
+    download={() => exportRevenueReport(report, branch, from, to)}>
+    <ReportKpis items={[
+      { label: 'Đã phát hành', value: money(summary.invoicedAmount) },
+      { label: 'Đã thu', value: money(summary.collectedAmount) },
+      { label: 'Đã hoàn', value: money(summary.refundedAmount) },
+      { label: 'Thu ròng', value: money(summary.netCollectedAmount) },
+    ]} />
+    <DailyReportChart title="Thu, hoàn và thu ròng" from={from} to={to}
+      rows={report.daily.map((row) => ({
+        date: row.date, values: [Number(row.collectedAmount), Number(row.refundedAmount), Number(row.netCollectedAmount)],
+      }))}
+      series={[{ label: 'Đã thu', tone: 'blue' }, { label: 'Đã hoàn', tone: 'amber' }, { label: 'Thu ròng', tone: 'navy' }]}
+      formatValue={money} empty="Không có giao dịch trong khoảng đã chọn." />
+    <CollapsiblePanel title="Chi tiết theo ngày và phương thức" className="report-details" defaultOpen={false}>
+      {report.daily.length ? <div className="report-table-wrap" role="region" aria-label="Bảng doanh thu theo phương thức" tabIndex={0}>
+        <table className="report-table"><thead><tr><th>Ngày</th><th>Phương thức</th><th>Thu</th><th>Hoàn</th><th>Thu ròng</th></tr></thead>
+          <tbody>{report.daily.map((row) => <tr key={row.date + '-' + row.method}><th scope="row">{dateName(row.date)}</th>
+            <td>{methods[row.method] ?? row.method}</td><td>{money(row.collectedAmount)}</td><td>{money(row.refundedAmount)}</td>
+            <td>{money(row.netCollectedAmount)}</td></tr>)}</tbody>
+        </table>
+      </div> : <p>Không có giao dịch trong khoảng đã chọn.</p>}
+    </CollapsiblePanel>
+  </ReportSection>
+}
+
+function InventoryContent({ report, branch, from, to }: {
+  report: InventoryReport; branch: ReportBranch; from: string; to: string
+}) {
+  const summary = report.summary
+  const topItems = (items: InventoryReport['services']) => [...items]
+    .sort((a, b) => Number(b.quantity) - Number(a.quantity)).slice(0, 4)
+    .map((item) => ({ label: item.name + ' · ' + item.code, value: Number(item.quantity), tone: 'blue' as const }))
+  return <ReportSection title="Sử dụng dịch vụ, thuốc & cảnh báo tồn" group="kho"
+    download={() => exportInventoryReport(report, branch, from, to)}>
+    <ReportKpis items={[
+      { label: 'Lượt dịch vụ', value: quantity(summary.serviceQuantity) },
+      { label: 'Thuốc đã cấp', value: quantity(summary.medicineQuantity) },
+      { label: 'Thuốc tồn thấp', value: quantity(summary.lowStockCount) },
+      { label: 'Lô sắp hết hạn', value: quantity(summary.expiringBatchCount) },
+    ]} />
+    <div className="report-columns">
+      <section className="stats-chart"><h3>Dịch vụ sử dụng nhiều</h3>
+        {report.services.length ? <SummaryBars items={topItems(report.services)} formatValue={quantity} />
+          : <p className="stats-chart-empty">Chưa có dịch vụ hoàn tất.</p>}
+      </section>
+      <section className="stats-chart"><h3>Thuốc cấp nhiều</h3>
+        {report.medicines.length ? <SummaryBars items={topItems(report.medicines)} formatValue={quantity} />
+          : <p className="stats-chart-empty">Chưa có thuốc được cấp.</p>}
+      </section>
+    </div>
+    <CollapsiblePanel title="Chi tiết sử dụng và cảnh báo kho" className="report-details" defaultOpen={false}>
+      <div className="report-columns">
+        <div><h3>Dịch vụ sử dụng</h3>{report.services.map((item) => <article className="report-row" key={item.code}>
+          <span><strong>{item.name}</strong><small>{item.code}</small></span><span>{quantity(item.quantity)} · {money(item.amount)}</span>
+        </article>)}{!report.services.length && <p>Chưa có dịch vụ hoàn tất.</p>}</div>
+        <div><h3>Thuốc đã cấp</h3>{report.medicines.map((item) => <article className="report-row" key={item.code}>
+          <span><strong>{item.name}</strong><small>{item.code}</small></span><span>{quantity(item.quantity)} · {money(item.amount)}</span>
+        </article>)}{!report.medicines.length && <p>Chưa có thuốc được cấp.</p>}</div>
+        <div><h3>Tồn thấp</h3>{report.lowStock.map((item) => <article className="report-row report-alert-row" key={item.code}>
+          <span><strong>{item.name}</strong><small>{item.code}</small></span><span>{quantity(item.availableQuantity)} / mức {quantity(item.reorderLevel)}</span>
+        </article>)}{!report.lowStock.length && <p>Không có thuốc dưới mức đặt hàng.</p>}</div>
+        <div><h3>Lô hết hạn trong 90 ngày</h3>{report.expiringBatches.map((item) => <article className="report-row report-alert-row" key={item.medicineCode + '-' + item.batchNumber}>
+          <span><strong>{item.medicineName}</strong><small>Lô {item.batchNumber} · {dateName(item.expiryDate)}</small></span>
+          <span>{quantity(item.availableQuantity)} · còn {item.daysToExpiry} ngày</span>
+        </article>)}{!report.expiringBatches.length && <p>Không có lô sắp hết hạn.</p>}</div>
+      </div>
+    </CollapsiblePanel>
+  </ReportSection>
 }
 
 export function ReportsPage() {
-  const defaults = initialRange()
-  const [branchId, setBranchId] = useState('')
-  const [from, setFrom] = useState(defaults.from)
-  const [to, setTo] = useState(defaults.to)
+  const [range, setRange] = useState(initialRange)
+  const { from, to } = range
+  const [preferredKind, setPreferredKind] = useState<ReportKind>('operations')
   const branches = useQuery({ queryKey: ['report-branches'], queryFn: () => apiClient.reports.branches() })
+  const [branchId, setBranchId] = useWorkingBranch(branches.data?.data)
   const branch = branches.data?.data.find((item) => item.publicId === branchId) ?? branches.data?.data[0]
   const selectedBranch = branch?.publicId ?? ''
+  const kinds = ([
+    { id: 'operations', label: 'Vận hành', allowed: branch?.canViewOperations },
+    { id: 'revenue', label: 'Doanh thu', allowed: branch?.canViewRevenue },
+    { id: 'inventory', label: 'Kho & sử dụng', allowed: branch?.canViewInventory },
+  ] satisfies { id: ReportKind; label: string; allowed?: boolean }[]).filter(({ allowed }) => allowed)
+  const activeKind = kinds.find(({ id }) => id === preferredKind)?.id ?? kinds[0]?.id
   const validRange = Boolean(selectedBranch && from && to && from <= to)
   const operations = useQuery({ queryKey: ['report-operations', selectedBranch, from, to],
-    queryFn: () => apiClient.reports.operations(selectedBranch, from, to),
-    enabled: validRange && Boolean(branch?.canViewOperations) })
+    queryFn: () => apiClient.reports.operations(selectedBranch, from, to), enabled: validRange && activeKind === 'operations' })
   const revenue = useQuery({ queryKey: ['report-revenue', selectedBranch, from, to],
-    queryFn: () => apiClient.reports.revenue(selectedBranch, from, to),
-    enabled: validRange && Boolean(branch?.canViewRevenue) })
+    queryFn: () => apiClient.reports.revenue(selectedBranch, from, to), enabled: validRange && activeKind === 'revenue' })
   const inventory = useQuery({ queryKey: ['report-inventory', selectedBranch, from, to],
-    queryFn: () => apiClient.reports.inventory(selectedBranch, from, to),
-    enabled: validRange && Boolean(branch?.canViewInventory) })
+    queryFn: () => apiClient.reports.inventory(selectedBranch, from, to), enabled: validRange && activeKind === 'inventory' })
+  const activeQuery = { operations, revenue, inventory }[activeKind ?? 'operations']
 
-  if (branches.isLoading) return <div className="page-state">Đang tải phạm vi báo cáo…</div>
-  if (branches.error) return <div className="page-state error-state">{message(branches.error)}</div>
-  if (!branches.data?.data.length) return <div className="panel page-state">Tài khoản chưa có quyền báo cáo tại chi nhánh nào.</div>
-
-  const ops = operations.data?.data; const cash = revenue.data?.data; const stock = inventory.data?.data
-  return <>
-    <header><div><span className="eyebrow">TRUNG TÂM BÁO CÁO</span><h1>Báo cáo điều hành</h1>
-      <p>Số liệu theo ngày nghiệp vụ của chi nhánh, tách quyền vận hành, tài chính và tồn kho.</p></div></header>
-    <section className="panel report-toolbar">
-      <label>Chi nhánh<select value={selectedBranch} onChange={(event) => setBranchId(event.target.value)}>
-        {branches.data.data.map((item) => <option key={item.publicId} value={item.publicId}>{item.name}</option>)}</select></label>
-      <label>Từ ngày<input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></label>
-      <label>Đến ngày<input type="date" value={to} onChange={(event) => setTo(event.target.value)} /></label>
-      <button type="button" className="secondary" disabled={!validRange || operations.isFetching || revenue.isFetching || inventory.isFetching} onClick={() => {
-        if (branch?.canViewOperations) void operations.refetch()
-        if (branch?.canViewRevenue) void revenue.refetch()
-        if (branch?.canViewInventory) void inventory.refetch()
-      }}>Làm mới</button>
-    </section>
-    {!validRange && <div className="form-error" role="alert">Ngày kết thúc phải từ ngày bắt đầu trở đi.</div>}
-
-    {branch?.canViewOperations && <CollapsiblePanel title="Vận hành lịch hẹn & lượt khám" className="report-section">
-      <State loading={operations.isLoading} error={operations.error} />
-      {ops && branch && <><button type="button" className="secondary" aria-label="Xuất báo cáo vận hành ra CSV"
-        onClick={() => exportOperationsReport(ops, branch, from, to)}>Xuất Excel (.csv)</button>
-        <div className="summary-grid report-kpis">
-        <div><span>Lịch hẹn</span><strong>{ops.summary.appointmentCount}</strong></div>
-        <div><span>Lượt đến</span><strong>{ops.summary.encounterCount}</strong></div>
-        <div><span>Hoàn tất</span><strong>{ops.summary.completedEncounterCount}</strong></div>
-        <div><span>Không đến</span><strong>{ops.summary.noShowCount}</strong></div>
-        <div><span>Đã hủy</span><strong>{ops.summary.cancelledCount}</strong></div>
-        <div><span>Chờ trung bình</span><strong>{ops.summary.averageWaitMinutes == null ? '—' : `${ops.summary.averageWaitMinutes} phút`}</strong></div>
-        <div><span>Chờ P90</span><strong>{ops.summary.p90WaitMinutes == null ? '—' : `${ops.summary.p90WaitMinutes} phút`}</strong></div>
-        <div><span>Walk-in</span><strong>{ops.summary.walkInEncounterCount}</strong></div>
-      </div><div className="report-table-wrap"><table className="report-table"><thead><tr><th>Ngày</th><th>Lịch hẹn</th><th>Lượt đến</th>
-        <th>Hoàn tất</th><th>Không đến</th><th>Đã hủy</th></tr></thead><tbody>{ops.daily.map((row) => <tr key={row.date}>
-          <td>{dateName(row.date)}</td><td>{row.appointmentCount}</td><td>{row.arrivedCount}</td><td>{row.completedCount}</td>
-          <td>{row.noShowCount}</td><td>{row.cancelledCount}</td></tr>)}</tbody></table></div>
-        {!ops.daily.length && <p>Không có hoạt động trong khoảng đã chọn.</p>}</>}
-    </CollapsiblePanel>}
-
-    {branch?.canViewRevenue && <CollapsiblePanel title="Doanh thu thu tiền ròng" className="report-section" defaultOpen={!branch.canViewOperations}>
-      <State loading={revenue.isLoading} error={revenue.error} />
-      {cash && branch && <><button type="button" className="secondary" aria-label="Xuất báo cáo doanh thu ra CSV"
-        onClick={() => exportRevenueReport(cash, branch, from, to)}>Xuất Excel (.csv)</button>
-        <div className="summary-grid report-kpis">
-        <div><span>Đã phát hành</span><strong>{money(cash.summary.invoicedAmount)}</strong></div>
-        <div><span>Đã thu</span><strong>{money(cash.summary.collectedAmount)}</strong></div>
-        <div><span>Đã hoàn</span><strong>{money(cash.summary.refundedAmount)}</strong></div>
-        <div><span>Thu ròng</span><strong>{money(cash.summary.netCollectedAmount)}</strong></div>
-      </div><div className="report-table-wrap"><table className="report-table"><thead><tr><th>Ngày</th><th>Phương thức</th><th>Thu</th><th>Hoàn</th><th>Thu ròng</th>
-        </tr></thead><tbody>{cash.daily.map((row) => <tr key={`${row.date}-${row.method}`}><td>{dateName(row.date)}</td>
-          <td>{methods[row.method] ?? row.method}</td><td>{money(row.collectedAmount)}</td><td>{money(row.refundedAmount)}</td>
-          <td>{money(row.netCollectedAmount)}</td></tr>)}</tbody></table></div>
-        {!cash.daily.length && <p>Không có giao dịch trong khoảng đã chọn.</p>}</>}
-    </CollapsiblePanel>}
-
-    {branch?.canViewInventory && <CollapsiblePanel title="Sử dụng dịch vụ, thuốc & cảnh báo tồn" className="report-section" defaultOpen={!branch.canViewOperations && !branch.canViewRevenue}>
-      <State loading={inventory.isLoading} error={inventory.error} />
-      {stock && branch && <><button type="button" className="secondary" aria-label="Xuất báo cáo kho ra CSV"
-        onClick={() => exportInventoryReport(stock, branch, from, to)}>Xuất Excel (.csv)</button>
-        <div className="summary-grid report-kpis">
-        <div><span>Lượt dịch vụ</span><strong>{quantity(stock.summary.serviceQuantity)}</strong></div>
-        <div><span>Thuốc đã cấp</span><strong>{quantity(stock.summary.medicineQuantity)}</strong></div>
-        <div><span>Thuốc tồn thấp</span><strong>{stock.summary.lowStockCount}</strong></div>
-        <div><span>Lô sắp hết hạn</span><strong>{stock.summary.expiringBatchCount}</strong></div>
-      </div><div className="report-columns"><div><h3>Dịch vụ sử dụng nhiều</h3>{stock.services.map((item) => <article className="report-row" key={item.code}>
-        <span><strong>{item.name}</strong><small>{item.code}</small></span><span>{quantity(item.quantity)} · {money(item.amount)}</span></article>)}
-        {!stock.services.length && <p>Chưa có dịch vụ hoàn tất.</p>}</div><div><h3>Thuốc đã cấp</h3>{stock.medicines.map((item) => <article className="report-row" key={item.code}>
-          <span><strong>{item.name}</strong><small>{item.code}</small></span><span>{quantity(item.quantity)} · {money(item.amount)}</span></article>)}
-          {!stock.medicines.length && <p>Chưa có thuốc được cấp.</p>}</div></div>
-        <div className="report-columns"><div><h3>Tồn thấp</h3>{stock.lowStock.map((item) => <article className="report-row alert-row" key={item.code}>
-          <span><strong>{item.name}</strong><small>{item.code}</small></span><span>{quantity(item.availableQuantity)} / mức {quantity(item.reorderLevel)}</span></article>)}
-          {!stock.lowStock.length && <p>Không có thuốc dưới mức đặt hàng.</p>}</div><div><h3>Lô hết hạn trong 90 ngày</h3>
-          {stock.expiringBatches.map((item) => <article className="report-row alert-row" key={`${item.medicineCode}-${item.batchNumber}`}>
-            <span><strong>{item.medicineName}</strong><small>Lô {item.batchNumber} · {dateName(item.expiryDate)}</small></span>
-            <span>{quantity(item.availableQuantity)} · còn {item.daysToExpiry} ngày</span></article>)}
-          {!stock.expiringBatches.length && <p>Không có lô sắp hết hạn.</p>}</div></div></>}
-    </CollapsiblePanel>}
-  </>
+  return <div className="reports-page">
+    <header className="report-header">
+      <div><h1>Báo cáo điều hành</h1><p>Theo dõi vận hành, doanh thu và tồn kho theo chi nhánh.</p></div>
+    </header>
+    {branches.isLoading ? <div className="page-state" role="status">Đang tải phạm vi báo cáo…</div>
+      : branches.error ? <div className="page-state error-state" role="alert">{message(branches.error)}</div>
+      : !branch || !activeKind ? <div className="page-state">Tài khoản chưa có nhóm báo cáo tại chi nhánh này.</div>
+      : <>
+        <section className="report-toolbar" aria-label="Bộ lọc báo cáo">
+          <label>Chi nhánh<select value={selectedBranch} onChange={(event) => setBranchId(event.target.value)}>
+            {branches.data?.data.map((item) => <option key={item.publicId} value={item.publicId}>{item.name}</option>)}
+          </select></label>
+          <label>Từ ngày<input type="date" value={from} onChange={(event) => setRange({ ...range, from: event.target.value })} /></label>
+          <label>Đến ngày<input type="date" value={to} onChange={(event) => setRange({ ...range, to: event.target.value })} /></label>
+          <button type="button" className="secondary stats-action stats-action-primary"
+            disabled={!validRange || activeQuery.isFetching} onClick={() => void activeQuery.refetch()}>Làm mới</button>
+        </section>
+        <div className="report-switch" role="group" aria-label="Nhóm báo cáo">
+          {kinds.map(({ id, label }) => <button key={id} type="button" className="secondary"
+            aria-pressed={id === activeKind} onClick={() => setPreferredKind(id)}>{label}</button>)}
+        </div>
+        {!validRange ? <div className="form-error" role="alert">Chọn ngày bắt đầu và ngày kết thúc hợp lệ.</div>
+          : activeQuery.isLoading ? <div className="page-state" role="status">Đang tổng hợp số liệu…</div>
+          : activeQuery.error ? <div className="page-state error-state" role="alert">{message(activeQuery.error)}</div>
+          : activeKind === 'operations' && operations.data ? <OperationsContent report={operations.data.data} branch={branch} from={from} to={to} />
+          : activeKind === 'revenue' && revenue.data ? <RevenueContent report={revenue.data.data} branch={branch} from={from} to={to} />
+          : activeKind === 'inventory' && inventory.data ? <InventoryContent report={inventory.data.data} branch={branch} from={from} to={to} />
+          : null}
+      </>}
+  </div>
 }

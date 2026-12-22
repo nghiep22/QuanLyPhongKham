@@ -1,12 +1,18 @@
+import { usePendingOperations } from '../../shared/api/use-pending-operations'
+import { PendingOperationPanel } from '../../shared/ui/pending-operation-panel'
+import { useWorkingBranch } from '../../shared/use-working-branch'
 import { ApiClientError } from '@clinic/generated-api-client'
+import type { InvoiceDetailResponse } from '@clinic/generated-api-types'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { apiClient } from '../../shared/api/client'
-import { clearPendingOperation, executeIdempotent, hasPendingOperation, verifyPendingOperation } from '../../shared/api/idempotent-operation'
+import { clearPendingOperation, executeIdempotent, verifyPendingOperation, type PendingOperation } from '../../shared/api/idempotent-operation'
 import { invoicePrintDocument, openPrintDocument, paymentReceiptPrintDocument, refundReceiptPrintDocument } from '../../shared/printing'
 import { CollapsiblePanel } from '../../shared/ui/collapsible-panel'
 import { useAuth } from '../auth/auth-context'
+import { getAdminAccess } from '../auth/admin-access'
+import { workflowUrl } from '../../shared/workflow-url'
 
 function message(error: unknown) {
   if (!(error instanceof ApiClientError)) return error instanceof Error ? error.message : 'Không thể kết nối hệ thống. Hãy thử lại.'
@@ -18,6 +24,10 @@ const money = (value: string | number) => `${Number(value).toLocaleString('vi-VN
 const methodName: Record<string, string> = {
   CASH: 'Tiền mặt', CARD: 'Thẻ', BANK_TRANSFER: 'Chuyển khoản', EWALLET: 'Ví điện tử', OTHER: 'Khác',
 }
+const issueBlockerCodes = ['BILLING_ENCOUNTER_NOT_COMPLETE', 'BILLING_SERVICES_NOT_COMPLETE',
+  'BILLING_DRAFT_PRESCRIPTION', 'BILLING_OPEN_DISPENSATION',
+  'BILLING_PREPAYMENT_EXCEEDS_PAYABLE', 'BILLING_INSURANCE_EXCEEDS_TOTAL']
+const isIssueBlocker = (error: ApiClientError) => error.status === 409 && issueBlockerCodes.includes(error.code)
 
 function InsuranceEditor({ serverAmount, busy, onSave }: {
   serverAmount: string; busy: boolean; onSave: (amount: number) => Promise<boolean>
@@ -51,16 +61,16 @@ function InsuranceEditor({ serverAmount, busy, onSave }: {
 
 export function BillingPage() {
   const { user } = useAuth()
+  const { canUseClinical, canUsePharmacy } = getAdminAccess(user)
   const [params] = useSearchParams()
   const requestedBranchId = params.get('branchId') ?? ''
   const focusedEncounterId = params.get('encounterId') ?? ''
   const queryClient = useQueryClient()
-  const [branchId, setBranchId] = useState(requestedBranchId)
   const [selectedOverrideId, setSelectedId] = useState('')
   const [busy, setBusy] = useState('')
   const [error, setError] = useState<unknown>(null)
+  const [issueBlocker, setIssueBlocker] = useState<{ invoiceId: string; code: string } | null>(null)
   const [notice, setNotice] = useState('')
-  const [pending, setPending] = useState<{ scope: string; branchId: string; invoiceId: string } | null>(null)
   const [reconciledScope, setReconciledScope] = useState('')
   const [reconciling, setReconciling] = useState(false)
   const [itemName, setItemName] = useState('')
@@ -73,6 +83,7 @@ export function BillingPage() {
   const [transactionId, setTransactionId] = useState('')
 
   const branches = useQuery({ queryKey: ['billing-branches'], queryFn: () => apiClient.billing.branches() })
+  const [branchId, setBranchId] = useWorkingBranch(branches.data?.data)
   const selectedBranch = branches.data?.data.some((branch) => branch.publicId === branchId)
     ? branchId : branches.data?.data[0]?.publicId || ''
   const workspace = useQuery({ queryKey: ['billing-workspace', selectedBranch],
@@ -82,42 +93,77 @@ export function BillingPage() {
       ?? workspace.data?.data.encounters.find((item) => item.publicId === focusedEncounterId)?.activeInvoicePublicId
     : null
   const selectedId = selectedOverrideId || focusedInvoice || ''
-  const currentContext = useRef({ branchId: selectedBranch, invoiceId: selectedId })
-  useLayoutEffect(() => { currentContext.current = { branchId: selectedBranch, invoiceId: selectedId } },
-    [selectedBranch, selectedId])
+  const currentContext = useRef<{ userId: string; branchId: string; entityId: string } | null>(null)
+  useLayoutEffect(() => {
+    currentContext.current = { userId: user?.publicId ?? '', branchId: selectedBranch, entityId: selectedId }
+    return () => { currentContext.current = null }
+  }, [user?.publicId, selectedBranch, selectedId])
   const invoice = useQuery({ queryKey: ['billing-invoice', selectedId],
     queryFn: () => apiClient.billing.get(selectedId), enabled: Boolean(selectedId) })
 
+  const pendingState = usePendingOperations(user?.publicId ?? '', 'billing', [
+    ...(workspace.data?.data.invoices ?? []).map((entry): PendingOperation => ({
+      scope: `${user?.publicId}:billing:pay:${entry.publicId}`,
+      context: { userId: user?.publicId ?? '', branchId: selectedBranch, entityId: entry.publicId, kind: 'billing-payment' },
+    })),
+    ...(invoice.data?.data.payments ?? []).map((entry): PendingOperation => ({
+      scope: `${user?.publicId}:billing:refund:${entry.publicId}`,
+      context: { userId: user?.publicId ?? '', branchId: selectedBranch, entityId: selectedId, kind: 'billing-refund' },
+    })),
+  ])
+  const issueScope = `${user?.publicId}:billing:issue:${selectedId}`
+  const issuePending = pendingState.operations.some((operation) => operation.scope === issueScope
+    && operation.context.branchId === selectedBranch && operation.context.entityId === selectedId)
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ['billing-workspace', selectedBranch] })
     if (selectedId) void queryClient.invalidateQueries({ queryKey: ['billing-invoice', selectedId] })
   }
-  const run = async (label: string, operation: () => Promise<unknown>, scope?: string) => {
-    setBusy(label); setError(null); setNotice('')
-    try { await operation(); refresh(); if (scope) { setPending(null); setReconciledScope('') }
+  const run = async (label: string, operation: () => Promise<unknown>) => {
+    setBusy(label); setError(null); setNotice(''); setReconciledScope('')
+    try { await operation(); refresh()
       setNotice(`${label} thành công.`); return true }
-    catch (cause) { setError(cause); if (scope && hasPendingOperation(scope)) {
-      setPending({ scope, branchId: selectedBranch, invoiceId: selectedId }); setReconciledScope('')
-    } return false }
+    catch (cause) { setError(cause); return false }
     finally { setBusy('') }
   }
   const selectInvoice = (id: string) => {
     setSelectedId(id); setReconciledScope('')
+    setError(null); setIssueBlocker(null)
     setItemCode(''); setItemName(''); setItemQuantity('1'); setItemPrice('0'); setItemDiscount('0')
     setPaymentAmount(''); setPaymentMethod('CASH'); setTransactionId('')
   }
-  const pendingMatches = Boolean(pending && pending.branchId === selectedBranch && pending.invoiceId === selectedId)
-  const reconcilePending = async () => {
-    if (!pending || !pendingMatches || !hasPendingOperation(pending.scope)) return
-    setReconciling(true); setReconciledScope(''); setError(null)
+  const stillCurrent = (operation: PendingOperation) => operation.context.userId === currentContext.current?.userId
+    && operation.context.branchId === currentContext.current?.branchId && operation.context.entityId === currentContext.current?.entityId
+  const pendingMatches = (operation: PendingOperation) => operation.context.userId === user?.publicId
+    && operation.context.branchId === selectedBranch && operation.context.entityId === selectedId
+  const reconcilePending = async (pending: PendingOperation) => {
+    if (busy || reconciling || !pendingMatches(pending)) return
+    setReconciling(true); setReconciledScope(''); setError(null); setNotice('')
+    const { branchId, entityId } = pending.context
     try {
-      const verified = await verifyPendingOperation(pending.scope,
-        () => currentContext.current.branchId === pending.branchId && currentContext.current.invoiceId === pending.invoiceId,
-        async () => {
-          await queryClient.refetchQueries({ queryKey: ['billing-workspace', pending.branchId], exact: true }, { throwOnError: true })
-          await queryClient.refetchQueries({ queryKey: ['billing-invoice', pending.invoiceId], exact: true }, { throwOnError: true })
-        })
-      if (verified) setReconciledScope(pending.scope)
+      const verified = await verifyPendingOperation(pending.scope, () => stillCurrent(pending), async () => {
+        await Promise.all([
+          queryClient.cancelQueries({ queryKey: ['billing-workspace', branchId], exact: true }),
+          queryClient.cancelQueries({ queryKey: ['billing-invoice', entityId], exact: true }),
+        ])
+        const [workspaceResult, invoiceResult] = await Promise.all([
+          apiClient.billing.workspace(branchId), apiClient.billing.get(entityId),
+        ])
+        if (!stillCurrent(pending)) return
+        queryClient.setQueryData(['billing-workspace', branchId], workspaceResult)
+        queryClient.setQueryData(['billing-invoice', entityId], invoiceResult)
+      })
+      if (!verified) return
+      if (pending.context.kind !== 'billing-issue') { setReconciledScope(pending.scope); return }
+      const checkedInvoice = queryClient.getQueryData<InvoiceDetailResponse>(['billing-invoice', entityId])?.data
+      if (!checkedInvoice) return
+      if (checkedInvoice.status === 'DRAFT') {
+        setNotice('Hóa đơn vẫn là bản nháp. Chọn Gửi lại phát hành để dùng khóa của yêu cầu trước.')
+        return
+      }
+      clearPendingOperation(pending.scope)
+      setIssueBlocker(null)
+      setNotice(checkedInvoice.status === 'VOID' ? `Đã xác nhận hóa đơn ${checkedInvoice.number} đã hủy.`
+        : `Đã xác nhận hóa đơn ${checkedInvoice.number} đã phát hành.`)
     } catch (cause) { setError(cause) }
     finally { setReconciling(false) }
   }
@@ -136,6 +182,27 @@ export function BillingPage() {
       unitPrice: Number(itemPrice), discountAmount: Number(itemDiscount), taxRatePercent: 0,
     }))) { setItemCode(''); setItemName(''); setItemQuantity('1'); setItemPrice('0'); setItemDiscount('0') }
   }
+  const issue = async (invoiceId: string) => {
+    if (busy || reconciling || !user || !selectedBranch || invoiceId !== selectedId) return
+    const operation: PendingOperation = { scope: issueScope,
+      context: { userId: user.publicId, branchId: selectedBranch, entityId: invoiceId, kind: 'billing-issue' } }
+    const body = {}
+    setIssueBlocker(null)
+    await run('Phát hành hóa đơn', async () => {
+      try {
+        const result = await executeIdempotent(operation.scope, body,
+          (key) => apiClient.billing.issue(invoiceId, body, key), operation.context, isIssueBlocker)
+        const queryKey = ['billing-invoice', invoiceId]
+        if (stillCurrent(operation)) await queryClient.cancelQueries({ queryKey, exact: true })
+        if (stillCurrent(operation)) queryClient.setQueryData(queryKey, result)
+      }
+      catch (cause) {
+        if (cause instanceof ApiClientError && isIssueBlocker(cause))
+          setIssueBlocker({ invoiceId, code: cause.code })
+        throw cause
+      }
+    })
+  }
   const pay = async (event: FormEvent) => {
     event.preventDefault()
     const body = {
@@ -144,7 +211,7 @@ export function BillingPage() {
     }
     const scope = `${user?.publicId}:billing:pay:${selectedId}`
     if (await run('Ghi nhận thanh toán', () => executeIdempotent(scope, body,
-      (key) => apiClient.billing.pay(selectedId, body, key)), scope)) { setPaymentAmount(''); setTransactionId('') }
+      (key) => apiClient.billing.pay(selectedId, body, key), { userId: user!.publicId, branchId: selectedBranch, entityId: selectedId, kind: 'billing-payment' }))) { setPaymentAmount(''); setTransactionId('') }
   }
   const refund = async (allocationId: string, refundableAmount: string) => {
     const raw = window.prompt(`Số tiền hoàn tối đa ${money(refundableAmount)}`, refundableAmount)
@@ -154,7 +221,7 @@ export function BillingPage() {
     const body = { amount: Number(raw), method: 'CASH' as const, reason: reason.trim() }
     const scope = `${user?.publicId}:billing:refund:${allocationId}`
     await run('Hoàn tiền', () => executeIdempotent(scope, body,
-      (key) => apiClient.billing.refund(allocationId, body, key)), scope)
+      (key) => apiClient.billing.refund(allocationId, body, key), { userId: user!.publicId, branchId: selectedBranch, entityId: selectedId, kind: 'billing-refund' }))
   }
 
   if (branches.isLoading) return <div className="page-state">Đang tải phạm vi thu ngân…</div>
@@ -168,19 +235,23 @@ export function BillingPage() {
     <header><div><span className="eyebrow">THANH TOÁN VÀ HÓA ĐƠN</span><h1>Thu ngân</h1>
       <p>Đồng bộ khoản thu, phát hành hóa đơn, thu từng phần, hoàn tiền và VOID có kiểm soát.</p></div></header>
     <section className="panel clinical-toolbar"><label>Chi nhánh<select value={selectedBranch}
+      disabled={Boolean(busy) || reconciling}
       onChange={(event) => { setBranchId(event.target.value); selectInvoice('') }}>
       {branches.data.data.map((branch) => <option key={branch.publicId} value={branch.publicId}>{branch.name}</option>)}</select></label>
       <button type="button" className="secondary" onClick={refresh}>Tải lại</button></section>
     {notice && <div className="form-success" role="status">{notice}</div>}
     {Boolean(error) && <div className="form-error" role="alert">{message(error)}</div>}
-    {pending && <section className="panel"><p>Giao dịch chưa rõ kết quả. Gửi lại cùng dữ liệu sẽ dùng lại khóa giao dịch.</p>
-      {!pendingMatches && <p className="appointment-warning">Chọn lại đúng chi nhánh và hóa đơn của giao dịch trước để đối chiếu.</p>}
-      <div className="action-row"><button type="button" className="secondary" disabled={!pendingMatches || reconciling}
-        onClick={() => void reconcilePending()}>{reconciling ? 'Đang tải…' : 'Tải lại để đối chiếu'}</button>
-        {reconciledScope === pending.scope && pendingMatches && !reconciling && <button type="button" className="secondary" onClick={() => {
-          if (!window.confirm('Bạn đã đối chiếu giao dịch trên hóa đơn và muốn bắt đầu giao dịch mới?')) return
-          clearPendingOperation(pending.scope); setPending(null); setReconciledScope(''); setError(null)
-        }}>Đã đối chiếu, bắt đầu giao dịch mới</button>}</div></section>}
+    <PendingOperationPanel operations={pendingState.operations} legacyCount={pendingState.legacyCount} branches={branches.data.data}
+      working={Boolean(busy) || reconciling} reconciledScope={reconciledScope} matches={pendingMatches}
+      describe={(operation) => workspace.data?.data.invoices.find((item) => item.publicId === operation.context.entityId)?.number
+        ?? (operation.context.kind === 'billing-issue' ? 'Mở hóa đơn gốc để kiểm tra trạng thái phát hành.' : 'Mở hóa đơn gốc để kiểm tra khoản thu/hoàn.')}
+      open={(operation) => { setBranchId(operation.context.branchId); selectInvoice(operation.context.entityId) }}
+      reconcile={(operation) => void reconcilePending(operation)}
+      startNew={(operation) => {
+        if (busy || reconciling || !pendingMatches(operation) || reconciledScope !== operation.scope) return
+        if (!window.confirm('Bạn đã đối chiếu giao dịch thực tế, xác nhận kết quả và muốn bắt đầu giao dịch mới?')) return
+        clearPendingOperation(operation.scope); setReconciledScope(''); setError(null)
+      }} />
     {workspace.isLoading ? <section className="panel page-state">Đang tải dữ liệu thu ngân…</section>
       : workspace.error ? <section className="panel error-state page-state">{message(workspace.error)}</section>
         : data && <>
@@ -192,7 +263,8 @@ export function BillingPage() {
               ? <span>Lượt được đánh dấu bên dưới. Hóa đơn đã có sẽ mở tự động.</span>
               : <span>Chưa thấy lượt này trong phạm vi lập hóa đơn. Tải lại sau khi hoàn tất công việc lâm sàng và cấp thuốc.</span>}
           </div>}
-          <CollapsiblePanel title="Lượt khám có thể lập hóa đơn" detail={`${data.encounters.length} lượt`}>
+          <CollapsiblePanel title="Lượt khám có thể lập hóa đơn" detail={`${data.encounters.length} lượt`}
+            defaultOpen={Boolean(focusedEncounterId) || !data.invoices.length} scrollable>
             <div className="clinical-list-grid">{data.encounters.map((encounter) => <article
               className={`clinical-record${encounter.publicId === focusedEncounterId
                 && (!requestedBranchId || requestedBranchId === selectedBranch) ? ' workflow-focused' : ''}`}
@@ -205,13 +277,14 @@ export function BillingPage() {
                 : <button type="button" disabled={Boolean(busy)} onClick={() => void create(encounter.publicId)}>Tạo hóa đơn</button>}
             </article>)}</div>
             {!data.encounters.length && <p>Chưa có lượt khám trong phạm vi lập hóa đơn.</p>}</CollapsiblePanel>
-          <div className="clinical-workspace"><section className="panel clinical-list"><h2>Hóa đơn gần đây</h2>
+          <div className="clinical-workspace"><CollapsiblePanel title="Hóa đơn gần đây" detail={`${data.invoices.length} hóa đơn`}
+            scrollable className="compact-list-panel">
             {data.invoices.map((entry) => <button type="button" key={entry.publicId}
               className={`clinical-list-item ${selectedId === entry.publicId ? 'selected' : ''}`}
-              onClick={() => selectInvoice(entry.publicId)}><span className="status">{entry.status}</span>
+              disabled={Boolean(busy) || reconciling} onClick={() => selectInvoice(entry.publicId)}><span className="status">{entry.status}</span>
               <strong>{entry.patientName}</strong><small>{entry.number} · {entry.encounterCode}</small>
               <small>Còn thu {money(entry.balanceDue)}</small></button>)}
-            {!data.invoices.length && <p>Chưa có hóa đơn tại chi nhánh.</p>}</section>
+            {!data.invoices.length && <p>Chưa có hóa đơn tại chi nhánh.</p>}</CollapsiblePanel>
             <div className="clinical-detail">{!selectedId ? <section className="panel page-state">Chọn hóa đơn để thao tác.</section>
               : invoice.isLoading ? <section className="panel page-state">Đang tải hóa đơn…</section>
                 : invoice.error ? <section className="panel error-state page-state">{message(invoice.error)}</section>
@@ -224,15 +297,23 @@ export function BillingPage() {
                       <div className="summary-grid"><div><span>Tổng cộng</span><strong>{money(bill.totalAmount)}</strong></div>
                         <div><span>Bảo hiểm</span><strong>{money(bill.insuranceAmount)}</strong></div>
                         <div><span>Đã thu ròng</span><strong>{money(Number(bill.paidAmount) - Number(bill.refundedAmount))}</strong></div>
-                        <div><span>Còn phải thu</span><strong>{money(bill.balanceDue)}</strong></div></div>
+                        <div><span>{bill.status === 'DRAFT' ? 'Dự kiến còn thu' : 'Còn phải thu'}</span><strong>{money(bill.status === 'DRAFT' ? bill.estimatedBalanceDue ?? bill.balanceDue : bill.balanceDue)}</strong></div></div>
+                      {bill.status === 'DRAFT' && <div role="status"><p>Đã thu trước chờ đối trừ: <strong>{money(bill.unappliedPrepaymentAmount ?? '0')}</strong>. Khoản này được đối trừ khi phát hành.</p>
+                        {Number(bill.unappliedPrepaymentAmount ?? 0) > Number(bill.balanceDue) && <p className="form-error">Khoản thu trước vượt chi phí. Hoàn phần dư tại tiếp nhận trước khi phát hành.</p>}</div>}
                       <h3>Khoản thu</h3>{bill.items.map((item) => <article className="clinical-record" key={item.publicId}>
-                        <strong>{item.name}</strong><p>{item.type} · {item.quantity} × {money(item.unitPrice)}</p>
+                        <strong>{item.name}</strong><p>{item.type} · {Number(item.quantity).toLocaleString('vi-VN')} × {money(item.unitPrice)}</p>
                         <small>Giảm {money(item.discountAmount)} · Thành tiền {money(item.lineTotal)}</small></article>)}
                       {!bill.items.length && <p>Hóa đơn chưa có khoản thu.</p>}
                       {bill.status === 'DRAFT' && <div className="action-row"><button type="button" disabled={Boolean(busy)}
                         onClick={() => void run('Đồng bộ dịch vụ và thuốc', () => apiClient.billing.synchronize(bill.publicId))}>Đồng bộ khoản thu</button>
-                        <button type="button" disabled={Boolean(busy) || !bill.items.length}
-                          onClick={() => void run('Phát hành hóa đơn', () => apiClient.billing.issue(bill.publicId))}>Phát hành</button></div>}
+                        <button type="button" disabled={Boolean(busy) || reconciling || invoice.isFetching || (!issuePending && !bill.items.length)}
+                          onClick={() => void issue(bill.publicId)}>{issuePending ? 'Gửi lại phát hành' : 'Phát hành'}</button></div>}
+                      {issueBlocker?.invoiceId === bill.publicId && bill.status === 'DRAFT' && <div className="notice">
+                        <p>Hoàn tất bước còn thiếu rồi tải lại hóa đơn và phát hành lại.</p>
+                        {['BILLING_ENCOUNTER_NOT_COMPLETE', 'BILLING_SERVICES_NOT_COMPLETE'].includes(issueBlocker.code)
+                          ? canUseClinical && <Link className="secondary workflow-link" to={workflowUrl('/clinical', { branchId: selectedBranch, encounterId: bill.encounterPublicId })}>Mở lượt khám để xử lý</Link>
+                          : ['BILLING_DRAFT_PRESCRIPTION', 'BILLING_OPEN_DISPENSATION'].includes(issueBlocker.code) && canUsePharmacy && <Link className="secondary workflow-link" to={workflowUrl('/pharmacy', { branchId: selectedBranch, encounterId: bill.encounterPublicId })}>Mở nhà thuốc để xử lý</Link>}
+                      </div>}
                       {['DRAFT', 'ISSUED'].includes(bill.status) && <button type="button" className="secondary" disabled={Boolean(busy)}
                         onClick={() => { const why = window.prompt('Lý do VOID hóa đơn');
                           if (why) void run('VOID hóa đơn', () => apiClient.billing.void(bill.publicId, { reason: why })) }}>VOID hóa đơn</button>}
@@ -258,7 +339,7 @@ export function BillingPage() {
                         {paymentMethod !== 'CASH' && <label>Mã giao dịch<input required maxLength={150} value={transactionId}
                           onChange={(event) => setTransactionId(event.target.value)} /></label>}
                         <button type="submit" disabled={Boolean(busy)}>Ghi nhận thanh toán</button></form></section>}
-                    {!!bill.payments.length && <CollapsiblePanel title="Thanh toán & hoàn tiền" detail={`${bill.payments.length} lần thu · ${bill.refunds.length} lần hoàn`} defaultOpen={false}>
+                    {!!bill.payments.length && <CollapsiblePanel title="Thanh toán & hoàn tiền" detail={`${bill.payments.length} lần thu · ${bill.refunds.length} lần hoàn`} defaultOpen={false} scrollable>
                       {bill.payments.map((payment) => <article className="clinical-record" key={payment.publicId}>
                         <strong>{payment.number} · {money(payment.amount)}</strong><p>{methodName[payment.method] ?? payment.method}</p>
                         <small>Còn có thể hoàn {money(payment.refundableAmount)}</small>

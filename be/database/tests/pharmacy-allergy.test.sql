@@ -120,8 +120,16 @@ BEGIN TRY
     WHERE queue_ticket_id=@ticket_id;
 
     EXEC sys.sp_set_session_context @key=N'actor_user_id',@value=@doctor_user_id;
+    -- PAID_INITIAL_FIXTURE_BEGIN: synthetic receipt, rolled back with the fixture.
+    DECLARE @qa_initial_service bigint=(SELECT TOP(1) encounter_service_id FROM dbo.encounter_services WHERE encounter_id=@encounter_id ORDER BY encounter_service_id),@qa_initial_payment bigint;
+    INSERT dbo.payments(payment_number,branch_id,patient_id,amount,payment_method,status,idempotency_key,received_by_user_id)
+      SELECT CONCAT('QA-',LEFT(CONVERT(varchar(36),NEWID()),30)),e.branch_id,e.patient_id,es.line_amount,'CASH','SUCCEEDED',NEWID(),@admin_id
+      FROM dbo.encounters e JOIN dbo.encounter_services es ON es.encounter_service_id=@qa_initial_service WHERE e.encounter_id=@encounter_id;
+    SET @qa_initial_payment=SCOPE_IDENTITY();
+    INSERT dbo.encounter_service_prepayments(encounter_service_id,payment_id) VALUES(@qa_initial_service,@qa_initial_payment);
+    -- PAID_INITIAL_FIXTURE_END
     EXEC dbo.sp_clinic_start_encounter @actor_user_id=@doctor_user_id,
-      @encounter_public_id=@encounter_public_id,@room_public_id=@room_public_id;
+      @encounter_public_id=@encounter_public_id,@room_public_id=@room_public_id,@payment_receipt_checked=1;
     IF NOT EXISTS (SELECT 1 FROM dbo.encounters WHERE encounter_id=@encounter_id AND status='IN_PROGRESS')
       THROW 55903,N'Không bắt đầu được lượt đã CALLED.',1;
     DECLARE @medicine_public_id uniqueidentifier,@prescription_public_id uniqueidentifier,

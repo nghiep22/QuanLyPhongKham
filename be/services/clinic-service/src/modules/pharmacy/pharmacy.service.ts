@@ -13,6 +13,23 @@ export class PharmacyService {
   async run<T>(operation: () => Promise<T>): Promise<T> {
     try { return await operation(); } catch (error) {
       const code = errorNumber(error);
+      const rejections: Record<number, [string, string]> = {
+        53329: ['PHARMACY_BATCH_UNAVAILABLE', 'Lô đã chọn không đúng thuốc hoặc không còn khả dụng. Tải lại và chọn lô khác.'],
+        53331: ['PHARMACY_BATCH_EXPIRED', 'Lô đã hết hạn hoặc hết hạn trong ngày tại chi nhánh. Chọn lô còn hạn.'],
+        53332: ['PHARMACY_STOCK_CHANGED', 'Tồn khả dụng không đủ. Tải lại tồn kho và điều chỉnh số lượng hoặc lô.'],
+        53333: ['PHARMACY_FEFO_REQUIRED', 'Còn lô cùng thuốc có hạn dùng sớm hơn tại quầy. Cấp lô hạn gần trước.'],
+        53334: ['PHARMACY_STOCK_CHANGED', 'Tồn kho vừa thay đổi. Tải lại tồn và đối chiếu lượng còn có thể cấp.'],
+      };
+      if (code !== undefined && rejections[code])
+        throw new HttpError(422, ...rejections[code]);
+      if (code === 53321 || code === 53330)
+        throw new HttpError(409, 'PHARMACY_PRESCRIPTION_EXPIRED', 'Đơn thuốc đã hết hiệu lực theo ngày chi nhánh. Liên hệ bác sĩ để xử lý đơn phù hợp.');
+      if (code === 53356)
+        throw new HttpError(409, 'PHARMACY_ENCOUNTER_CANCELLED', 'Lượt khám đã hủy. Không cấp thuốc theo đơn này.');
+      if (code === 53432)
+        throw new HttpError(409, 'PHARMACY_INSURANCE_EXCEEDS_TOTAL', 'Phần bảo hiểm trên hóa đơn nháp lớn hơn tổng tiền sau khi trả thuốc. Thu ngân cần giảm phần bảo hiểm trước.');
+      if (code === 53328)
+        throw new HttpError(422, 'PHARMACY_QUANTITY_EXCEEDED', 'Số lượng cấp vượt số lượng còn lại của dòng kê. Nhập lại số lượng.');
       if (code === 51001 || code === 51002 || [53301, 53303, 53306, 53312].includes(code ?? 0))
         throw new HttpError(403, 'PHARMACY_FORBIDDEN', 'Bạn không có quyền thao tác tại chi nhánh hoặc đơn thuốc này.');
       if ([53902, 53903, 53905, 53907, 53908, 53911, 53913, 53914, 53915, 53916].includes(code ?? 0))

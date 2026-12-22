@@ -1,6 +1,6 @@
 import { executeCommand, sql } from '../../infrastructure/database/sql-database.js';
 import type { ClinicPrincipal } from '../identity/index.js';
-import type { BatchInput, MedicineInput, PharmacyRepository, PrescriptionInput, PrescriptionItemInput } from './pharmacy.types.js';
+import type { BatchInput, MedicineBatch, MedicineInput, PharmacyRepository, PrescriptionInput, PrescriptionItemInput } from './pharmacy.types.js';
 
 type Row = Record<string, unknown>;
 const ctx = (actor: ClinicPrincipal, requestId: string) => ({ actorUserId: actor.userId, requestId });
@@ -12,6 +12,10 @@ const utc = (value: unknown) => value == null ? null : value instanceof Date ? v
 const str = (value: unknown) => value == null ? null : String(value);
 const id = (value: unknown) => String(value);
 const rows = (result: Awaited<ReturnType<typeof executeCommand<Row>>>) => result.recordsets as unknown as Row[][];
+const mapBatch = (r: Row): MedicineBatch => ({ publicId: id(r.publicId), medicinePublicId: id(r.medicinePublicId),
+  locationPublicId: id(r.locationPublicId), batchNumber: id(r.batchNumber), expiryDate: date(r.expiryDate),
+  status: id(r.status), salePrice: id(r.salePrice), quantityOnHand: id(r.quantityOnHand),
+  availableQuantity: id(r.availableQuantity) });
 const allergenNames = (value: unknown): string[] => {
   if (typeof value !== 'string') return [];
   try {
@@ -35,10 +39,7 @@ export class SqlPharmacyRepository implements PharmacyRepository {
         brandName: str(r.brandName), activeIngredient: id(r.activeIngredient), strength: id(r.strength),
         dosageForm: id(r.dosageForm), route: id(r.route), baseUnit: id(r.baseUnit),
         salePrice: id(r.salePrice), isActive: Boolean(r.isActive), allergenNames: allergenNames(r.allergensJson) })),
-      batches: (sets[2] ?? []).map((r) => ({ publicId: id(r.publicId), medicinePublicId: id(r.medicinePublicId),
-        locationPublicId: id(r.locationPublicId), batchNumber: id(r.batchNumber), expiryDate: date(r.expiryDate),
-        status: id(r.status), salePrice: id(r.salePrice), quantityOnHand: id(r.quantityOnHand),
-        availableQuantity: id(r.availableQuantity) })),
+      batches: (sets[2] ?? []).map(mapBatch),
       prescriptions: (sets[3] ?? []).map((r) => ({ publicId: id(r.publicId), code: id(r.code), status: id(r.status),
         encounterPublicId: id(r.encounterPublicId), patientPublicId: id(r.patientPublicId),
         patientCode: id(r.patientCode), patientName: id(r.patientName), issuedAtUtc: utc(r.issuedAtUtc),
@@ -46,6 +47,11 @@ export class SqlPharmacyRepository implements PharmacyRepository {
       lowStock: (sets[4] ?? []).map((r) => ({ medicinePublicId: id(r.medicinePublicId),
         medicineName: id(r.medicineName), availableQuantity: id(r.availableQuantity), reorderLevel: id(r.reorderLevel) })),
     };
+  }
+  async listDispensingBatches(actor: ClinicPrincipal, dispensationId: string, prescriptionItemId: string, requestId: string) {
+    const result = await executeCommand<Row>('dbo.sp_clinic_list_dispensing_batches', [actorParam(actor),
+      uid('dispensation_public_id', dispensationId), uid('prescription_item_public_id', prescriptionItemId)], ctx(actor, requestId));
+    return result.recordset.map(mapBatch);
   }
   async get(actor: ClinicPrincipal, publicId: string, requestId: string) {
     const sets = rows(await executeCommand<Row>('dbo.sp_clinic_get_prescription', [actorParam(actor),

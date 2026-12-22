@@ -1,3 +1,4 @@
+import { useWorkingBranch } from '../../shared/use-working-branch'
 import type {
   CreateStaffRequestWritable,
   EmployeeType,
@@ -13,6 +14,7 @@ import { useAuth } from '../auth/auth-context'
 import { PasswordInput } from '../auth/password-input'
 import { apiClient } from '../../shared/api/client'
 import { CollapsiblePanel } from '../../shared/ui/collapsible-panel'
+import { DoctorPortraitField } from './doctor-portrait'
 
 const employeeLabels: Record<EmployeeType, string> = {
   DOCTOR: 'Bác sĩ',
@@ -213,6 +215,8 @@ function StaffDetail({
   const [roleBranch, setRoleBranch] = useState(staff.branch.publicId)
   const [validTo, setValidTo] = useState('')
   const [serverError, setServerError] = useState<string | null>(null)
+  const [portrait, setPortrait] = useState<string | null | undefined>(undefined)
+  const [readingPortrait, setReadingPortrait] = useState(false)
   const queryClient = useQueryClient()
   const status = useWatch({ control, name: 'employmentStatus' })
 
@@ -247,7 +251,10 @@ function StaffDetail({
     mutationFn: (input: UpdateStaffRequest) => apiClient.staff.update(
       staff.publicId, input, staff.rowVersion, staff.doctor?.rowVersion,
     ),
-    onSuccess: (response) => changed(response.data),
+    onSuccess: (response) => {
+      setPortrait(undefined)
+      changed(response.data)
+    },
     onError: (error) => setServerError(message(error)),
   })
   const action = useMutation({
@@ -295,9 +302,10 @@ function StaffDetail({
     biography: optional(values.biography),
     defaultSlotMinutes: staff.doctor ? values.defaultSlotMinutes : undefined,
     acceptsOnlineBooking: staff.doctor ? values.acceptsOnlineBooking : undefined,
+    portraitBase64: staff.doctor ? portrait : undefined,
   }))
 
-  const busy = mutation.isPending || action.isPending || grant.isPending || revoke.isPending
+  const busy = mutation.isPending || action.isPending || grant.isPending || revoke.isPending || readingPortrait
   return (
     <section className="staff-detail">
       <div className="detail-heading">
@@ -330,6 +338,9 @@ function StaffDetail({
             <label>Độ dài slot<input type="number" {...register('defaultSlotMinutes', { valueAsNumber: true })} /></label>
             <label className="checkbox"><input type="checkbox" {...register('acceptsOnlineBooking')} />Nhận lịch online</label>
             <label className="wide">Tiểu sử<textarea rows={3} {...register('biography')} /></label>
+            <DoctorPortraitField doctorId={staff.doctor.publicId} rowVersion={staff.doctor.rowVersion}
+              hasPortrait={Boolean(staff.doctor.hasPortrait)} busy={busy} pending={portrait}
+              onChange={setPortrait} onReading={setReadingPortrait} />
           </>}
         </div>
         <button type="submit" disabled={busy}>Lưu hồ sơ</button>
@@ -382,7 +393,6 @@ function StaffDetail({
 
 export function StaffPage() {
   const { user } = useAuth()
-  const [branchPublicId, setBranchPublicId] = useState('')
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -394,6 +404,7 @@ export function StaffPage() {
     queryFn: () => apiClient.staff.references(),
   })
   const references = referencesQuery.data?.data
+  const [branchPublicId, setBranchPublicId] = useWorkingBranch(references?.branches, '', Boolean(isGlobalAdmin))
 
   const effectiveBranchPublicId = branchPublicId
     || (!isGlobalAdmin ? references?.branches[0]?.publicId ?? '' : '')
@@ -453,6 +464,7 @@ export function StaffPage() {
         <div className="page-state"><h2>Chưa có nhân viên</h2><p>Thêm nhân viên đầu tiên trong phạm vi đã chọn.</p></div>}
       {staff.length > 0 && (
         <div className="staff-workspace">
+          <CollapsiblePanel title="Nhân sự" detail={`${total} nhân viên`} scrollable className="compact-list-panel">
           <div className="staff-list">
             {staff.map((item) => (
               <button type="button" key={item.publicId}
@@ -471,7 +483,7 @@ export function StaffPage() {
               <button type="button" className="secondary" disabled={listQuery.isFetching || page * 50 >= total}
                 onClick={() => { setPage(page + 1); setSelectedId(null) }}>Trang sau</button>
             </nav>}
-          </div>
+          </div></CollapsiblePanel>
           {selected
             ? <StaffDetail key={selected.publicId} staff={selected} references={references}
                 onChanged={(next) => setSelectedId(next.publicId)} />

@@ -38,6 +38,7 @@ export type Appointment = {
   doctor: { publicId: string; fullName: string };
   service: { publicId: string; code: string; name: string };
   roomName: string;
+  roomLocation?: string | null;
   rowVersion: string;
 };
 
@@ -169,7 +170,7 @@ export interface AppointmentRepository {
     requestId: string): Promise<number>;
   listMine(actor: ClinicPrincipal, requestId: string): Promise<Appointment[]>;
   listAdmin(actor: ClinicPrincipal, branchPublicId: string, serviceDate: string, requestId: string,
-    status?: AppointmentStatus, query?: string): Promise<Appointment[]>;
+    status?: AppointmentStatus, query?: string, endDate?: string, overdueOnly?: boolean): Promise<Appointment[]>;
   get(actor: ClinicPrincipal, publicId: string, requestId: string): Promise<Appointment>;
   book(actor: ClinicPrincipal, input: BookAppointmentInput, idempotencyKey: string,
     requestId: string): Promise<string>;

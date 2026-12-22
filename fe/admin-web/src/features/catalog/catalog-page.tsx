@@ -1,3 +1,4 @@
+import { useWorkingBranch } from '../../shared/use-working-branch'
 import { ApiClientError } from '@clinic/generated-api-client'
 import type {
   CatalogReferenceData, CatalogRoom, CatalogRoomType, CatalogService, CatalogServiceType, ClinicalResultSchema,
@@ -35,14 +36,15 @@ function RoomForm({ references, branchPublicId }: { references: CatalogReference
   const [name, setName] = useState('')
   const [type, setType] = useState<CatalogRoomType>('CONSULTATION')
   const [floorNo, setFloorNo] = useState('')
+  const [locationDescription, setLocationDescription] = useState('')
   const [capacity, setCapacity] = useState('1')
   const mutation = useMutation({
     mutationFn: () => apiClient.catalog.createRoom({
-      branchPublicId, code: code.trim().toUpperCase(), name: name.trim(), type,
+      branchPublicId, code: code.trim().toUpperCase(), name: name.trim(), type, locationDescription: locationDescription.trim(),
       ...(floorNo ? { floorNo: Number(floorNo) } : {}), capacity: Number(capacity),
     }),
     onSuccess: () => {
-      setCode(''); setName(''); setFloorNo(''); setCapacity('1')
+      setCode(''); setName(''); setFloorNo(''); setLocationDescription(''); setCapacity('1')
       void client.invalidateQueries({ queryKey: ['catalog-rooms', branchPublicId] })
     },
   })
@@ -59,6 +61,8 @@ function RoomForm({ references, branchPublicId }: { references: CatalogReference
         {Object.entries(roomLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select></label>
       <label>Tầng<input type="number" min={-5} max={200} value={floorNo} onChange={(event) => setFloorNo(event.target.value)} /></label>
+      <label className="wide">Khu / vị trí và hướng dẫn đến phòng<input maxLength={300} value={locationDescription}
+        placeholder="Ví dụ: Khu A, rẽ trái sau thang máy, phòng A101" onChange={(event) => setLocationDescription(event.target.value)} /></label>
       <label>Sức chứa<input type="number" min={1} max={500} value={capacity} required onChange={(event) => setCapacity(event.target.value)} /></label>
     </div>
     {mutation.error && <div className="form-error" role="alert">{message(mutation.error)}</div>}
@@ -72,10 +76,11 @@ function RoomEditForm({ room, branchPublicId }: { room: CatalogRoom; branchPubli
   const [name, setName] = useState(room.name)
   const [type, setType] = useState<CatalogRoomType>(room.type)
   const [floorNo, setFloorNo] = useState(room.floorNo === null ? '' : String(room.floorNo))
+  const [locationDescription, setLocationDescription] = useState(room.locationDescription ?? '')
   const [capacity, setCapacity] = useState(String(room.capacity))
   const mutation = useMutation({
     mutationFn: () => apiClient.catalog.updateRoom(room.publicId, {
-      name: name.trim(), type, ...(floorNo ? { floorNo: Number(floorNo) } : {}),
+      name: name.trim(), type, locationDescription: locationDescription.trim(), ...(floorNo ? { floorNo: Number(floorNo) } : {}),
       capacity: Number(capacity), isActive: room.isActive,
     }, room.rowVersion),
     onSuccess: () => { setEditing(false); void client.invalidateQueries({ queryKey: ['catalog-rooms', branchPublicId] }) },
@@ -88,6 +93,8 @@ function RoomEditForm({ room, branchPublicId }: { room: CatalogRoom; branchPubli
       <label>Loại phòng<select value={type} onChange={(event) => setType(event.target.value as CatalogRoomType)}>
         {Object.entries(roomLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
       <label>Tầng<input type="number" min={-5} max={200} value={floorNo} onChange={(event) => setFloorNo(event.target.value)} /></label>
+      <label className="wide">Khu / vị trí và hướng dẫn đến phòng<input maxLength={300} value={locationDescription}
+        placeholder="Ví dụ: Khu A, rẽ trái sau thang máy, phòng A101" onChange={(event) => setLocationDescription(event.target.value)} /></label>
       <label>Sức chứa<input required type="number" min={1} max={500} value={capacity} onChange={(event) => setCapacity(event.target.value)} /></label>
     </div>
     {mutation.error && <div className="form-error" role="alert">{message(mutation.error)}</div>}
@@ -251,7 +258,7 @@ function PriceForm({ service, branchPublicId }: { service: CatalogService; branc
 export function CatalogPage() {
   const client = useQueryClient()
   const references = useQuery({ queryKey: ['catalog-references'], queryFn: () => apiClient.catalog.references().then((result) => result.data) })
-  const [selectedBranchPublicId, setBranchPublicId] = useState('')
+  const [selectedBranchPublicId, setBranchPublicId] = useWorkingBranch(references.data?.branches)
   const branchPublicId = selectedBranchPublicId || references.data?.branches[0]?.publicId || ''
   const rooms = useQuery({ queryKey: ['catalog-rooms', branchPublicId], enabled: Boolean(branchPublicId),
     queryFn: () => apiClient.catalog.rooms(branchPublicId).then((result) => result.data) })
@@ -302,7 +309,7 @@ export function CatalogPage() {
           {services.error && <div className="form-error">{message(services.error)}</div>}
           {serviceStatus.error && <div className="form-error">{message(serviceStatus.error)}</div>}
           {services.data?.length === 0 && <div className="page-state">Chưa có dịch vụ.</div>}
-          <div className="catalog-entry-list">
+          <div className="catalog-entry-list bounded-data-list" role="region" aria-label="Danh sách dịch vụ và giá" tabIndex={0}>
             {services.data?.toSorted((a, b) => a.category.name.localeCompare(b.category.name, 'vi') || a.name.localeCompare(b.name, 'vi')).map((service) =>
               <details key={service.publicId} className="catalog-entry catalog-expandable">
                 <summary><span className="catalog-entry-main"><strong>{service.name}</strong>
@@ -316,6 +323,8 @@ export function CatalogPage() {
                     <ServiceEditForm key={`${service.publicId}:${service.rowVersion}:edit`} service={service}
                       references={references.data} branchPublicId={branchPublicId} />
                   </div>}
+                  <DefaultRoomForm key={`room:${service.publicId}:${branchPublicId}:${service.defaultRoom?.publicId ?? ''}`}
+                    service={service} branchPublicId={branchPublicId} rooms={rooms.data ?? []} />
                   <PriceForm key={`${service.publicId}:${branchPublicId}:${service.branchPrices[0]?.publicId ?? 'new'}`}
                     service={service} branchPublicId={branchPublicId} />
                   {references.data.canManageOrganizationServices && <ResultSchemaForm
@@ -337,11 +346,11 @@ export function CatalogPage() {
           {rooms.error && <div className="form-error">{message(rooms.error)}</div>}
           {roomStatus.error && <div className="form-error">{message(roomStatus.error)}</div>}
           {rooms.data?.length === 0 && <div className="page-state">Chưa có phòng.</div>}
-          <div className="catalog-entry-list">
+          <div className="catalog-entry-list bounded-data-list" role="region" aria-label="Danh sách phòng" tabIndex={0}>
             {rooms.data?.toSorted((a, b) => a.code.localeCompare(b.code, 'vi') || a.name.localeCompare(b.name, 'vi')).map((room) =>
               <details key={room.publicId} className="catalog-entry catalog-expandable">
                 <summary><span className="catalog-entry-main"><strong>{room.name}</strong>
-                  <small>{room.code} · {roomLabels[room.type]} · Tầng {room.floorNo ?? '—'} · {room.capacity} chỗ</small></span>
+                  <small>{room.code} · {roomLabels[room.type]} · {room.location ?? 'Chưa cập nhật vị trí'} · {room.capacity} chỗ</small></span>
                   <span className={`status ${room.isActive ? 'status-active' : 'status-disabled'}`}>{room.isActive ? 'Hoạt động' : 'Tạm ngừng'}</span></summary>
                 <div className="catalog-entry-body"><div className="catalog-entry-actions">
                   <button className="secondary" disabled={roomStatus.isPending} onClick={() => roomStatus.mutate(room)}>
@@ -356,4 +365,34 @@ export function CatalogPage() {
       {references.data.canManageOrganizationServices && <OrganizationCatalog />}
     </div>
   </>
+}
+
+function DefaultRoomForm({ service, branchPublicId, rooms }: { service: CatalogService; branchPublicId: string; rooms: CatalogRoom[] }) {
+  const client = useQueryClient()
+  const [roomId, setRoomId] = useState(service.defaultRoom?.publicId ?? '')
+  const [notice, setNotice] = useState('')
+  const expectedType = service.type === 'VACCINATION' ? 'PROCEDURE' : service.type
+  const choices = rooms.filter((room) => room.isActive && (service.type === 'OTHER' || room.type === expectedType))
+  const selected = choices.find((room) => room.publicId === roomId)
+  const mutation = useMutation({
+    mutationFn: () => apiClient.catalog.setDefaultRoom(service.publicId, { branchPublicId, roomPublicId: roomId || null }),
+    onSuccess: () => {
+      setNotice('Đã lưu phòng mặc định của dịch vụ tại chi nhánh này.')
+      for (const key of ['catalog-services', 'reception', 'clinical-encounter']) void client.invalidateQueries({ queryKey: [key] })
+    },
+  })
+  return <form className="catalog-form" onSubmit={(event) => { event.preventDefault(); mutation.mutate() }}>
+    <h3>Phòng thực hiện mặc định tại chi nhánh</h3>
+    <label>Phòng mặc định<select value={roomId} disabled={mutation.isPending} onChange={(event) => { setRoomId(event.target.value); setNotice('') }}>
+      <option value="">Chưa đặt phòng mặc định</option>
+      {service.defaultRoom && !choices.some((room) => room.publicId === service.defaultRoom?.publicId)
+        && <option value={service.defaultRoom.publicId} disabled>{service.defaultRoom.name} · Không còn khả dụng</option>}
+      {choices.map((room) => <option key={room.publicId} value={room.publicId}>{room.name} · {room.code} · {room.location ?? 'Chưa cập nhật vị trí'}</option>)}
+    </select></label>
+    {selected && <p>Vị trí: {selected.location ?? 'Chưa cập nhật vị trí. Bổ sung ở mục Phòng tại chi nhánh.'}</p>}
+    <p>Chọn dịch vụ sẽ tự dùng phòng này. Khách đã đặt lịch vẫn đến đúng phòng trên lịch hẹn. Phòng cần có bác sĩ phụ trách hợp lệ để nhận khách trực tiếp.</p>
+    {mutation.error && <p className="form-error" role="alert">{message(mutation.error)}</p>}
+    {notice && <p className="form-success" role="status">{notice}</p>}
+    <button type="submit" disabled={mutation.isPending || (Boolean(roomId) && !selected)}>Lưu phòng mặc định</button>
+  </form>
 }

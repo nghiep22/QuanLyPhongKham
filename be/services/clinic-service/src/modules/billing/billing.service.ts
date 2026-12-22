@@ -12,6 +12,15 @@ export class BillingService {
   async run<T>(operation: () => Promise<T>): Promise<T> {
     try { return await operation(); } catch (error) {
       const code = errorNumber(error);
+      const blockers: Record<number, [string, string]> = {
+        53424: ['BILLING_ENCOUNTER_NOT_COMPLETE', 'Lượt khám chưa hoàn tất. Bác sĩ cần hoàn tất lượt khám trước khi phát hành hóa đơn.'],
+        53425: ['BILLING_SERVICES_NOT_COMPLETE', 'Còn dịch vụ chưa hoàn tất hoặc chưa hủy. Đối chiếu kết quả và trạng thái chỉ định trước khi phát hành.'],
+        53426: ['BILLING_DRAFT_PRESCRIPTION', 'Còn đơn thuốc nháp. Bác sĩ cần phát hành hoặc hủy đơn nháp trước khi phát hành hóa đơn.'],
+        53427: ['BILLING_OPEN_DISPENSATION', 'Còn phiên cấp thuốc đang mở. Nhà thuốc cần hoàn tất hoặc hủy phiên trước khi phát hành hóa đơn.'],
+        53430: ['BILLING_PREPAYMENT_EXCEEDS_PAYABLE', 'Tiền đã thu trước lớn hơn phần bệnh nhân phải trả. Đối chiếu phần bảo hiểm và hoàn phần dư trước khi phát hành.'],
+        53431: ['BILLING_INSURANCE_EXCEEDS_TOTAL', 'Phần bảo hiểm lớn hơn tổng tiền hóa đơn sau khi đồng bộ. Điều chỉnh phần bảo hiểm rồi thử lại.'],
+      };
+      if (code !== undefined && blockers[code]) throw new HttpError(409, ...blockers[code]);
       if ([51001, 51002].includes(code ?? 0))
         throw new HttpError(403, 'BILLING_FORBIDDEN', 'Bạn không có quyền thu ngân tại chi nhánh này.');
       if ([54001, 54002, 54003, 54007].includes(code ?? 0))

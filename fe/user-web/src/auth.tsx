@@ -2,6 +2,7 @@ import type { AuthenticatedUser, AuthResponse } from '@clinic/generated-api-type
 import { useQueryClient } from '@tanstack/react-query'
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, setAccessToken } from './api'
+import { clearPrivateQueries } from './auth-cache'
 
 type AuthState = {
   user: AuthenticatedUser | null
@@ -19,16 +20,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [restoring, setRestoring] = useState(true)
   const [expiresAt, setExpiresAt] = useState<number | null>(null)
   const generation = useRef(0)
+  const sessionUserId = useRef<string | null>(null)
   const clear = useCallback(() => {
     generation.current++
-    setAccessToken(null); setUser(null); setExpiresAt(null); queries.clear(); initialRefresh = null
+    setAccessToken(null); setUser(null); setExpiresAt(null); clearPrivateQueries(queries); initialRefresh = null
+    sessionUserId.current = null
   }, [queries])
   const apply = useCallback(async (response: AuthResponse) => {
     if (!response.data.user.roles.some((role) => role.code === 'PATIENT')) {
       await api.auth.logout().catch(() => undefined)
       throw new Error('Cổng này chỉ dành cho tài khoản bệnh nhân.')
     }
-    queries.clear()
+    if (sessionUserId.current !== response.data.user.publicId) clearPrivateQueries(queries)
+    sessionUserId.current = response.data.user.publicId
     setAccessToken(response.data.accessToken)
     setUser(response.data.user)
     setExpiresAt(Date.now() + response.data.expiresIn * 1000)

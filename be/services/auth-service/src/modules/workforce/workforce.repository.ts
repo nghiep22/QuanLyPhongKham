@@ -24,6 +24,7 @@ type StaffRow = {
   addressLine: string | null; hireDate: Date; employmentStatus: EmploymentStatus;
   branchId: number; branchPublicId: string; branchCode: string; branchName: string;
   doctorPublicId: string | null; medicalLicenseNo: string | null;
+  hasPortrait: boolean;
   licenseIssuedDate: Date | null; licenseExpiryDate: Date | null;
   academicTitle: string | null; biography: string | null;
   defaultSlotMinutes: number | null; acceptsOnlineBooking: boolean | null;
@@ -41,11 +42,12 @@ const baseStaffSelect = `
     CONVERT(varchar(36),b.public_id) AS branchPublicId,b.branch_code AS branchCode,
     b.branch_name AS branchName,CONVERT(varchar(36),d.public_id) AS doctorPublicId,
     d.medical_license_no AS medicalLicenseNo,d.license_issued_date AS licenseIssuedDate,
+    CONVERT(bit,CASE WHEN d.portrait_jpeg IS NOT NULL THEN 1 ELSE 0 END) AS hasPortrait,
     d.license_expiry_date AS licenseExpiryDate,d.academic_title AS academicTitle,
     d.biography,d.default_slot_minutes AS defaultSlotMinutes,
     d.accepts_online_booking AS acceptsOnlineBooking,
-    CONVERT(varchar(16),e.row_ver,2) AS employeeRowVersion,
-    CONVERT(varchar(16),d.row_ver,2) AS doctorRowVersion,
+    CONVERT(varchar(16),CONVERT(binary(8),e.row_ver),2) AS employeeRowVersion,
+    CONVERT(varchar(16),CONVERT(binary(8),d.row_ver),2) AS doctorRowVersion,
     COALESCE((
       SELECT CONVERT(varchar(36),ur.public_id) AS publicId,r.role_code AS code,
         r.role_name AS name,CONVERT(varchar(36),rb.public_id) AS [branch.publicId],
@@ -79,6 +81,7 @@ function mapStaff(row: StaffRow): StaffView & { userId: number; branchId: number
   }>;
   const doctor: DoctorProfile | null = row.doctorPublicId ? {
     publicId: row.doctorPublicId,
+    hasPortrait: row.hasPortrait,
     medicalLicenseNo: row.medicalLicenseNo!,
     licenseIssuedDate: dateOnly(row.licenseIssuedDate),
     licenseExpiryDate: dateOnly(row.licenseExpiryDate),
@@ -293,6 +296,8 @@ export class SqlWorkforceRepository implements WorkforceRepository {
       { name: 'accepts_online_booking', type: sql.Bit, value: input.acceptsOnlineBooking ?? null },
       { name: 'expected_employee_row_ver', type: sql.VarBinary(8), value: Buffer.from(input.employeeRowVersion, 'base64') },
       { name: 'expected_doctor_row_ver', type: sql.VarBinary(8), value: input.doctorRowVersion ? Buffer.from(input.doctorRowVersion, 'base64') : null },
+      { name: 'set_portrait', type: sql.Bit, value: input.portraitBase64 !== undefined },
+      { name: 'portrait_jpeg', type: sql.VarBinary(sql.MAX), value: input.portraitBase64 ? Buffer.from(input.portraitBase64, 'base64') : null },
     ], { requestId, actorUserId });
   }
 

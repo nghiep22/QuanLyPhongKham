@@ -1,10 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
 import { useParams } from 'react-router-dom'
 import { apiClient } from '../../shared/api/client'
+import { receptionDeskName } from '../../shared/queue-labels'
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
-const deskName = (number: string) => number.startsWith('H') ? 'Quầy online'
-  : number.startsWith('D') ? 'Quầy trực tiếp' : 'Quầy đăng ký'
 
 export function QueueDisplayPage() {
   const { branchId = '' } = useParams()
@@ -37,7 +36,7 @@ export function QueueDisplayPage() {
                 {called.map((ticket, index) => <article className={`queue-display-card${index === 0 ? ' queue-display-card-primary' : ''}`}
                   key={ticket.displayNumber}>
                   <span>SỐ THỨ TỰ</span><strong>{ticket.displayNumber}</strong>
-                  <div>{ticket.stage === 'RECEPTION' ? deskName(ticket.displayNumber)
+                  <div>{ticket.stage === 'RECEPTION' ? receptionDeskName(ticket.displayNumber)
                     : ticket.roomName ?? 'Phòng khám'}</div>
                 </article>)}
               </div> : <p className="queue-display-empty">{waiting.length
@@ -54,7 +53,7 @@ export function QueueDisplayPage() {
               <h2 id="queue-display-waiting">Đang chờ</h2>
               <div className="queue-display-waiting-list">{waiting.map((ticket) => <article key={`${ticket.stage}-${ticket.displayNumber}`}>
                 <strong>{ticket.displayNumber}</strong>
-                <span>{ticket.stage === 'RECEPTION' ? `Chờ ${deskName(ticket.displayNumber)}` : 'Chờ khám'}</span>
+                <span>{ticket.stage === 'RECEPTION' ? `Chờ ${receptionDeskName(ticket.displayNumber).toLowerCase()}` : 'Chờ khám'}</span>
               </article>)}</div>
             </section>}
           </div>}

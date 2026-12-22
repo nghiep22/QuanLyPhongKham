@@ -119,6 +119,9 @@ export class WorkforceService {
     const staff = await this.repository.getStaff(publicId);
     if (!staff) throw new HttpError(404, 'STAFF_NOT_FOUND', 'Không tìm thấy nhân viên.');
     await this.assertPermission(actor, 'USERS_MANAGE', staff.branchId);
+    if (input.portraitBase64 !== undefined && !staff.doctor) {
+      throw new HttpError(400, 'VALIDATION_ERROR', 'Chỉ hồ sơ bác sĩ mới có ảnh chân dung.');
+    }
     try {
       await this.repository.update(actor.userId, staff.userId, { ...input, ...version }, requestId);
       return await this.get(actor, publicId);

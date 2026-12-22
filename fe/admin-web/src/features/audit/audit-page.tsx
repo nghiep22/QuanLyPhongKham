@@ -1,9 +1,11 @@
+import { useWorkingBranch } from '../../shared/use-working-branch'
 import { ApiClientError } from '@clinic/generated-api-client'
 import type { AuditEvent } from '@clinic/generated-api-types'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { apiClient } from '../../shared/api/client'
 import { CollapsiblePanel } from '../../shared/ui/collapsible-panel'
+import { normalizePrintTimeZone } from '../../shared/printing/formatters'
 
 const actions = [
   ['QUEUE_TICKET_CALLED', 'Gọi số'], ['QUEUE_TICKET_RECALLED', 'Gọi lại số'],
@@ -29,17 +31,17 @@ function message(error: unknown) {
   if (error.status === 403) return 'Bạn chưa được cấp quyền xem nhật ký của chi nhánh này.'
   return error.message
 }
-function eventTime(event: AuditEvent) {
-  return `${new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'medium', timeZone: 'UTC' })
-    .format(new Date(event.occurredAtUtc))} UTC`
+function eventTime(event: AuditEvent, timeZone: string | undefined) {
+  return new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'medium', timeZone: normalizePrintTimeZone(timeZone) })
+    .format(new Date(event.occurredAtUtc))
 }
 
 export function AuditPage() {
   const [range, setRange] = useState(initialRange)
-  const [branchId, setBranchId] = useState('')
   const [actionCode, setActionCode] = useState('')
   const [page, setPage] = useState(1)
   const branches = useQuery({ queryKey: ['audit-branches'], queryFn: () => apiClient.audit.branches() })
+  const [branchId, setBranchId] = useWorkingBranch(branches.data?.data)
   const selectedBranchId = branches.data?.data.some((branch) => branch.publicId === branchId)
     ? branchId : branches.data?.data[0]?.publicId ?? ''
   const selectedBranch = branches.data?.data.find((branch) => branch.publicId === selectedBranchId)
@@ -69,18 +71,18 @@ export function AuditPage() {
             <label>Hoạt động<select value={actionCode} onChange={(event) => { setActionCode(event.target.value); setPage(1) }}>
               <option value="">Tất cả</option>{actions.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
             </select></label>
-            <p>Khoảng ngày theo múi giờ chi nhánh ({selectedBranch?.timezoneName}); thời điểm trong bảng hiển thị bằng UTC.</p>
+            <p>Khoảng ngày theo múi giờ chi nhánh ({selectedBranch?.timezoneName}); thời điểm trong bảng hiển thị theo giờ chi nhánh.</p>
             {!validRange && <div className="form-error" role="alert">Chọn khoảng ngày hợp lệ, tối đa 31 ngày.</div>}
           </section>
           {validRange && (events.isLoading ? <div className="page-state panel">Đang tải nhật ký…</div>
             : events.error ? <div className="page-state error-state">{message(events.error)}</div>
-              : data && <CollapsiblePanel title="Hoạt động đã ghi nhận" detail={`${data.total.toLocaleString('vi-VN')} sự kiện trong khoảng đã chọn`} className="audit-results">
+              : data && <CollapsiblePanel title="Hoạt động đã ghi nhận" detail={`${data.total.toLocaleString('vi-VN')} sự kiện trong khoảng đã chọn`} className="audit-results" scrollable>
                 {data.total > 5_000 && <p className="audit-limit-note">Chỉ duyệt được 5.000 sự kiện mới nhất. Thu hẹp khoảng ngày hoặc chọn hoạt động để xem sự kiện cũ hơn.</p>}
                 {data.items.length ? <div className="audit-table-wrap"><table className="audit-table"><thead><tr>
                   <th scope="col">Thời điểm</th><th scope="col">Thao tác</th><th scope="col">Người thực hiện</th>
                   <th scope="col">Đối tượng</th><th scope="col">Mã truy vết</th>
                 </tr></thead><tbody>{data.items.map((event) => <tr key={event.id}>
-                  <td>{eventTime(event)}</td><td><strong>{labels.get(event.actionCode) ?? event.actionCode}</strong>
+                  <td><time dateTime={event.occurredAtUtc} title={`UTC: ${event.occurredAtUtc}`}>{eventTime(event, selectedBranch?.timezoneName)}</time></td><td><strong>{labels.get(event.actionCode) ?? event.actionCode}</strong>
                     {labels.has(event.actionCode) && <small>{event.actionCode}</small>}</td>
                   <td>{event.actorName ?? 'Hệ thống'}</td><td><span>{event.entityType}</span><code>{event.entityId}</code></td>
                   <td><code>{event.requestId ?? '—'}</code></td>

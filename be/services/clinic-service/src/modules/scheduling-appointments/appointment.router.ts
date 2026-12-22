@@ -23,6 +23,7 @@ const reschedule = z.object({ newSlotPublicId: uuid, newServicePublicId: uuid.op
 const reason = z.object({ reason: z.string().trim().min(3).max(500) }).strict();
 const optionalReason = z.object({ reason: z.string().trim().min(3).max(500).optional() }).strict();
 const adminList = z.object({ branchPublicId: uuid, serviceDate: dateOnly,
+  endDate: dateOnly.optional(), overdueOnly: z.enum(['true', 'false']).optional().transform((value) => value === 'true'),
   status: z.enum(appointmentStatuses).optional(), query: z.string().trim().max(100).optional() }).strict();
 const adminAvailabilityQuery = z.object({ branchPublicId: uuid, servicePublicId: uuid,
   serviceDate: dateOnly }).strict();
@@ -108,7 +109,7 @@ export function createAdminAppointmentRouter(auth: PrincipalAuthenticator, servi
   router.get('/', asyncRoute(async (request, response) => {
     const query = validate(adminList, request.query);
     success(response, await service.listAdmin(await actor(request, auth), query.branchPublicId,
-      query.serviceDate, response.locals.requestId, query.status, query.query));
+      query.serviceDate, response.locals.requestId, query.status, query.query, query.endDate, query.overdueOnly));
   }));
   router.post('/', asyncRoute(async (request, response) => {
     const input = validate(adminBooking, request.body);

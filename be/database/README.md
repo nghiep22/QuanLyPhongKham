@@ -1,6 +1,102 @@
 # Database
 
+## Hóa đơn có bảo hiểm và đơn thuốc của lượt khám đã hủy
+
+Áp dụng sau `20261215_separate_reception_number_issue.sql`. Chạy từ thư mục gốc dự án; baseline đã chứa thay đổi.
+
+```powershell
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -I -f 65001 -i .\be\database\migrations\20261222_insurance_and_cancelled_prescriptions.sql
+npx tsx be/database/tests/insurance-and-cancelled-prescriptions.test.mts
+```
+
+- Đồng bộ và phát hành hóa đơn giữ nguyên phần bảo hiểm. Nếu phần bảo hiểm lớn hơn tổng tiền mới, hệ thống từ chối và không tự giảm.
+- Hủy lượt khám sẽ hủy luôn đơn thuốc chưa cấp và phiên cấp rỗng. Còn tiền thuốc chưa hoàn thì không hủy được lượt.
+- Nhà thuốc không mở được phiên cấp cho lượt đã hủy, kể cả đơn còn sót từ trước migration. Migration không sửa dữ liệu cũ.
+
+Dùng `20261222_insurance_and_cancelled_prescriptions.rollback.sql` để khôi phục các thủ tục trước đó.
+
+## Tách màn hình Phát số và Tiếp nhận
+
+Database đã cài cần migration sau để cấp số trực tiếp trước khi nhập hồ sơ bệnh nhân.
+Chạy từ thư mục gốc dự án. File baseline đã chứa thay đổi.
+
+```powershell
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -f 65001 -i .\be\database\migrations\20261215_separate_reception_number_issue.sql
+```
+
+Dùng `20261215_separate_reception_number_issue.rollback.sql` để khôi phục yêu cầu
+nhập tên khi phát số. Cần xử lý các số chưa có tên đang chờ hoặc đã gọi trước khi rollback.
+
+## Ảnh hồ sơ bác sĩ
+
+Với database đã cài, chạy từ thư mục gốc của dự án:
+
+```powershell
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -f 65001 -i .\be\database\migrations\20261201_doctor_portraits.sql
+```
+
+Admin lưu ảnh trong hồ sơ nhân sự. Cổng bệnh nhân chỉ đọc ảnh của bác sĩ đang có trong danh mục công khai. Baseline gốc đã có thay đổi này. Script rollback `20261201_doctor_portraits.rollback.sql` khôi phục giao diện SQL trước đó và giữ lại ảnh đã lưu.
+
+## Thanh toán tại lễ tân và đối chiếu dấu đỏ trước khi khám/nhận thuốc
+
+Database đã cài trước 01/12/2026 cần áp dụng sau các migration ngày 30/11:
+
+```powershell
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -f 65001 -i .\migrations\20261201_reception_paid_handover.sql
+npx tsx be/database/tests/reception-paid-handover.test.mts
+```
+
+Lệnh test chạy từ gốc repository, dùng dữ liệu tổng hợp và rollback từng ca. Baseline gốc đã chứa migration.
+
+Nhà thuốc soạn nội bộ bằng quy trình FEFO hiện có và chốt phiếu; đây là xuất tồn vào phiếu chuẩn bị, chưa phải xác nhận giao cho bệnh nhân. Lễ tân mở **Tiếp nhận → Thanh toán thuốc & đóng dấu**, đối chiếu số tiền theo giá lô thực tế, ghi nhận khoản thu và in phiếu để ký/đóng dấu đỏ. Nhà thuốc kiểm tra đúng bệnh nhân, số phiếu và dấu đỏ rồi mới **Xác nhận giao thuốc**. API kiểm tra khoản thu ròng, hoàn tiền, trạng thái phiên, hạn đơn, hạn/trạng thái lô và dị ứng hiện tại; thao tác giao lặp lại không tạo lần giao mới.
+
+`dispensation_prepayments` nối các phiếu thu với payment ledger. Hóa đơn cuối lượt tự đối trừ các khoản thuốc này đúng một lần; khoản thu đã phân bổ sang hóa đơn được hoàn theo luồng hóa đơn. Trước khi giao và trước khi phân bổ, lễ tân có thể hoàn khoản thuốc với lý do và khóa thử lại. Soạn/hủy/đảo thuốc tiếp tục tuân thủ sổ kho hiện có; sau khi đảo phải đối chiếu khoản thu trước khi giao hoặc thu thêm. Dịch vụ không thu phí vẫn cần xác nhận quầy, không tạo payment có số tiền bằng 0.
+
+Khám tiếp được đăng ký/thu phí tại lễ tân như trước. API bắt đầu khám nay yêu cầu `paymentReceiptChecked=true` và kiểm tra đủ tiền dịch vụ ban đầu, kể cả khi dùng quyền gọi khám ngoại lệ. Chỉ định có giá dương luôn yêu cầu thu trước, không cho caller tắt cờ thu tiền. Dấu đỏ là kiểm tra vật lý của nhân viên, không được suy ra chỉ từ việc in đơn/phiếu chỉ định.
+
+Rollback chỉ dùng trước khi phát sinh phiếu thu mới hoặc xác nhận giao thuốc, đồng thời quay lại bản ứng dụng tương ứng:
+
+```powershell
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -f 65001 -i .\migrations\20261201_reception_paid_handover.rollback.sql
+```
+
+Script từ chối rollback nếu đã có lịch sử mới; khi đó dùng migration tiếp theo để bảo toàn payment ledger và audit.
+
 File SQL hiện tại nằm ở thư mục gốc: `../../quan_ly_phong_kham.sql`.
+
+## Tiếp nhận liên tục theo phòng và dịch vụ
+
+```powershell
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -f 65001 -i .\migrations\20261127_walk_in_room_routing.sql
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -f 65001 -i .\seeds\continuous-reception-catalog.sql
+```
+
+Migration thêm `room_service_assignments` (dịch vụ được thực hiện ở phòng) và
+`room_doctor_coverage` (bác sĩ phụ trách, trạng thái nhận bệnh). Khách trực tiếp
+không cần ca/slot, không giữ slot và không làm giảm chỗ đặt hẹn. SQL chọn phòng
+có ít lượt WAITING/IN_PROGRESS nhất khi đăng ký; kiểm tra giá, bác sĩ, giấy phép,
+phân công chi nhánh và doctor_services. Retry trả lại lượt đã tạo trước khi xếp
+phòng lại, nên thay đổi phân công sau giao dịch không tạo khoản thu trùng.
+
+Seed chỉ dành cho development, cần bộ nhân sự D26 từ `clinic-showcase-data.sql`.
+Thêm 7 nhóm, 22 dịch vụ, 21 phòng/khu vực mã `C247-*`, 22 ánh xạ và bác sĩ minh
+họa phụ trách. X-quang và siêu âm đều thuộc IMAGING nhưng được ánh xạ riêng,
+không suy ra phòng chỉ bằng loại IMAGING. Giá là số minh họa bằng VND. Seed chạy
+lại không tạo trùng và không ghi đè giá, bác sĩ, phòng hoặc lịch sử có sẵn.
+
+Baseline candidate đã chứa migration. Chạy regression trên database thử đã có
+seed bằng `tests/continuous-reception.test.sql`; mỗi ca tự rollback.
+
+Đối chiếu giấy tờ ngay khi lễ tân chọn hồ sơ (chỉ trả bốn ký tự cuối, giữ phạm vi
+chi nhánh và permission hiện có):
+
+```powershell
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -f 65001 -i .\migrations\20261127_reception_patient_identity.sql
+```
+
+SQL vẫn từ chối giấy tờ không khớp khi đăng ký; API ánh xạ mã lỗi sang thông báo
+tiếng Việt, không chuyển nguyên văn thông báo ODBC ra giao diện. Bản sửa không
+thay đổi số định danh bệnh nhân hay bốn số cuối đã ghi khi phát số.
 
 Danh sách 74 bảng theo luồng và số lượng dữ liệu minh họa nằm trong [TABLE_USAGE.md](TABLE_USAGE.md).
 
@@ -105,6 +201,21 @@ sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -f 65001 -i .\tests\clin
 sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -f 65001 -i .\tests\clinical-service-prepayment-gate.test.sql
 ```
 
+Để sửa retry khoản thu dịch vụ, áp dụng migration sau cùng (sau migration thu
+trước ngày 06/11). Migration kiểm tra khóa thanh toán trên toàn ledger, trả lại
+đúng khoản thu khi retry và chặn cùng khóa nhưng khác chỉ định, người thu hoặc
+thông tin thanh toán. Tham số OUTPUT được xóa trước khi xử lý để giá trị cũ không
+làm bỏ qua việc ghi nhận tiền. Baseline candidate đã chứa cùng bản sửa.
+
+```powershell
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -f 65001 -i .\migrations\20261127_service_prepayment_retry.sql
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -f 65001 -i .\tests\service-prepayment-retry.test.sql
+```
+
+Regression dùng seed `clinic-showcase-data.sql` và rollback từng ca, gồm retry sau
+khi hoàn tất kết quả, tham số OUTPUT có sẵn giá trị, khóa bị dùng lại và hai quầy
+khác người thu. Không có thay đổi dữ liệu hoặc cấu trúc bảng trong migration này.
+
 Seed ba bộ dữ liệu development xuyên suốt mọi bảng nghiệp vụ (script idempotent,
 không dùng cho production):
 
@@ -125,3 +236,40 @@ Mọi test dùng transaction và rollback; không để lại tài khoản, sess
 password reset/patient registration challenge hoặc patient link thử nghiệm.
 Các harness concurrency tạo rồi xóa đúng dữ liệu fixture của chúng; audit record
 queue, billing và pharmacy được giữ lại vì audit log là append-only theo thiết kế.
+## Migration ngày 30/11/2026
+
+Database đã có dữ liệu cần chạy các migration sau trước khi dùng bản web mới.
+
+```powershell
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -f 65001 -i .\be\database\migrations\20261130_draft_invoice_prepayment.sql
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -f 65001 -i .\be\database\migrations\20261130_clinical_care_workspace.sql
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -I -f 65001 -i .\be\database\migrations\20261130_appointment_overdue_range.sql
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -I -f 65001 -i .\be\database\migrations\20261130_reception_payment_amount_guard.sql
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -I -f 65001 -i .\be\database\migrations\20261130_dispensing_batches.sql
+```
+
+Lệnh trên chạy từ thư mục gốc dự án. Baseline đã chứa các thay đổi này. Migration đầu bổ sung dự kiến đối trừ tiền thu trước trên hóa đơn nháp. Migration sau thêm hàng chăm sóc của điều dưỡng và hàng kết quả của kỹ thuật viên theo chi nhánh công tác, với quyền execute riêng cho API.
+
+Migration `20261130_appointment_overdue_range.sql` mở rộng tra cứu lịch theo khoảng tối đa 31 ngày và lọc CONFIRMED đã hết giờ tại SQL, giữ nguyên phạm vi chi nhánh/bác sĩ. API báo 422 nếu có hơn 200 lịch khớp để người dùng thu hẹp bộ lọc, tránh bỏ sót âm thầm. Chữ ký gọi cũ theo một ngày vẫn hoạt động.
+
+Migration `20261130_reception_payment_amount_guard.sql` kiểm tra số tiền nhân viên đã xác nhận trong cùng transaction tiếp nhận/thu chỉ định. Khi số tiền thay đổi, trả lỗi 53824 (API 422/REGISTRATION_PRICE_CHANGED) và rollback trước khi trả lỗi. Caller cũ bỏ qua expectedAmount vẫn hoạt động; web mới luôn gửi số tiền đã hiển thị. Replay đúng giao dịch trả lại khoản thu cũ.
+
+Migration `20261130_dispensing_batches.sql` thêm thủ tục đọc lô còn hạn, còn tồn theo dòng kê và quầy của phiên cấp. Áp dụng migration trước khi cập nhật Clinic Service và Admin Web. Clinic API có quyền thực thi thủ tục, còn quyền xem lô được kiểm tra theo quyền cấp thuốc và chi nhánh của phiên cấp.
+
+Kiểm thử SQL với fixture được rollback sau mỗi lần chạy.
+
+```powershell
+npx tsx be/database/tests/clinical-care.test.mts
+npx tsx be/database/tests/clinical-care.test.mts lab-vitals
+npx tsx be/database/tests/appointment-overdue-range.test.mts
+npx tsx be/database/tests/pharmacy-billing-guards.test.mts
+npx tsx be/database/tests/pharmacy-dispensing-batches.test.mts
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -I -f 65001 -i .\be\database\tests\continuous-reception.test.sql
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -I -f 65001 -i .\be\database\tests\service-prepayment-retry.test.sql
+```
+
+Test khoảng ngày lịch hẹn chỉ đọc dữ liệu demo local tháng 10/2026, đối chiếu đủ bản ghi, phạm vi bác sĩ/chi nhánh, chặn tài khoản bệnh nhân và tương thích truy vấn theo ngày.
+
+Test `pharmacy-billing-guards.test.mts` dùng phần chuẩn bị fixture của `pharmacy-fefo.test.sql`, kiểm tra 10 ca điều kiện cấp thuốc/phát hành và rollback sau từng ca. Cần các danh mục và quầy MAIN-PH của seed development.
+
+Test `pharmacy-dispensing-batches.test.mts` dùng cùng fixture FEFO và bổ sung 501 lô của thuốc khác, kiểm tra danh sách theo quầy, các lô cùng hạn, quyền dược sĩ ngoài chi nhánh và dòng kê sai. Tất cả dữ liệu thử nghiệm được rollback.

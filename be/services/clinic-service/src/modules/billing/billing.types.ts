@@ -20,6 +20,7 @@ export type PaymentRefund = { publicId: string; allocationPublicId: string; paym
   number: string; amount: string; method: string; status: string; reason: string; refundedAtUtc: string };
 export type InvoiceDetail = InvoiceSummary & { supersedesInvoicePublicId: string | null; subtotalAmount: string;
   discountAmount: string; taxAmount: string; totalAmount: string; insuranceAmount: string;
+  unappliedPrepaymentAmount?: string; estimatedBalanceDue?: string;
   dueAtUtc: string | null; voidedAtUtc: string | null; voidReason: string | null;
   items: InvoiceItem[]; payments: PaymentAllocation[]; refunds: PaymentRefund[] };
 export type ManualInvoiceItemInput = { code?: string | null; name: string; quantity: number; unitPrice: number;

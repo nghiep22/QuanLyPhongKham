@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { HttpError } from '../../shared/http/errors.js';
 import type { PrincipalAuthenticator } from '../identity/index.js';
 import { RegistrationService } from './registration.service.js';
+import { money } from '../../shared/http/decimal-amounts.js';
 
 const uuid = z.string().regex(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i);
 const branch = z.object({ branchPublicId: uuid }).strict();
@@ -13,10 +14,12 @@ const issue = branch.extend({ appointmentPublicId: uuid.nullable().optional(),
   identityLast4: z.string().regex(/^\d{4}$/).nullable().optional() }).strict();
 const paymentMethod = z.enum(['CASH', 'CARD', 'BANK_TRANSFER', 'EWALLET', 'OTHER']);
 const servicePayment = z.object({ method: paymentMethod,
+  expectedAmount: z.number().nonnegative().max(99999999999999).optional(),
   externalTransactionId: z.string().trim().min(1).max(150).nullable().optional() }).strict()
   .refine((value) => value.method === 'CASH' || Boolean(value.externalTransactionId),
     'Cần mã giao dịch cho khoản thanh toán không dùng tiền mặt.');
 const register = z.object({ patientPublicId: uuid, doctorPublicId: uuid.nullable().optional(),
+  expectedAmount: z.number().nonnegative().max(99999999999999).optional(),
   roomPublicId: uuid.nullable().optional(), servicePublicId: uuid.nullable().optional(),
   chiefComplaint: z.string().trim().max(1000).nullable().optional(),
   priorityLevel: z.number().int().min(0).max(9).default(0), paymentMethod,
@@ -55,6 +58,27 @@ function success(response: Response, data: unknown) {
 
 export function createRegistrationRouter(auth: PrincipalAuthenticator, service: RegistrationService) {
   const router = Router();
+  router.get('/reception/medicine-payments', asyncRoute(async (request, response) => {
+    const input = validate(branch.extend({ prescriptionPublicId: uuid.optional() }), request.query);
+    success(response, await service.medicinePayments(await actor(request, auth), input.branchPublicId,
+      input.prescriptionPublicId ?? null, response.locals.requestId));
+  }));
+  router.post('/reception/medicine-payments/:dispensationId/pay', asyncRoute(async (request, response) => {
+    const input = validate(servicePayment.safeExtend({ expectedAmount: money }), request.body);
+    success(response, await service.payMedicine(await actor(request, auth), validate(uuid, request.params.dispensationId),
+      input, key(request), response.locals.requestId));
+  }));
+  router.post('/reception/medicine-payments/:dispensationId/refund', asyncRoute(async (request, response) => {
+    const input = validate(refund.safeExtend({ paymentPublicId: uuid, amount: money.refine((value) => value > 0) }), request.body);
+    success(response, await service.refundMedicine(await actor(request, auth), validate(uuid, request.params.dispensationId),
+      input, key(request), response.locals.requestId));
+  }));
+  router.post('/dispensations/:dispensationId/handover', asyncRoute(async (request, response) => {
+    const input = validate(z.object({ paymentReceiptChecked: z.literal(true), receiptNumber: z.string().trim().min(1).max(40),
+      allergyOverrideReason: z.string().trim().min(10).max(500).nullable().optional() }).strict(), request.body);
+    success(response, await service.handoverMedicine(await actor(request, auth), validate(uuid, request.params.dispensationId),
+      input.receiptNumber, response.locals.requestId, input.allergyOverrideReason));
+  }));
   router.get('/reception/service-prepayments', asyncRoute(async (request, response) => {
     const input = validate(branch, request.query);
     success(response, await service.servicePrepayments(await actor(request, auth), input.branchPublicId,

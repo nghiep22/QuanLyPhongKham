@@ -1,3 +1,4 @@
+import { useWorkingBranch } from '../../shared/use-working-branch'
 import { ApiClientError } from '@clinic/generated-api-client'
 import type { CreateWorkingScheduleRequest, SchedulingData, UpdateWorkingScheduleRequest } from '@clinic/generated-api-types'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -5,6 +6,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { apiClient } from '../../shared/api/client'
 import { workflowUrl } from '../../shared/workflow-url'
+import { CollapsiblePanel } from '../../shared/ui/collapsible-panel'
 
 const weekdays = ['', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy', 'Chủ nhật']
 const localDate = (value: Date) => `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`
@@ -31,10 +33,9 @@ const empty: ScheduleForm = { doctorPublicId: '', roomPublicId: '', weekdayIso: 
 export function SchedulingPage() {
   const client = useQueryClient()
   const references = useQuery({ queryKey: ['catalog-reference'], queryFn: () => apiClient.catalog.references() })
-  const [branchId, setBranchId] = useState('')
+  const [branchId, setBranchId] = useWorkingBranch(references.data?.data.branches, references.data?.data.branches.find((branch) => branch.code === 'MAIN')?.publicId)
   const [form, setForm] = useState<ScheduleForm>(empty)
   const [error, setError] = useState<unknown>(null)
-  const [showSchedules, setShowSchedules] = useState(false)
   const selectedBranchId = branchId || references.data?.data.branches.find((branch) => branch.code === 'MAIN')?.publicId
     || references.data?.data.branches[0]?.publicId || ''
   const scheduling = useQuery({ queryKey: ['scheduling', selectedBranchId], queryFn: () => apiClient.scheduling.get(selectedBranchId), enabled: Boolean(selectedBranchId) })
@@ -73,7 +74,7 @@ export function SchedulingPage() {
       {references.data?.data.branches.map((branch) => <option value={branch.publicId} key={branch.publicId}>{branch.name}</option>)}
     </select></label></section>
     {selectedBranchId && <TimeOffAdmin branchId={selectedBranchId} />}
-    {selectedBranchId && <ScheduleDaySlots key={selectedBranchId} branchId={selectedBranchId} />}
+    {selectedBranchId && <ScheduleDaySlots key={`day-slots-${selectedBranchId}`} branchId={selectedBranchId} />}
     {scheduling.isLoading ? <div className="page-state">Đang tải ca làm việc…</div>
       : scheduling.error ? <div className="page-state error-state">{message(scheduling.error)}</div>
         : data && <div className="schedule-workspace">
@@ -102,19 +103,13 @@ export function SchedulingPage() {
             <button disabled={create.isPending || !selectedDoctorId || !selectedRoomId} type="submit">
               {create.isPending ? 'Đang gửi…' : 'Gửi đề xuất'}</button>
           </form>
-          <section className="schedule-list"><div className="schedule-list-heading">
-            <h2>Ca làm việc và đề xuất <small>({data.schedules.length})</small></h2>
-            {data.schedules.length > 0 && <button className="secondary" type="button" aria-expanded={showSchedules}
-              onClick={() => setShowSchedules((current) => !current)}>
-              {showSchedules ? 'Thu gọn danh sách ca' : `Hiện ${data.schedules.length} ca`}
-            </button>}
-          </div>
-            {showSchedules && data.schedules.map((schedule) => <ScheduleCard key={schedule.publicId}
+          <CollapsiblePanel title="Ca làm việc và đề xuất" detail={`${data.schedules.length} ca`} defaultOpen={false} scrollable>
+            {data.schedules.map((schedule) => <ScheduleCard key={schedule.publicId}
               schedule={schedule} data={data} branchId={selectedBranchId} />)}
             {!data.schedules.length && <div className="page-state panel">Chưa có ca làm việc tại chi nhánh.</div>}
-          </section>
+          </CollapsiblePanel>
         </div>}
-    {data && <WeeklySchedule key={selectedBranchId} data={data} branchId={selectedBranchId} />}
+    {data && <WeeklySchedule key={`weekly-schedule-${selectedBranchId}`} data={data} branchId={selectedBranchId} />}
   </>
 }
 
