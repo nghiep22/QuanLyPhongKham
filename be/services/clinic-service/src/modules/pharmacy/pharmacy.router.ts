@@ -32,6 +32,13 @@ const item = z.object({ medicinePublicId: guid, prescribedQuantity: quantity,
   timingInstruction: z.string().trim().max(200).nullable().optional(),
   usageInstruction: z.string().trim().min(1).max(1000), sortOrder: z.number().int().min(0).max(1000).optional(),
   allergyOverrideReason: z.string().trim().max(500).nullable().optional() }).strict();
+function ifMatch(request: Request): string {
+  const value = request.header('if-match');
+  if (!value) throw new HttpError(428, 'PRECONDITION_REQUIRED', 'Sửa hoặc xóa dòng thuốc cần If-Match.');
+  const match = /^"([A-Za-z0-9+/]{11}=)"$/.exec(value);
+  if (!match) throw new HttpError(400, 'INVALID_IF_MATCH', 'If-Match không đúng định dạng phiên bản.');
+  return match[1]!;
+}
 const stock = z.object({ locationPublicId: guid, batchPublicId: guid, quantity,
   reason: z.string().trim().max(500).nullable().optional() }).strict();
 const open = z.object({ locationPublicId: guid }).strict();
@@ -116,6 +123,19 @@ export function createPharmacyRouter(auth: PrincipalAuthenticator, service: Phar
     const prescriptionId = validate(guid, req.params.prescriptionId);
     await service.run(() => db.addItem(current, prescriptionId, input, res.locals.requestId));
     success(res, await service.run(() => db.get(current, prescriptionId, res.locals.requestId)), 201);
+  }));
+  router.patch('/prescriptions/:prescriptionId/items/:itemId', route(async (req, res) => {
+    const input = validate(item, req.body); const itemId = validate(guid, req.params.itemId);
+    const prescriptionId = validate(guid, req.params.prescriptionId); const rowVersion = ifMatch(req);
+    const current = await actor(req, auth);
+    await service.run(() => db.updateItem(current, prescriptionId, itemId, input, rowVersion, res.locals.requestId));
+    success(res, await service.run(() => db.get(current, prescriptionId, res.locals.requestId)));
+  }));
+  router.delete('/prescriptions/:prescriptionId/items/:itemId', route(async (req, res) => {
+    const prescriptionId = validate(guid, req.params.prescriptionId); const itemId = validate(guid, req.params.itemId);
+    const rowVersion = ifMatch(req); const current = await actor(req, auth);
+    await service.run(() => db.removeItem(current, prescriptionId, itemId, rowVersion, res.locals.requestId));
+    success(res, await service.run(() => db.get(current, prescriptionId, res.locals.requestId)));
   }));
   router.post('/prescriptions/:prescriptionId/issue', route(async (req, res) => {
     const current = await actor(req, auth); const id = validate(guid, req.params.prescriptionId);

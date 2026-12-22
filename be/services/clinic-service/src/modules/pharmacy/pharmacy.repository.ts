@@ -8,6 +8,15 @@ const ctx = (actor: ClinicPrincipal, requestId: string) => ({ actorUserId: actor
 const actorParam = (actor: ClinicPrincipal) => ({ name: 'actor_user_id', type: sql.BigInt, value: actor.userId });
 const uid = (name: string, value: string | null) => ({ name, type: sql.UniqueIdentifier, value });
 const out = (name: string) => ({ name, type: sql.UniqueIdentifier, value: null, direction: 'output' as const });
+const version = (value: string) => ({ name: 'expected_version', type: sql.VarBinary(8), value: Buffer.from(value, 'base64') });
+const itemParams = (input: PrescriptionItemInput) => [uid('medicine_public_id', input.medicinePublicId),
+  { name: 'prescribed_quantity', type: sql.Decimal(18, 3), value: input.prescribedQuantity },
+  { name: 'dose', type: sql.NVarChar(100), value: input.dose },
+  { name: 'frequency', type: sql.NVarChar(100), value: input.frequency },
+  { name: 'duration_days', type: sql.SmallInt, value: input.durationDays ?? null },
+  { name: 'timing_instruction', type: sql.NVarChar(200), value: input.timingInstruction ?? null },
+  { name: 'usage_instruction', type: sql.NVarChar(1000), value: input.usageInstruction },
+  { name: 'allergy_override_reason', type: sql.NVarChar(500), value: input.allergyOverrideReason ?? null }];
 const date = (value: unknown) => value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
 const utc = (value: unknown) => value == null ? null : value instanceof Date ? value.toISOString() : String(value);
 const str = (value: unknown) => value == null ? null : String(value);
@@ -83,7 +92,8 @@ export class SqlPharmacyRepository implements PharmacyRepository {
         prescribedQuantity: id(x.prescribedQuantity), dispensedQuantity: id(x.dispensedQuantity),
         dose: id(x.dose), frequency: id(x.frequency), durationDays: x.durationDays == null ? null : Number(x.durationDays),
         timingInstruction: str(x.timingInstruction), usageInstruction: id(x.usageInstruction),
-        allergenNames: allergenNames(x.allergensJson), allergyOverrideReason: str(x.allergyOverrideReason) })),
+        allergenNames: allergenNames(x.allergensJson), allergyOverrideReason: str(x.allergyOverrideReason),
+        rowVersion: Buffer.from(x.rowVersion as Buffer).toString('base64') })),
       dispensations: (sets[2] ?? []).map((x) => ({ publicId: id(x.publicId), code: id(x.code), status: id(x.status),
         locationPublicId: id(x.locationPublicId), openedAtUtc: utc(x.openedAtUtc)!, completedAtUtc: utc(x.completedAtUtc),
         handedOverAtUtc: utc(x.handedOverAtUtc) })),
@@ -142,16 +152,18 @@ export class SqlPharmacyRepository implements PharmacyRepository {
   }
   async addItem(actor: ClinicPrincipal, prescriptionId: string, input: PrescriptionItemInput, requestId: string) {
     return this.create(actor, 'dbo.sp_clinic_add_prescription_item', [uid('prescription_public_id', prescriptionId),
-      uid('medicine_public_id', input.medicinePublicId),
-      { name: 'prescribed_quantity', type: sql.Decimal(18, 3), value: input.prescribedQuantity },
-      { name: 'dose', type: sql.NVarChar(100), value: input.dose },
-      { name: 'frequency', type: sql.NVarChar(100), value: input.frequency },
-      { name: 'duration_days', type: sql.SmallInt, value: input.durationDays ?? null },
-      { name: 'timing_instruction', type: sql.NVarChar(200), value: input.timingInstruction ?? null },
-      { name: 'usage_instruction', type: sql.NVarChar(1000), value: input.usageInstruction },
-      { name: 'sort_order', type: sql.SmallInt, value: input.sortOrder ?? 0 },
-      { name: 'allergy_override_reason', type: sql.NVarChar(500), value: input.allergyOverrideReason ?? null }],
+      ...itemParams(input), { name: 'sort_order', type: sql.SmallInt, value: input.sortOrder ?? 0 }],
     'item_public_id', requestId);
+  }
+  updateItem(actor: ClinicPrincipal, prescriptionId: string, itemId: string, input: PrescriptionItemInput,
+    rowVersion: string, requestId: string) {
+    return this.command(actor, 'dbo.sp_clinic_update_prescription_item', [uid('prescription_public_id', prescriptionId),
+      uid('item_public_id', itemId), version(rowVersion), ...itemParams(input),
+      { name: 'sort_order', type: sql.SmallInt, value: input.sortOrder ?? null }], requestId);
+  }
+  removeItem(actor: ClinicPrincipal, prescriptionId: string, itemId: string, rowVersion: string, requestId: string) {
+    return this.command(actor, 'dbo.sp_clinic_remove_prescription_item', [uid('prescription_public_id', prescriptionId),
+      uid('item_public_id', itemId), version(rowVersion)], requestId);
   }
   private async command(actor: ClinicPrincipal, procedure: string, parameters: Parameters<typeof executeCommand>[1], requestId: string) {
     await executeCommand(procedure, [actorParam(actor), ...parameters], ctx(actor, requestId));

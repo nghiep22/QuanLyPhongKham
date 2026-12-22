@@ -2661,6 +2661,10 @@ export type PrescriptionDetail = PharmacyPrescriptionSummary & {
     clinicalNotes: string | null;
     generalInstructions: string | null;
     items: Array<{
+        /**
+         * Send as If-Match when changing or removing the item.
+         */
+        rowVersion: string;
         publicId: string;
         medicinePublicId: string;
         medicineName: string;
@@ -9069,6 +9073,106 @@ export type AddPrescriptionMedicineResponses = {
 };
 
 export type AddPrescriptionMedicineResponse = AddPrescriptionMedicineResponses[keyof AddPrescriptionMedicineResponses];
+
+export type RemovePrescriptionMedicineData = {
+    body?: never;
+    headers: {
+        /**
+         * Strong ETag containing the Base64 rowVersion of the prescription item.
+         */
+        'If-Match': string;
+    };
+    path: {
+        prescriptionId: string;
+        itemId: string;
+    };
+    query?: never;
+    url: '/api/v1/prescriptions/{prescriptionId}/items/{itemId}';
+};
+
+export type RemovePrescriptionMedicineErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The requested resource does not exist in the caller's scope.
+     */
+    404: ApiErrorResponse;
+    /**
+     * The operation conflicts with uniqueness, concurrency, or account safety rules.
+     */
+    409: ApiErrorResponse;
+    /**
+     * The If-Match precondition is required for this update.
+     */
+    428: ApiErrorResponse;
+};
+
+export type RemovePrescriptionMedicineError = RemovePrescriptionMedicineErrors[keyof RemovePrescriptionMedicineErrors];
+
+export type RemovePrescriptionMedicineResponses = {
+    /**
+     * Updated prescription.
+     */
+    200: PrescriptionDetailResponse;
+};
+
+export type RemovePrescriptionMedicineResponse = RemovePrescriptionMedicineResponses[keyof RemovePrescriptionMedicineResponses];
+
+export type UpdatePrescriptionMedicineData = {
+    body: AddPrescriptionItemRequest;
+    headers: {
+        /**
+         * Strong ETag containing the Base64 rowVersion of the prescription item.
+         */
+        'If-Match': string;
+    };
+    path: {
+        prescriptionId: string;
+        itemId: string;
+    };
+    query?: never;
+    url: '/api/v1/prescriptions/{prescriptionId}/items/{itemId}';
+};
+
+export type UpdatePrescriptionMedicineErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The requested resource does not exist in the caller's scope.
+     */
+    404: ApiErrorResponse;
+    /**
+     * The operation conflicts with uniqueness, concurrency, or account safety rules.
+     */
+    409: ApiErrorResponse;
+    /**
+     * The If-Match precondition is required for this update.
+     */
+    428: ApiErrorResponse;
+};
+
+export type UpdatePrescriptionMedicineError = UpdatePrescriptionMedicineErrors[keyof UpdatePrescriptionMedicineErrors];
+
+export type UpdatePrescriptionMedicineResponses = {
+    /**
+     * Updated prescription.
+     */
+    200: PrescriptionDetailResponse;
+};
+
+export type UpdatePrescriptionMedicineResponse = UpdatePrescriptionMedicineResponses[keyof UpdatePrescriptionMedicineResponses];
 
 export type IssuePharmacyPrescriptionData = {
     body?: never;

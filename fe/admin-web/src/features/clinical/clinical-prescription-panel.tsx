@@ -17,7 +17,8 @@ const statusLabels = {
   DRAFT: 'Chưa phát hành', ISSUED: 'Đã phát hành', PARTIALLY_DISPENSED: 'Đã soạn một phần',
   DISPENSED: 'Đã soạn đủ thuốc', CANCELLED: 'Đã hủy', EXPIRED: 'Đã hết hạn',
 }
-const emptyItem = { medicineId: '', quantity: '', dose: '', frequency: '', days: '', instruction: '', allergyReason: '' }
+const emptyItem = { medicineId: '', quantity: '', dose: '', frequency: '', days: '', timing: '', instruction: '', allergyReason: '' }
+type RxItem = PrescriptionDetailResponse['data']['items'][number]
 
 export function ClinicalPrescriptionPanel({ encounterId, branchId, editable, busy, run, onProgressChange }: Props) {
   const { user } = useAuth()
@@ -38,6 +39,8 @@ export function ClinicalPrescriptionPanel({ encounterId, branchId, editable, bus
   const [validDays, setValidDays] = useState('7')
   const [search, setSearch] = useState('')
   const [draft, setDraft] = useState(emptyItem)
+  const [editing, setEditing] = useState<{ id: string; rowVersion: string; original: typeof emptyItem } | null>(null)
+  const [removing, setRemoving] = useState<{ id: string; rowVersion: string } | null>(null)
   const [cancelReason, setCancelReason] = useState('')
   const [cancelling, setCancelling] = useState(false)
   const [reviewing, setReviewing] = useState(false)
@@ -45,7 +48,11 @@ export function ClinicalPrescriptionPanel({ encounterId, branchId, editable, bus
   const [uncertain, setUncertain] = useState(false)
   const [reloading, setReloading] = useState(false)
   const actionInFlight = useRef(false)
-  const dirty = Object.values(draft).some(Boolean) || Boolean(cancelReason)
+  const itemDirty = editing ? Object.entries(editing.original).some(([field, value]) => draft[field as keyof typeof emptyItem] !== value)
+    : Object.values(draft).some(Boolean)
+  const dirty = itemDirty || Boolean(cancelReason)
+  const editingItem = rx?.items.find((item) => item.publicId === editing?.id)
+  const editStale = Boolean(editing && rx && editingItem?.rowVersion !== editing.rowVersion)
   const draftCount = entries.filter((entry) => entry.status === 'DRAFT').length
   const checking = workspace.isPending || workspace.isFetching
     || Boolean(selectedId && (prescription.isPending || prescription.isFetching)) || reloading
@@ -60,6 +67,15 @@ export function ClinicalPrescriptionPanel({ encounterId, branchId, editable, bus
     (name) => name.trim().toLowerCase() === allergy.allergenName.trim().toLowerCase())) ?? []
   const canOverride = Boolean(user?.permissions.includes('PRESCRIPTIONS_ALLERGY_OVERRIDE'))
   const setField = (field: keyof typeof emptyItem, value: string) => setDraft((current) => ({ ...current, [field]: value }))
+
+  const resetItem = () => { setEditing(null); setDraft(emptyItem); setSearch('') }
+  const startEdit = (item: RxItem) => {
+    const original = { medicineId: item.medicinePublicId, quantity: String(Number(item.prescribedQuantity)), dose: item.dose,
+      frequency: item.frequency, days: item.durationDays ? String(item.durationDays) : '', timing: item.timingInstruction ?? '',
+      instruction: item.usageInstruction, allergyReason: item.allergyOverrideReason ?? '' }
+    setEditing({ id: item.publicId, rowVersion: item.rowVersion, original }); setDraft(original)
+    setSearch(''); setRemoving(null); setReviewing(false); setCancelling(false); setError('')
+  }
 
   const reload = async () => {
     if (busy || reloading) return
@@ -102,15 +118,18 @@ export function ClinicalPrescriptionPanel({ encounterId, branchId, editable, bus
       })
     } finally { actionInFlight.current = false }
   }
-  const addItem = async (event: FormEvent) => {
+  const saveItem = async (event: FormEvent) => {
     event.preventDefault()
-    if (!rx || rx.status !== 'DRAFT' || !editable || !medicine?.isActive) return
+    if (!rx || rx.status !== 'DRAFT' || !editable || !medicine?.isActive || editStale) return
     if (conflicts.length && (!canOverride || draft.allergyReason.trim().length < 10)) return
-    if (await mutate('Thêm thuốc vào đơn', () => apiClient.pharmacy.addItem(rx.publicId, {
+    const body = {
       medicinePublicId: medicine.publicId, prescribedQuantity: Number(draft.quantity), dose: draft.dose.trim(),
       frequency: draft.frequency.trim(), durationDays: draft.days ? Number(draft.days) : null,
+      timingInstruction: draft.timing.trim() || null,
       usageInstruction: draft.instruction.trim(), allergyOverrideReason: canOverride ? draft.allergyReason.trim() || null : null,
-    }))) { setDraft(emptyItem); setSearch('') }
+    }
+    if (editing ? await mutate('Sửa thuốc trong đơn', () => apiClient.pharmacy.updateItem(rx.publicId, editing.id, editing.rowVersion, body))
+      : await mutate('Thêm thuốc vào đơn', () => apiClient.pharmacy.addItem(rx.publicId, body))) resetItem()
   }
 
   return <section id="clinical-prescriptions" className="panel clinical-prescriptions" aria-label="Đơn thuốc của lượt khám" tabIndex={-1}>
@@ -121,7 +140,7 @@ export function ClinicalPrescriptionPanel({ encounterId, branchId, editable, bus
       {error || 'Chưa tải được đơn thuốc. Tải lại để đối chiếu trước khi tiếp tục.'}</p>}
     {uncertain && <p className="appointment-warning" role="alert">Chưa rõ kết quả thao tác trước. Tải lại đơn và đối chiếu các dòng thuốc trước khi thử lại.</p>}
     {entries.length > 1 && <label>Đơn của lượt khám<select value={selectedId} disabled={Boolean(busy) || dirty || reloading}
-      onChange={(event) => { setChosenId(event.target.value); setError(''); setCancelling(false); setReviewing(false) }}>
+      onChange={(event) => { resetItem(); setRemoving(null); setChosenId(event.target.value); setError(''); setCancelling(false); setReviewing(false) }}>
       {entries.map((entry) => <option key={entry.publicId} value={entry.publicId}>{entry.code} · {statusLabels[entry.status]}</option>)}
     </select></label>}
     {!checking && !unavailable && !entries.length && <p>Chưa kê thuốc cho lượt khám này.</p>}
@@ -140,13 +159,29 @@ export function ClinicalPrescriptionPanel({ encounterId, branchId, editable, bus
       <div className="prescription-items">{rx.items.map((item, index) => <article className="clinical-record" key={item.publicId}>
         <strong>{index + 1}. {item.medicineName} · {item.strength}</strong>
         <p>{item.dose} · {item.frequency}{item.durationDays ? ` · ${item.durationDays} ngày` : ''}</p>
-        <p>{item.usageInstruction}</p><small>Số lượng: {Number(item.prescribedQuantity).toLocaleString('vi-VN')} {medicines.find(
+        {item.timingInstruction && <p>{item.timingInstruction}</p>}<p>{item.usageInstruction}</p><small>Số lượng: {Number(item.prescribedQuantity).toLocaleString('vi-VN')} {medicines.find(
           (entry) => entry.publicId === item.medicinePublicId)?.baseUnit ?? ''}</small>
         {item.allergyOverrideReason && <p className="appointment-warning">Lý do xác nhận dị ứng: {item.allergyOverrideReason}</p>}
+        {editable && rx.status === 'DRAFT' && !reviewing && (removing?.id === item.publicId
+          ? <div className="action-row" role="group" aria-label={`Xác nhận xóa ${item.medicineName}`}><span>Xóa {item.medicineName} khỏi đơn?</span>
+            <button type="button" disabled={disabled || itemDirty} onClick={() => void mutate('Xóa thuốc khỏi đơn',
+              () => apiClient.pharmacy.removeItem(rx.publicId, removing.id, removing.rowVersion)).then((success) => { if (success) setRemoving(null) })}>Xác nhận xóa</button>
+            <button type="button" className="secondary" disabled={Boolean(busy)} onClick={() => setRemoving(null)}>Giữ lại</button></div>
+          : editing?.id === item.publicId ? <p className="workflow-hint" role="status">Đang sửa dòng này ở biểu mẫu bên dưới.</p>
+            : <div className="action-row">
+              <button type="button" className="secondary" disabled={disabled || itemDirty} aria-label={`Sửa ${item.medicineName}`} onClick={() => startEdit(item)}>Sửa</button>
+              <button type="button" className="secondary" disabled={disabled || itemDirty} aria-label={`Xóa ${item.medicineName}`}
+                onClick={() => { resetItem(); setRemoving({ id: item.publicId, rowVersion: item.rowVersion }) }}>Xóa</button></div>)}
       </article>)}</div>
       {!rx.items.length && <p>{rx.status === 'DRAFT' ? 'Thêm thuốc vào đơn, sau đó kiểm tra và phát hành.' : 'Đơn này không có thuốc.'}</p>}
-      {editable && rx.status === 'DRAFT' && !reviewing && <form className="prescription-item-form" onSubmit={(event) => void addItem(event)}>
-        <fieldset disabled={disabled}><legend>Thêm thuốc</legend>
+      {(rx.status !== 'DRAFT' || !editable) && itemDirty && <div className="action-row" role="alert"><span>Đơn không còn cho sửa. Nội dung thuốc đang nhập chưa được lưu.</span>
+        <button type="button" className="secondary" onClick={resetItem}>Bỏ nội dung đang nhập</button></div>}
+      {editable && rx.status === 'DRAFT' && !reviewing && editStale && <div role="alert">
+        <p className="appointment-warning">{editingItem ? 'Dòng thuốc này đã thay đổi ở nơi khác. Nội dung bạn đang nhập chưa được lưu.' : 'Dòng thuốc này đã bị xóa khỏi đơn ở nơi khác.'}</p>
+        <button type="button" className="secondary" onClick={() => editingItem ? startEdit(editingItem) : resetItem()}>
+          {editingItem ? 'Nạp nội dung mới nhất' : 'Bỏ nội dung đang nhập'}</button></div>}
+      {editable && rx.status === 'DRAFT' && !reviewing && <form className="prescription-item-form" onSubmit={(event) => void saveItem(event)}>
+        <fieldset disabled={disabled}><legend>{editing ? `Sửa thuốc: ${editingItem?.medicineName ?? ''}` : 'Thêm thuốc'}</legend>
           <label>Tìm thuốc<input type="search" value={search} placeholder="Tên thuốc, hoạt chất hoặc mã · có thể gõ không dấu"
             onChange={(event) => setSearch(event.target.value)} /></label>
           <label>Thuốc<select required value={draft.medicineId} onChange={(event) => setDraft((current) => ({ ...current,
@@ -156,6 +191,7 @@ export function ClinicalPrescriptionPanel({ encounterId, branchId, editable, bus
               {medicine.genericName} · {medicine.strength}</option>}
             {matches.map((item) => <option key={item.publicId} value={item.publicId}>{item.genericName} · {item.strength} · {item.dosageForm}</option>)}
           </select></label>
+          {editing && draft.medicineId && !medicine?.isActive && <p className="form-error" role="alert">Thuốc này đã ngừng sử dụng. Chọn thuốc khác hoặc xóa dòng.</p>}
           {medicine && <p className="workflow-hint">{medicine.activeIngredient} · {medicine.route} · Đơn vị: {medicine.baseUnit}</p>}
           {!!conflicts.length && <p className="form-error" role="alert">Thuốc đã chọn có dị nguyên được ghi nhận: {conflicts.map((item) => item.allergenName).join(', ')}.
             {!canOverride && ' Bạn không có quyền xác nhận kê thuốc xung đột dị ứng.'}</p>}
@@ -166,20 +202,21 @@ export function ClinicalPrescriptionPanel({ encounterId, branchId, editable, bus
             <label>Số lượng ({medicine?.baseUnit ?? 'đơn vị'})<input required type="number" min="0.001" step="0.001" value={draft.quantity}
               onChange={(event) => setField('quantity', event.target.value)} /></label>
           </div>
+          <label>Thời điểm dùng (nếu có)<input maxLength={200} value={draft.timing} placeholder="Ví dụ: sau ăn sáng" onChange={(event) => setField('timing', event.target.value)} /></label>
           <label>Hướng dẫn sử dụng<input required maxLength={1000} value={draft.instruction} onChange={(event) => setField('instruction', event.target.value)} /></label>
           {canOverride && <label>Lý do xác nhận dị ứng (khi có cảnh báo)<input required={Boolean(conflicts.length)} minLength={10}
             maxLength={500} value={draft.allergyReason} onChange={(event) => setField('allergyReason', event.target.value)} /></label>}
-          <div className="action-row"><button type="submit" disabled={disabled || !medicine?.isActive || Boolean(conflicts.length && !canOverride)}>Thêm vào đơn</button>
-            {Object.values(draft).some(Boolean) && <button type="button" className="secondary" onClick={() => { setDraft(emptyItem); setSearch('') }}>Xóa nội dung đang nhập</button>}</div>
+          <div className="action-row"><button type="submit" disabled={disabled || !medicine?.isActive || Boolean(conflicts.length && !canOverride) || Boolean(editing && (editStale || !itemDirty))}>{editing ? 'Lưu thay đổi' : 'Thêm vào đơn'}</button>
+            {(editing || itemDirty) && <button type="button" className="secondary" onClick={resetItem}>{editing ? 'Hủy sửa' : 'Xóa nội dung đang nhập'}</button>}</div>
         </fieldset>
       </form>}
       <div className="action-row prescription-actions">
         {editable && rx.status === 'DRAFT' && <button type="button" disabled={disabled || dirty || !rx.items.length}
-          onClick={() => { setReviewing(true); setCancelling(false) }}>Kiểm tra & phát hành đơn</button>}
+          onClick={() => { resetItem(); setRemoving(null); setReviewing(true); setCancelling(false) }}>Kiểm tra & phát hành đơn</button>}
         {['ISSUED', 'PARTIALLY_DISPENSED', 'DISPENSED'].includes(rx.status) && <button type="button" className="secondary" disabled={disabled || dirty}
           onClick={() => openPrintDocument(prescriptionPrintDocument(rx, user?.displayName ?? null))}>In đơn thuốc</button>}
-        {editable && ['DRAFT', 'ISSUED'].includes(rx.status) && <button type="button" className="secondary" disabled={disabled || Object.values(draft).some(Boolean)}
-          onClick={() => { setCancelling(!cancelling); setCancelReason(''); setReviewing(false) }}>Hủy đơn thuốc</button>}
+        {editable && ['DRAFT', 'ISSUED'].includes(rx.status) && <button type="button" className="secondary" disabled={disabled || itemDirty}
+          onClick={() => { resetItem(); setRemoving(null); setCancelling(!cancelling); setCancelReason(''); setReviewing(false) }}>Hủy đơn thuốc</button>}
       </div>
       {reviewing && editable && rx.status === 'DRAFT' && <div className="clinical-review-list prescription-review" role="region" aria-label="Kiểm tra đơn trước khi phát hành">
         <h3>Kiểm tra trước khi phát hành</h3>

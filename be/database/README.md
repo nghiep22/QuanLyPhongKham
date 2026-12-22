@@ -1,5 +1,21 @@
 # Database
 
+## Sửa và xóa dòng thuốc trong đơn nháp
+
+Áp dụng sau `20261222_patient_record_prescriptions.sql` và trước khi chạy bản API mới; thiếu migration này, API mới không mở được đơn có thuốc. Baseline đã chứa thay đổi.
+
+```powershell
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -I -f 65001 -i .\be\database\migrations\20261222_prescription_item_edit.sql
+npx tsx be/database/tests/prescription-item-edit.test.mts
+```
+
+- Chỉ bác sĩ kê đơn được sửa/xóa, và chỉ khi đơn còn `DRAFT`. Sau phát hành, nội dung vẫn bị khóa.
+- Mỗi lần sửa/xóa phải gửi phiên bản dòng đang xem; dòng đã đổi ở nơi khác thì bị từ chối thay vì ghi đè.
+- Mỗi lần sửa đều kiểm tra lại dị ứng, kể cả khi không đổi thuốc. Hết xung đột thì lý do xác nhận dị ứng cũ được xóa khỏi dòng.
+- Nhật ký giữ nội dung trước/sau khi sửa và nội dung dòng đã xóa.
+
+`PREVIEW_MIGRATION=1` nạp thử migration trong transaction rồi rollback. Trước khi chạy file rollback, triển khai lại API và Admin Web bản cũ.
+
 ## Đơn thuốc trong hồ sơ bệnh nhân
 
 Áp dụng sau `20261222_work_list_limits.sql` và trước khi chạy bản API mới; thiếu migration này, API mới hiển thị hồ sơ như không có đơn thuốc. Baseline đã chứa thay đổi.

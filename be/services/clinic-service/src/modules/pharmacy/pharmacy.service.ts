@@ -36,6 +36,10 @@ export class PharmacyService {
         54130: [409, 'PHARMACY_ALREADY_HANDED_OVER', 'Thuốc đã giao cho bệnh nhân. Dùng chức năng nhận trả thuốc.'],
       };
       if (code !== undefined && returns[code]) throw new HttpError(...returns[code]);
+      if (code === 54140)
+        throw new HttpError(404, 'PRESCRIPTION_ITEM_NOT_FOUND', 'Dòng thuốc không còn trong đơn. Tải lại đơn để xem nội dung mới nhất.');
+      if (code === 54141)
+        throw new HttpError(409, 'PRESCRIPTION_ITEM_CHANGED', 'Dòng thuốc vừa được thay đổi ở nơi khác. Tải lại đơn và đối chiếu trước khi sửa tiếp.');
       if (code === 53328)
         throw new HttpError(422, 'PHARMACY_QUANTITY_EXCEEDED', 'Số lượng cấp vượt số lượng còn lại của dòng kê. Nhập lại số lượng.');
       if (code === 51001 || code === 51002 || [53301, 53303, 53306, 53312].includes(code ?? 0))

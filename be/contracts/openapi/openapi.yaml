@@ -3399,6 +3399,50 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/prescriptions/{prescriptionId}/items/{itemId}:
+    parameters:
+      - { $ref: '#/components/parameters/PrescriptionId' }
+      - { name: itemId, in: path, required: true, schema: { type: string, format: uuid } }
+      - name: If-Match
+        in: header
+        required: true
+        description: Strong ETag containing the Base64 rowVersion of the prescription item.
+        schema: { type: string }
+    patch:
+      operationId: updatePrescriptionMedicine
+      summary: Replace the content of a DRAFT prescription item; allergies are checked again
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AddPrescriptionItemRequest' }
+      responses:
+        '200':
+          description: Updated prescription.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrescriptionDetailResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
+    delete:
+      operationId: removePrescriptionMedicine
+      summary: Remove an item from a DRAFT prescription
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Updated prescription.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrescriptionDetailResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
   /api/v1/prescriptions/{prescriptionId}/issue:
     post:
       operationId: issuePharmacyPrescription
@@ -8808,8 +8852,9 @@ components:
               type: array
               items:
                 type: object
-                required: [publicId, medicinePublicId, medicineName, strength, dosageForm, route, prescribedQuantity, dispensedQuantity, dose, frequency, durationDays, timingInstruction, usageInstruction, allergenNames, allergyOverrideReason]
+                required: [publicId, medicinePublicId, medicineName, strength, dosageForm, route, prescribedQuantity, dispensedQuantity, dose, frequency, durationDays, timingInstruction, usageInstruction, allergenNames, allergyOverrideReason, rowVersion]
                 properties:
+                  rowVersion: { type: string, description: Send as If-Match when changing or removing the item. }
                   publicId: { type: string, format: uuid }
                   medicinePublicId: { type: string, format: uuid }
                   medicineName: { type: string }

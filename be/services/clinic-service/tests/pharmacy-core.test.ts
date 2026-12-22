@@ -40,6 +40,8 @@ function fixture() {
     get: vi.fn().mockImplementation(async () => rx),
     createPrescription: vi.fn().mockResolvedValue(prescriptionId),
     addItem: vi.fn().mockImplementation(async () => { rx.itemCount += 1; return itemId; }),
+    updateItem: vi.fn().mockResolvedValue(undefined),
+    removeItem: vi.fn().mockResolvedValue(undefined),
     issue: vi.fn().mockImplementation(async () => { rx.status = 'ISSUED'; }),
     openDispensation: vi.fn().mockResolvedValue(randomUUID()),
     receive: vi.fn().mockResolvedValue(randomUUID()),
@@ -129,6 +131,29 @@ describe('pharmacy API', () => {
     expect(invalid.status).toBe(400);
     expect(item.body.data.itemCount).toBe(1);
     expect(issued.body.data.status).toBe('ISSUED');
+  });
+  it('edits and removes a draft item only with the version the doctor saw', async () => {
+    const { app, repository } = fixture(); const rowVersion = 'AAAAAAAAB9E=';
+    const url = `/api/v1/prescriptions/${prescriptionId}/items/${itemId}`;
+    const body = { medicinePublicId: randomUUID(), prescribedQuantity: 3, dose: '1 viên', frequency: 'Ngày một lần', usageInstruction: 'Sau ăn' };
+    expect((await request(app).patch(url).set(authorization).send(body)).status).toBe(428);
+    expect((await request(app).delete(url).set(authorization)).status).toBe(428);
+    expect((await request(app).delete(url).set(authorization).set('if-match', 'W/"1"')).status).toBe(400);
+    expect((await request(app).patch(url).set(authorization).set('if-match', `"${rowVersion}"`)
+      .send({ ...body, prescribedQuantity: 0 })).status).toBe(400);
+    expect(repository.updateItem).not.toHaveBeenCalled(); expect(repository.removeItem).not.toHaveBeenCalled();
+
+    const updated = await request(app).patch(url).set(authorization).set('if-match', `"${rowVersion}"`).send(body);
+    const removed = await request(app).delete(url).set(authorization).set('if-match', `"${rowVersion}"`);
+    expect([updated.status, removed.status]).toEqual([200, 200]);
+    expect(repository.updateItem).toHaveBeenCalledWith(principal, prescriptionId, itemId, body, rowVersion, expect.any(String));
+    expect(repository.removeItem).toHaveBeenCalledWith(principal, prescriptionId, itemId, rowVersion, expect.any(String));
+  });
+  it.each([[54140, 404, 'PRESCRIPTION_ITEM_NOT_FOUND'], [54141, 409, 'PRESCRIPTION_ITEM_CHANGED'],
+    [53304, 409, 'PHARMACY_CONFLICT'], [53910, 409, 'PHARMACY_ALLERGY_CONFLICT'], [53303, 403, 'PHARMACY_FORBIDDEN'],
+  ])('maps item edit rejection %i', async (number, status, code) => {
+    await expect(new PharmacyService({} as PharmacyRepository).run(async () => { throw { number }; }))
+      .rejects.toMatchObject({ status, code });
   });
   it('requires and forwards an idempotency key for stock-affecting commands', async () => {
     const { app, repository } = fixture(); const key = randomUUID();

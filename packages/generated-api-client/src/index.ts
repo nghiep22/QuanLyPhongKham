@@ -462,6 +462,15 @@ export function createApiClient(options: ApiClientOptions) {
         request<import('@clinic/generated-api-types').PrescriptionDetailResponse>(
           `/api/v1/prescriptions/${encodeURIComponent(prescriptionId)}/items`,
           { method: 'POST', body: JSON.stringify(body) }),
+      updateItem: (prescriptionId: string, itemId: string, rowVersion: string,
+        body: import('@clinic/generated-api-types').AddPrescriptionItemRequest) =>
+        request<import('@clinic/generated-api-types').PrescriptionDetailResponse>(
+          `/api/v1/prescriptions/${encodeURIComponent(prescriptionId)}/items/${encodeURIComponent(itemId)}`,
+          { method: 'PATCH', headers: { 'if-match': `"${rowVersion}"` }, body: JSON.stringify(body) }),
+      removeItem: (prescriptionId: string, itemId: string, rowVersion: string) =>
+        request<import('@clinic/generated-api-types').PrescriptionDetailResponse>(
+          `/api/v1/prescriptions/${encodeURIComponent(prescriptionId)}/items/${encodeURIComponent(itemId)}`,
+          { method: 'DELETE', headers: { 'if-match': `"${rowVersion}"` } }),
       issue: (prescriptionId: string) => request<import('@clinic/generated-api-types').PrescriptionDetailResponse>(
         `/api/v1/prescriptions/${encodeURIComponent(prescriptionId)}/issue`, { method: 'POST' }),
       cancelPrescription: (prescriptionId: string, reason: string) =>

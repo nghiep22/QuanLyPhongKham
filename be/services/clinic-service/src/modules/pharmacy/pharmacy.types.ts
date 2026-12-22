@@ -26,7 +26,7 @@ export type PrescriptionDetail = PrescriptionSummary & {
   items: Array<{ publicId: string; medicinePublicId: string; medicineName: string; strength: string;
     dosageForm: string; route: string; prescribedQuantity: string; dispensedQuantity: string;
     dose: string; frequency: string; durationDays: number | null; timingInstruction: string | null;
-    usageInstruction: string; allergenNames: string[]; allergyOverrideReason: string | null }>;
+    usageInstruction: string; allergenNames: string[]; allergyOverrideReason: string | null; rowVersion: string }>;
   dispensations: Array<{ publicId: string; code: string; status: string; locationPublicId: string;
     openedAtUtc: string; completedAtUtc: string | null; handedOverAtUtc: string | null }>;
   dispensedItems: Array<{ publicId: string; dispensationPublicId: string; prescriptionItemPublicId: string;
@@ -61,6 +61,9 @@ export interface PharmacyRepository {
     type: 'WAREHOUSE' | 'PHARMACY' | 'CABINET' | 'QUARANTINE'; isDispensing: boolean }, requestId: string): Promise<string>;
   createPrescription(actor: ClinicPrincipal, encounterId: string, input: PrescriptionInput, requestId: string): Promise<string>;
   addItem(actor: ClinicPrincipal, prescriptionId: string, input: PrescriptionItemInput, requestId: string): Promise<string>;
+  updateItem(actor: ClinicPrincipal, prescriptionId: string, itemId: string, input: PrescriptionItemInput,
+    rowVersion: string, requestId: string): Promise<void>;
+  removeItem(actor: ClinicPrincipal, prescriptionId: string, itemId: string, rowVersion: string, requestId: string): Promise<void>;
   issue(actor: ClinicPrincipal, prescriptionId: string, requestId: string): Promise<void>;
   cancelPrescription(actor: ClinicPrincipal, prescriptionId: string, reason: string, requestId: string): Promise<void>;
   receive(actor: ClinicPrincipal, locationId: string, batchId: string, quantity: number,

@@ -862,6 +862,8 @@ button:not(.secondary):not(.logout):not(.danger-link):not(.danger-button):not(.s
 .prescription-items { display: grid; gap: 8px; }
 .prescription-items .clinical-record { padding: 12px; font-size: 13px; overflow-wrap: anywhere; }
 .prescription-items p { margin: 5px 0; }
+.prescription-items .action-row { margin-top: 10px; align-items: center; }
+.prescription-items .action-row button { flex: 0 1 auto; min-width: 72px; }
 .prescription-item-form { margin-top: 18px; }
 .prescription-item-form fieldset { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 16px; border: 1px solid #dce7ec; border-radius: 12px; }
 .prescription-item-form legend { padding: 0 6px; font-weight: 750; }
