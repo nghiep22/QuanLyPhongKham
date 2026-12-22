@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Icon } from '../ui-icon'
+import { deliveryNote, medicineDirections, prescriptionStatusLabels } from '@clinic/patient-appointments'
 import { api, dateTime, dayMonth, errorMessage } from '../api'
 
 function recordErrorMessage(error: unknown) {
@@ -35,8 +36,16 @@ function RecordDetail({ record }: { record: PatientClinicalRecord }) {
       {item.result.result != null && <ResultValues value={item.result.result} />}
       {!item.result.summary && !item.result.conclusion && item.result.result == null && <p>Kết quả đã hoàn tất.</p>}
       <small>Công bố {dateTime(item.result.releasedAtUtc)}</small></> : <p className="muted">Không có kết quả riêng.</p>}</div>) : <p className="muted">Không có dịch vụ.</p>}</section>
+    <section className="panel"><h3>Đơn thuốc</h3>{record.prescriptions.length ? record.prescriptions.map((rx) => <div key={rx.publicId}>
+      <p><strong>{rx.code}</strong> <span className="pill">{prescriptionStatusLabels[rx.status]}</span></p>
+      {rx.status === 'CANCELLED' && <p className="error" role="note">Đơn này đã bị hủy. Không dùng thuốc theo đơn này.</p>}
+      <p className="muted">Kê ngày {dateTime(rx.issuedAtUtc)}{rx.validUntil && ` · Hiệu lực đến ${rx.validUntil.split('-').reverse().join('/')}`}</p>
+      {rx.items.map((item) => <div className="result-row" key={item.publicId}><strong>{item.medicineName} · {item.strength}</strong>
+        <p>{item.dosageForm} · {item.route}</p>{medicineDirections(item).map((line) => <p key={line}>{line}</p>)}
+        <small>{deliveryNote(item)}</small></div>)}
+      {rx.generalInstructions && <Fact label="Dặn dò của đơn" value={rx.generalInstructions} />}</div>) : <p className="muted">Lượt khám này không có đơn thuốc đã phát hành.</p>}</section>
     {!!record.amendments.length && <section className="panel"><h3>Phụ lục sau ký</h3>{record.amendments.map((item) => <div className="result-row" key={item.publicId}><strong>#{item.number} · {item.reason}</strong><p>{item.content}</p><small>{dateTime(item.amendedAtUtc)}</small></div>)}</section>}
-    <section className="panel integrity"><h3>Dấu vết toàn vẹn hồ sơ</h3><p>Hồ sơ được khóa lúc {dateTime(record.signature.signedAtUtc)} theo {record.signature.schemaVersion}.</p><p className={record.signature.isVerified ? 'success' : 'error'}>{record.signature.isVerified ? 'Nội dung hiện tại khớp dấu SHA-256 đã lưu.' : 'Cảnh báo: nội dung hiện tại không khớp dấu đã lưu.'}</p><code>{record.signature.sha256}</code></section>
+    <section className="panel integrity"><h3>Dấu vết toàn vẹn hồ sơ</h3><p>Hồ sơ được khóa lúc {dateTime(record.signature.signedAtUtc)} theo {record.signature.schemaVersion}. Dấu này không gồm tình trạng giao thuốc.</p><p className={record.signature.isVerified ? 'success' : 'error'}>{record.signature.isVerified ? 'Nội dung hiện tại khớp dấu SHA-256 đã lưu.' : 'Cảnh báo: nội dung hiện tại không khớp dấu đã lưu.'}</p><code>{record.signature.sha256}</code></section>
   </article>
 }
 export function RecordsPage() {

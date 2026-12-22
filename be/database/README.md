@@ -1,5 +1,20 @@
 # Database
 
+## Đơn thuốc trong hồ sơ bệnh nhân
+
+Áp dụng sau `20261222_work_list_limits.sql` và trước khi chạy bản API mới; thiếu migration này, API mới hiển thị hồ sơ như không có đơn thuốc. Baseline đã chứa thay đổi.
+
+```powershell
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -I -f 65001 -i .\be\database\migrations\20261222_patient_record_prescriptions.sql
+npx tsx be/database/tests/patient-record-prescriptions.test.mts
+```
+
+- Hồ sơ đã ký và công bố trả kèm đơn đã phát hành, gồm cả đơn đã hủy (đánh dấu rõ) và số lượng đã giao, đã trả lại. Áp dụng cho cả hồ sơ công bố trước đây.
+- Không trả đơn nháp, ghi chú chuyên môn, lý do hủy, lý do bỏ qua cảnh báo dị ứng, lô hay vị trí kho.
+- Chỉ thuốc đã xác nhận giao mới tính là đã giao; thuốc mới soạn thì chưa.
+
+`PREVIEW_MIGRATION=1` nạp thử migration trong transaction rồi rollback. Trước khi chạy file rollback, triển khai lại API bản cũ.
+
 ## Giới hạn danh sách công việc
 
 Áp dụng sau `20261222_medicine_returns.sql` và trước khi chạy bản API mới, vì API gửi thêm tham số tìm kiếm. Baseline đã chứa thay đổi.

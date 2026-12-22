@@ -2444,7 +2444,39 @@ export type PatientClinicalRecordSummary = {
     } | null;
 };
 
+export type PatientPrescription = {
+    publicId: string;
+    code: string;
+    status: 'NOT_DELIVERED' | 'PARTIALLY_DELIVERED' | 'DELIVERED' | 'EXPIRED' | 'CANCELLED';
+    issuedAtUtc: string;
+    validUntil: string | null;
+    generalInstructions: string | null;
+    items: Array<{
+        publicId: string;
+        medicineName: string;
+        strength: string;
+        dosageForm: string;
+        route: string;
+        unit: string;
+        dose: string;
+        frequency: string;
+        durationDays: number | null;
+        timingInstruction: string | null;
+        usageInstruction: string;
+        prescribedQuantity: string;
+        /**
+         * Quantity handed to the patient before any return.
+         */
+        deliveredQuantity: string;
+        returnedQuantity: string;
+    }>;
+};
+
 export type PatientClinicalRecord = PatientClinicalRecordSummary & {
+    /**
+     * Issued prescriptions of the encounter. Status and delivered quantities are current and not covered by the record signature.
+     */
+    prescriptions: Array<PatientPrescription>;
     patient?: {
         publicId: string;
         code: string;

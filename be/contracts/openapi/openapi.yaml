@@ -8518,13 +8518,50 @@ components:
                 code: { type: string }
                 name: { type: string }
             - type: 'null'
+    PatientPrescription:
+      type: object
+      additionalProperties: false
+      required: [publicId, code, status, issuedAtUtc, validUntil, generalInstructions, items]
+      properties:
+        publicId: { type: string, format: uuid }
+        code: { type: string }
+        status: { type: string, enum: [NOT_DELIVERED, PARTIALLY_DELIVERED, DELIVERED, EXPIRED, CANCELLED] }
+        issuedAtUtc: { type: string, format: date-time }
+        validUntil: { type: [string, 'null'], format: date }
+        generalInstructions: { type: [string, 'null'] }
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [publicId, medicineName, strength, dosageForm, route, unit, dose, frequency, durationDays,
+              timingInstruction, usageInstruction, prescribedQuantity, deliveredQuantity, returnedQuantity]
+            properties:
+              publicId: { type: string, format: uuid }
+              medicineName: { type: string }
+              strength: { type: string }
+              dosageForm: { type: string }
+              route: { type: string }
+              unit: { type: string }
+              dose: { type: string }
+              frequency: { type: string }
+              durationDays: { type: [integer, 'null'] }
+              timingInstruction: { type: [string, 'null'] }
+              usageInstruction: { type: string }
+              prescribedQuantity: { type: string }
+              deliveredQuantity: { type: string, description: Quantity handed to the patient before any return. }
+              returnedQuantity: { type: string }
     PatientClinicalRecord:
       allOf:
         - $ref: '#/components/schemas/PatientClinicalRecordSummary'
         - type: object
           required: [historyOfPresentIllness, physicalExamination, clinicalAssessment, treatmentPlan,
-            followUpInstructions, followUpDate, signature, vitalSigns, diagnoses, services, amendments]
+            followUpInstructions, followUpDate, signature, vitalSigns, diagnoses, services, amendments, prescriptions]
           properties:
+            prescriptions:
+              description: Issued prescriptions of the encounter. Status and delivered quantities are current and not covered by the record signature.
+              type: array
+              items: { $ref: '#/components/schemas/PatientPrescription' }
             patient:
               type: object
               additionalProperties: false

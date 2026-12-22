@@ -133,6 +133,18 @@ export type PatientClinicalRecordSummary = {
   primaryDiagnosis: { code: string; name: string } | null;
 };
 
+export type PatientPrescription = {
+  publicId: string;
+  code: string;
+  status: 'NOT_DELIVERED' | 'PARTIALLY_DELIVERED' | 'DELIVERED' | 'EXPIRED' | 'CANCELLED';
+  issuedAtUtc: string;
+  validUntil: string | null;
+  generalInstructions: string | null;
+  items: Array<{ publicId: string; medicineName: string; strength: string; dosageForm: string; route: string; unit: string;
+    dose: string; frequency: string; durationDays: number | null; timingInstruction: string | null;
+    usageInstruction: string; prescribedQuantity: string; deliveredQuantity: string; returnedQuantity: string }>;
+};
+
 export type PatientClinicalRecord = PatientClinicalRecordSummary & ClinicalNotesInput & {
   patient: PatientClinicalRecordSummary['patient'] & { dateOfBirth: string; gender: string };
   signature: { schemaVersion: string; sha256: string; signedAtUtc: string; isVerified: boolean };
@@ -157,6 +169,7 @@ export type PatientClinicalRecord = PatientClinicalRecordSummary & ClinicalNotes
     };
   }>;
   amendments: Array<{ publicId: string; number: number; reason: string; content: string; amendedAtUtc: string }>;
+  prescriptions: PatientPrescription[];
 };
 
 export type ClinicalCommandResult = { publicId: string; sha256?: string };

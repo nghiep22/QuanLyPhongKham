@@ -173,7 +173,7 @@ class MemoryClinical implements ClinicalRepository {
       physicalExamination: this.item.physicalExamination, clinicalAssessment: this.item.clinicalAssessment,
       treatmentPlan: this.item.treatmentPlan, followUpInstructions: this.item.followUpInstructions,
       followUpDate: this.item.followUpDate,
-      services: [], amendments: [], vitalSigns: [], diagnoses: [],
+      services: [], amendments: [], vitalSigns: [], diagnoses: [], prescriptions: [],
     };
     return Promise.resolve(record);
   }

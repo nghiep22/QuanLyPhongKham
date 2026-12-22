@@ -4,7 +4,7 @@ import type { ClinicPrincipal } from '../identity/index.js';
 import type {
   AmendmentInput, ClinicalCareWorkspace, ClinicalEncounterDetail, ClinicalEncounterSummary,
   ClinicalRepository, ClinicalNotesInput, DiagnosisInput, CorrectResultInput, DoctorNextQueueTicket, EncounterStatus, FinalizeResultInput, ServiceResult, ServiceResultVersion,
-  OrderServiceInput, PatientClinicalRecord, PatientClinicalRecordSummary, VitalSignsInput,
+  OrderServiceInput, PatientClinicalRecord, PatientClinicalRecordSummary, PatientPrescription, VitalSignsInput,
 } from './clinical.types.js';
 
 type Row = Record<string, unknown>;
@@ -97,7 +97,7 @@ function patientSummary(row: Row): PatientClinicalRecordSummary {
   };
 }
 
-function patientRecord(result: Awaited<ReturnType<typeof executeCommand<Row>>>): PatientClinicalRecord {
+export function patientRecord(result: Awaited<ReturnType<typeof executeCommand<Row>>>): PatientClinicalRecord {
   const sets = result.recordsets as unknown as Row[][]; const base = sets[0]?.[0];
   if (!base) throw Object.assign(new Error('Released clinical record not found.'), { number: 53806 });
   return {
@@ -130,6 +130,16 @@ function patientRecord(result: Awaited<ReturnType<typeof executeCommand<Row>>>):
       } })),
     amendments: (sets[4] ?? []).map((row) => ({ publicId: String(row.publicId), number: Number(row.number),
       reason: String(row.reason), content: String(row.content), amendedAtUtc: utc(row.amendedAtUtc) })),
+    prescriptions: (sets[5] ?? []).map((row) => ({ publicId: String(row.publicId), code: String(row.code),
+      status: row.status as PatientPrescription['status'], issuedAtUtc: utc(row.issuedAtUtc),
+      validUntil: row.validUntil == null ? null : dateOnly(row.validUntil), generalInstructions: nullable(row.generalInstructions),
+      items: (sets[6] ?? []).filter((item) => item.prescriptionPublicId === row.publicId).map((item) => ({
+        publicId: String(item.publicId), medicineName: String(item.medicineName), strength: String(item.strength),
+        dosageForm: String(item.dosageForm), route: String(item.route), unit: String(item.unit), dose: String(item.dose),
+        frequency: String(item.frequency), durationDays: numberOrNull(item.durationDays),
+        timingInstruction: nullable(item.timingInstruction), usageInstruction: String(item.usageInstruction),
+        prescribedQuantity: String(item.prescribedQuantity), deliveredQuantity: String(item.deliveredQuantity),
+        returnedQuantity: String(item.returnedQuantity) })) })),
   };
 }
 

@@ -1,5 +1,6 @@
 import { ApiClientError } from '@clinic/generated-api-client';
 import type { PatientClinicalRecord, PatientClinicalRecordSummary } from '@clinic/generated-api-types';
+import { deliveryNote, medicineDirections, prescriptionStatusLabels } from '@clinic/patient-appointments';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -156,13 +157,28 @@ function RecordDetail({ record }: { record: PatientClinicalRecord }) {
           : <Text style={styles.muted}>Không có kết quả riêng.</Text>}
       </View>)}
     </Section>
+    <Section title="Đơn thuốc">
+      {record.prescriptions.length ? record.prescriptions.map((rx) => <View key={rx.publicId}>
+        <Text style={styles.lineTitle}>{rx.code}</Text>
+        <Text style={rx.status === 'CANCELLED' ? styles.integrityError : styles.releaseNote}>{prescriptionStatusLabels[rx.status]}</Text>
+        {rx.status === 'CANCELLED' && <Text style={styles.errorText}>Đơn này đã bị hủy. Không dùng thuốc theo đơn này.</Text>}
+        <Text style={styles.muted}>Kê ngày {dateTime(rx.issuedAtUtc)}
+          {rx.validUntil ? ` · Hiệu lực đến ${rx.validUntil.split('-').reverse().join('/')}` : ''}</Text>
+        {rx.items.map((item) => <View style={styles.lineCard} key={item.publicId}>
+          <Text style={styles.lineTitle}>{item.medicineName} · {item.strength}</Text>
+          <Text style={styles.lineBody}>{item.dosageForm} · {item.route}</Text>
+          {medicineDirections(item).map((line) => <Text style={styles.lineBody} key={line}>{line}</Text>)}
+          <Text style={styles.releaseNote}>{deliveryNote(item)}</Text></View>)}
+        <Fact label="Dặn dò của đơn" value={rx.generalInstructions} />
+      </View>) : <Text style={styles.muted}>Lượt khám này không có đơn thuốc đã phát hành.</Text>}
+    </Section>
     {record.amendments.length > 0 && <Section title="Phụ lục sau ký">
       {record.amendments.map((item) => <View style={styles.lineCard} key={item.publicId}>
         <Text style={styles.lineTitle}>#{item.number} · {item.reason}</Text><Text style={styles.lineBody}>{item.content}</Text>
         <Text style={styles.releaseNote}>{dateTime(item.amendedAtUtc)}</Text></View>)}
     </Section>}
     <View style={styles.integrityCard}><Text style={styles.integrityTitle}>Dấu vết toàn vẹn hồ sơ</Text>
-      <Text style={styles.integrityBody}>Hồ sơ được khóa lúc {dateTime(record.signature.signedAtUtc)} theo {record.signature.schemaVersion}.</Text>
+      <Text style={styles.integrityBody}>Hồ sơ được khóa lúc {dateTime(record.signature.signedAtUtc)} theo {record.signature.schemaVersion}. Dấu này không gồm tình trạng giao thuốc.</Text>
       <Text style={record.signature.isVerified ? styles.integrityOk : styles.integrityError}>
         {record.signature.isVerified ? 'Nội dung hiện tại khớp dấu SHA-256 đã lưu.' : 'Cảnh báo: nội dung hiện tại không khớp dấu đã lưu.'}
       </Text>
