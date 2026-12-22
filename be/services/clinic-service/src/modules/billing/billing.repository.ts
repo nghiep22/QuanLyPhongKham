@@ -1,7 +1,7 @@
 import { executeCommand, sql } from '../../infrastructure/database/sql-database.js';
 import type { ClinicPrincipal } from '../identity/index.js';
 import type {
-  BillingRepository, InvoiceDetail, InvoiceSummary, ManualInvoiceItemInput, PaymentInput, RefundInput, ServiceRefund,
+  BillingRepository, InvoiceDetail, InvoiceSummary, ManualInvoiceItemInput, MedicineReturnRefund, PaymentInput, RefundInput, ServiceRefund,
 } from './billing.types.js';
 
 type Row = Record<string, unknown>;
@@ -52,6 +52,7 @@ export class SqlBillingRepository implements BillingRepository {
       totalAmount: id(r.totalAmount), insuranceAmount: id(r.insuranceAmount), dueAtUtc: utc(r.dueAtUtc),
       unappliedPrepaymentAmount: String(r.unappliedPrepaymentAmount ?? '0.00'),
       estimatedBalanceDue: String(r.estimatedBalanceDue ?? r.balanceDue),
+      creditAmount: String(r.creditAmount ?? '0.00'), refundDueAmount: String(r.refundDueAmount ?? '0.00'),
       voidedAtUtc: utc(r.voidedAtUtc), voidReason: nullable(r.voidReason),
       items: (sets[1] ?? []).map((x) => ({ publicId: id(x.publicId), type: id(x.type), code: nullable(x.code),
         name: id(x.name), quantity: id(x.quantity), unitPrice: id(x.unitPrice), discountAmount: id(x.discountAmount),
@@ -132,6 +133,24 @@ export class SqlBillingRepository implements BillingRepository {
     idempotencyKey: string, requestId: string) {
     return this.output(actor, 'dbo.sp_clinic_refund_service_prepayment', [
       uid('service_public_id', servicePublicId),
+      { name: 'amount', type: sql.Decimal(19, 2), value: input.amount },
+      { name: 'refund_method', type: sql.VarChar(20), value: input.method },
+      { name: 'external_transaction_id', type: sql.NVarChar(150), value: input.externalTransactionId ?? null },
+      { name: 'reason', type: sql.NVarChar(500), value: input.reason }, uid('idempotency_key', idempotencyKey),
+    ], 'refund_public_id', requestId);
+  }
+  async medicineRefunds(actor: ClinicPrincipal, branchPublicId: string, requestId: string): Promise<MedicineReturnRefund[]> {
+    const result = await executeCommand<Row>('dbo.sp_clinic_list_medicine_return_refunds', [actorParam(actor),
+      uid('branch_public_id', branchPublicId)], ctx(actor, requestId));
+    return result.recordset.map((r) => ({ publicId: id(r.publicId), encounterCode: id(r.encounterCode),
+      patientCode: id(r.patientCode), patientName: id(r.patientName), returnedItems: id(r.returnedItems),
+      returnedAtUtc: utc(r.returnedAtUtc)!, invoiceNumber: nullable(r.invoiceNumber), paymentNumber: id(r.paymentNumber),
+      paymentMethod: r.paymentMethod as MedicineReturnRefund['paymentMethod'], refundableAmount: id(r.refundableAmount) }));
+  }
+  async refundMedicineReturn(actor: ClinicPrincipal, dispensationPublicId: string, input: RefundInput,
+    idempotencyKey: string, requestId: string) {
+    return this.output(actor, 'dbo.sp_clinic_refund_medicine_return', [
+      uid('dispensation_public_id', dispensationPublicId),
       { name: 'amount', type: sql.Decimal(19, 2), value: input.amount },
       { name: 'refund_method', type: sql.VarChar(20), value: input.method },
       { name: 'external_transaction_id', type: sql.NVarChar(150), value: input.externalTransactionId ?? null },

@@ -20,7 +20,7 @@ export type PaymentRefund = { publicId: string; allocationPublicId: string; paym
   number: string; amount: string; method: string; status: string; reason: string; refundedAtUtc: string };
 export type InvoiceDetail = InvoiceSummary & { supersedesInvoicePublicId: string | null; subtotalAmount: string;
   discountAmount: string; taxAmount: string; totalAmount: string; insuranceAmount: string;
-  unappliedPrepaymentAmount?: string; estimatedBalanceDue?: string;
+  unappliedPrepaymentAmount?: string; estimatedBalanceDue?: string; creditAmount?: string; refundDueAmount?: string;
   dueAtUtc: string | null; voidedAtUtc: string | null; voidReason: string | null;
   items: InvoiceItem[]; payments: PaymentAllocation[]; refunds: PaymentRefund[] };
 export type ManualInvoiceItemInput = { code?: string | null; name: string; quantity: number; unitPrice: number;
@@ -30,12 +30,18 @@ export type PaymentInput = { amount: number; method: 'CASH' | 'CARD' | 'BANK_TRA
 export type RefundInput = { amount: number; method: 'CASH' | 'CARD' | 'BANK_TRANSFER' | 'EWALLET' | 'OTHER';
   externalTransactionId?: string | null; reason: string };
 
+export type MedicineReturnRefund = { publicId: string; encounterCode: string; patientCode: string; patientName: string;
+  returnedItems: string; returnedAtUtc: string; invoiceNumber: string | null; paymentNumber: string;
+  paymentMethod: RefundInput['method']; refundableAmount: string };
 export type ServiceRefund = { publicId: string; encounterCode: string; patientCode: string; patientName: string;
   serviceCode: string; serviceName: string; cancellationReason: string; cancelledAtUtc: string; paymentNumber: string;
   paymentMethod: RefundInput['method']; paidAtUtc: string; paidAmount: string; refundableAmount: string;
   refundNumber: string | null; refundedAtUtc: string | null };
 
 export interface BillingRepository {
+  medicineRefunds(actor: ClinicPrincipal, branchPublicId: string, requestId: string): Promise<MedicineReturnRefund[]>;
+  refundMedicineReturn(actor: ClinicPrincipal, dispensationPublicId: string, input: RefundInput,
+    idempotencyKey: string, requestId: string): Promise<string>;
   serviceRefunds(actor: ClinicPrincipal, branchPublicId: string, requestId: string): Promise<ServiceRefund[]>;
   refundService(actor: ClinicPrincipal, servicePublicId: string, input: RefundInput,
     idempotencyKey: string, requestId: string): Promise<string>;

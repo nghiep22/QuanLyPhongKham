@@ -3757,6 +3757,59 @@ LEFT JOIN dbo.inventory_movements im
 GROUP BY ib.inventory_location_id, ib.medicine_batch_id, ib.quantity_on_hand;
 GO
 
+-- Thuốc bệnh nhân trả lại sau khi đã giao. Hóa đơn đã phát hành không đổi; credit_amount là phần ghi giảm.
+IF OBJECT_ID(N'dbo.medicine_returns', N'U') IS NULL
+    CREATE TABLE dbo.medicine_returns
+    (
+        medicine_return_id    bigint IDENTITY(1,1) NOT NULL,
+        public_id             uniqueidentifier NOT NULL CONSTRAINT DF_medicine_returns_public_id DEFAULT NEWID(),
+        dispensation_item_id  bigint NOT NULL,
+        quantity              decimal(18,3) NOT NULL,
+        amount                decimal(19,2) NOT NULL,
+        invoice_id            bigint NULL,
+        return_location_id    bigint NOT NULL,
+        inventory_movement_id bigint NOT NULL,
+        reason                nvarchar(500) NOT NULL,
+        idempotency_key       uniqueidentifier NOT NULL,
+        returned_by_user_id   bigint NOT NULL,
+        returned_at_utc       datetime2(3) NOT NULL CONSTRAINT DF_medicine_returns_time DEFAULT SYSUTCDATETIME(),
+        CONSTRAINT PK_medicine_returns PRIMARY KEY CLUSTERED (medicine_return_id),
+        CONSTRAINT UQ_medicine_returns_public_id UNIQUE (public_id),
+        CONSTRAINT UQ_medicine_returns_idempotency UNIQUE (idempotency_key),
+        CONSTRAINT UQ_medicine_returns_movement UNIQUE (inventory_movement_id),
+        CONSTRAINT FK_medicine_returns_item FOREIGN KEY (dispensation_item_id)
+            REFERENCES dbo.dispensation_items(dispensation_item_id),
+        CONSTRAINT FK_medicine_returns_invoice FOREIGN KEY (invoice_id) REFERENCES dbo.invoices(invoice_id),
+        CONSTRAINT FK_medicine_returns_location FOREIGN KEY (return_location_id)
+            REFERENCES dbo.inventory_locations(inventory_location_id),
+        CONSTRAINT FK_medicine_returns_movement FOREIGN KEY (inventory_movement_id)
+            REFERENCES dbo.inventory_movements(inventory_movement_id),
+        CONSTRAINT FK_medicine_returns_user FOREIGN KEY (returned_by_user_id) REFERENCES dbo.users(user_id),
+        CONSTRAINT CK_medicine_returns_quantity CHECK (quantity > 0),
+        CONSTRAINT CK_medicine_returns_amount CHECK (amount >= 0),
+        INDEX IX_medicine_returns_item (dispensation_item_id),
+        INDEX IX_medicine_returns_invoice (invoice_id)
+    );
+GO
+CREATE OR ALTER TRIGGER dbo.trg_medicine_returns_append_only
+ON dbo.medicine_returns
+AFTER UPDATE, DELETE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    THROW 52067, N'Phiếu trả thuốc là append-only.', 1;
+END;
+GO
+CREATE OR ALTER FUNCTION dbo.fn_net_dispensed_quantity(@dispensation_item_id bigint)
+RETURNS decimal(18,3)
+AS
+BEGIN
+    -- Số lượng bệnh nhân còn giữ: đã cấp trừ các lần trả sau khi giao.
+    RETURN (SELECT di.quantity FROM dbo.dispensation_items di WHERE di.dispensation_item_id=@dispensation_item_id)
+         - COALESCE((SELECT SUM(mr.quantity) FROM dbo.medicine_returns mr WHERE mr.dispensation_item_id=@dispensation_item_id),0);
+END;
+GO
+
 CREATE OR ALTER VIEW dbo.v_invoice_balances
 AS
 SELECT
@@ -3769,8 +3822,10 @@ SELECT
     i.patient_payable_amount,
     CONVERT(decimal(19,2), COALESCE(pa.paid_amount, 0)) AS paid_amount,
     CONVERT(decimal(19,2), COALESCE(ra.refunded_amount, 0)) AS refunded_amount,
-    CONVERT(decimal(19,2), i.patient_payable_amount - COALESCE(pa.paid_amount, 0)
-                              + COALESCE(ra.refunded_amount, 0)) AS balance_due
+    CONVERT(decimal(19,2), COALESCE(cr.credit_amount, 0)) AS credit_amount,
+    CONVERT(decimal(19,2), CASE WHEN net.amount > 0 THEN net.amount ELSE 0 END) AS balance_due,
+    -- Trả thuốc sau phát hành làm khách trả dư; phần dư phải hoàn, không phải nợ âm.
+    CONVERT(decimal(19,2), CASE WHEN net.amount < 0 THEN -net.amount ELSE 0 END) AS refund_due
 FROM dbo.invoices i
 OUTER APPLY
 (
@@ -3787,7 +3842,16 @@ OUTER APPLY
                                 AND pr.status = 'SUCCEEDED'
     JOIN dbo.payment_allocations alloc ON alloc.payment_allocation_id = x.payment_allocation_id
     WHERE alloc.invoice_id = i.invoice_id
-) ra;
+) ra
+OUTER APPLY
+(
+    SELECT SUM(mr.amount) AS credit_amount FROM dbo.medicine_returns mr WHERE mr.invoice_id = i.invoice_id
+) cr
+CROSS APPLY
+(
+    SELECT i.patient_payable_amount - COALESCE(cr.credit_amount, 0) - COALESCE(pa.paid_amount, 0)
+           + COALESCE(ra.refunded_amount, 0) AS amount
+) net;
 GO
 
 CREATE OR ALTER VIEW dbo.v_daily_cash_collection
@@ -14015,6 +14079,9 @@ BEGIN
         JOIN dbo.dispensations d ON d.dispensation_id=di.dispensation_id
         WHERE di.dispensation_item_id=@dispensation_item_id;
         IF @dispensation_id IS NULL THROW 53339,N'Dòng cấp phát không tồn tại.',1;
+        IF EXISTS (SELECT 1 FROM dbo.dispensations WITH (UPDLOCK,HOLDLOCK)
+                   WHERE dispensation_id=@dispensation_id AND handed_over_at_utc IS NOT NULL)
+            THROW 54130,N'Thuốc đã giao cho bệnh nhân; dùng nghiệp vụ trả thuốc sau giao.',1;
         IF EXISTS (SELECT 1 FROM dbo.dispensation_item_reversals WITH (UPDLOCK,HOLDLOCK)
                    WHERE dispensation_item_id=@dispensation_item_id)
             THROW 53340,N'Dòng cấp phát đã được đảo.',1;
@@ -14350,7 +14417,7 @@ BEGIN
     WHERE pi.prescription_id=@prescription_id ORDER BY pi.sort_order,pi.prescription_item_id;
     SELECT CONVERT(varchar(36),d.public_id) AS publicId,d.dispensation_code AS code,d.status,
            CONVERT(varchar(36),l.public_id) AS locationPublicId,d.opened_at_utc AS openedAtUtc,
-           d.completed_at_utc AS completedAtUtc
+           d.completed_at_utc AS completedAtUtc,d.handed_over_at_utc AS handedOverAtUtc
     FROM dbo.dispensations d JOIN dbo.inventory_locations l ON l.inventory_location_id=d.inventory_location_id
     WHERE d.prescription_id=@prescription_id ORDER BY d.opened_at_utc DESC;
     SELECT CONVERT(varchar(36),di.public_id) AS publicId,CONVERT(varchar(36),d.public_id) AS dispensationPublicId,
@@ -14359,7 +14426,8 @@ BEGIN
            mb.batch_number AS batchNumber,CONVERT(varchar(30),di.quantity) AS quantity,
            CONVERT(varchar(30),di.unit_price_snapshot) AS unitPrice,
            di.dispensed_at_utc AS dispensedAtUtc,CONVERT(bit,CASE WHEN r.dispensation_item_id IS NULL THEN 0 ELSE 1 END) AS reversed,
-           di.allergy_override_reason AS allergyOverrideReason
+           di.allergy_override_reason AS allergyOverrideReason,
+           CONVERT(varchar(30),di.quantity-dbo.fn_net_dispensed_quantity(di.dispensation_item_id)) AS returnedQuantity
     FROM dbo.dispensation_items di JOIN dbo.dispensations d ON d.dispensation_id=di.dispensation_id
     JOIN dbo.prescription_items pi ON pi.prescription_item_id=di.prescription_item_id
     JOIN dbo.medicine_batches mb ON mb.medicine_batch_id=di.medicine_batch_id
@@ -14981,12 +15049,12 @@ BEGIN
             (invoice_id,item_type,dispensation_item_id,item_code_snapshot,item_name_snapshot,
              quantity,unit_price,discount_amount,tax_rate_percent)
         SELECT @invoice_id,'MEDICINE',di.dispensation_item_id,m.medicine_code,
-               pi.medicine_name_snapshot,di.quantity,di.unit_price_snapshot,0,0
+               pi.medicine_name_snapshot,dbo.fn_net_dispensed_quantity(di.dispensation_item_id),di.unit_price_snapshot,0,0
         FROM dbo.dispensation_items di
         JOIN dbo.prescription_items pi ON pi.prescription_item_id=di.prescription_item_id
         JOIN dbo.prescriptions p ON p.prescription_id=pi.prescription_id
         JOIN dbo.medicines m ON m.medicine_id=pi.medicine_id
-        WHERE p.encounter_id=@encounter_id
+        WHERE p.encounter_id=@encounter_id AND dbo.fn_net_dispensed_quantity(di.dispensation_item_id)>0
           AND NOT EXISTS (SELECT 1 FROM dbo.dispensation_item_reversals r
                           WHERE r.dispensation_item_id=di.dispensation_item_id);
 
@@ -15291,7 +15359,8 @@ BEGIN
         JOIN dbo.payment_refunds pr ON pr.payment_refund_id=ra.payment_refund_id AND pr.status='SUCCEEDED'
         JOIN dbo.payment_allocations pa ON pa.payment_allocation_id=ra.payment_allocation_id
         WHERE pa.invoice_id=@invoice_id;
-        SET @due=@payable-COALESCE(@paid,0)+COALESCE(@refunded,0);
+        SET @due=@payable-COALESCE(@paid,0)+COALESCE(@refunded,0)
+            -COALESCE((SELECT SUM(amount) FROM dbo.medicine_returns WITH (UPDLOCK,HOLDLOCK) WHERE invoice_id=@invoice_id),0);
         IF @amount>@due THROW 53413,N'Số tiền thu vượt dư nợ hóa đơn.',1;
 
         DECLARE @business_date date,@payment_number varchar(40);
@@ -15409,10 +15478,10 @@ BEGIN
         INSERT dbo.refund_allocations(payment_refund_id,payment_allocation_id,refunded_amount)
         VALUES (@payment_refund_id,@payment_allocation_id,@amount);
 
-        DECLARE @balance_due decimal(19,2);
-        SELECT @balance_due=balance_due FROM dbo.v_invoice_balances WHERE invoice_id=@invoice_id;
+        DECLARE @balance_due decimal(19,2),@net_paid decimal(19,2);
+        SELECT @balance_due=balance_due,@net_paid=paid_amount-refunded_amount FROM dbo.v_invoice_balances WHERE invoice_id=@invoice_id;
         UPDATE dbo.invoices
-           SET status=CASE WHEN @balance_due=patient_payable_amount THEN 'ISSUED'
+           SET status=CASE WHEN @balance_due>0 AND @net_paid=0 THEN 'ISSUED'
                            WHEN @balance_due>0 THEN 'PARTIALLY_PAID' ELSE 'PAID' END,
                updated_at_utc=SYSUTCDATETIME()
          WHERE invoice_id=@invoice_id;
@@ -15902,7 +15971,10 @@ BEGIN
     SET @to_utc=CONVERT(datetime2(3),(CONVERT(datetime2(0),DATEADD(DAY,1,@to_date)) AT TIME ZONE @timezone) AT TIME ZONE 'UTC');
 
     DECLARE @invoiced decimal(19,2)=COALESCE((SELECT SUM(patient_payable_amount) FROM dbo.invoices
-      WHERE branch_id=@branch_id AND status<>'VOID' AND issued_at_utc>=@from_utc AND issued_at_utc<@to_utc),0),
+      WHERE branch_id=@branch_id AND status<>'VOID' AND issued_at_utc>=@from_utc AND issued_at_utc<@to_utc),0)
+      -- Ghi giảm do trả thuốc tính vào ngày trả, giống cách tính tiền hoàn.
+      -COALESCE((SELECT SUM(mr.amount) FROM dbo.medicine_returns mr JOIN dbo.invoices i ON i.invoice_id=mr.invoice_id
+      WHERE i.branch_id=@branch_id AND i.status<>'VOID' AND mr.returned_at_utc>=@from_utc AND mr.returned_at_utc<@to_utc),0),
       @collected decimal(19,2)=COALESCE((SELECT SUM(amount) FROM dbo.payments
       WHERE branch_id=@branch_id AND status='SUCCEEDED' AND paid_at_utc>=@from_utc AND paid_at_utc<@to_utc),0),
       @refunded decimal(19,2)=COALESCE((SELECT SUM(r.amount) FROM dbo.payment_refunds r JOIN dbo.payments p ON p.payment_id=r.payment_id
@@ -17845,12 +17917,12 @@ SELECT d.dispensation_id,d.prescription_id,d.branch_id,d.status,d.handed_over_at
   COALESCE(lines.amount,0) AS amount,COALESCE(funds.amount,0) AS paid_amount,
   COALESCE(lines.amount,0)-COALESCE(funds.amount,0) AS balance_due,
   last_receipt.receipt_number,last_receipt.payment_id,last_receipt.created_at_utc AS paid_at_utc,
-  CAST(CASE WHEN lines.line_count>0 AND COALESCE(lines.amount,0)=COALESCE(funds.amount,0)
+  CAST(CASE WHEN lines.line_count>0 AND (d.handed_over_at_utc IS NOT NULL OR COALESCE(lines.amount,0)=COALESCE(funds.amount,0))
     AND (last_receipt.receipt_number IS NOT NULL OR invoice.invoice_number IS NOT NULL) THEN 1 ELSE 0 END AS bit) AS payment_cleared,
   invoice.invoice_number AS paid_invoice_number
 FROM dbo.dispensations d
 JOIN dbo.prescriptions rx ON rx.prescription_id=d.prescription_id
-OUTER APPLY (SELECT SUM(ROUND(di.quantity*di.unit_price_snapshot,2)) AS amount,COUNT_BIG(*) AS line_count
+OUTER APPLY (SELECT SUM(ROUND(dbo.fn_net_dispensed_quantity(di.dispensation_item_id)*di.unit_price_snapshot,2)) AS amount,COUNT_BIG(*) AS line_count
   FROM dbo.dispensation_items di WHERE di.dispensation_id=d.dispensation_id
     AND NOT EXISTS(SELECT 1 FROM dbo.dispensation_item_reversals r WHERE r.dispensation_item_id=di.dispensation_item_id)) lines
 OUTER APPLY (SELECT SUM(p.amount-COALESCE(refunds.amount,0)) AS amount
@@ -17883,7 +17955,7 @@ BEGIN
     CASE WHEN rx.status IN('EXPIRED','CANCELLED') THEN rx.status WHEN d.dispensation_id IS NULL THEN 'WAITING_PREPARATION' ELSE d.status END AS preparationStatus,
     CONVERT(varchar(30),COALESCE(ps.amount,0)) AS amount,
     CONVERT(varchar(30),CASE WHEN ps.paid_invoice_number IS NOT NULL THEN ps.amount ELSE COALESCE(ps.paid_amount,0) END) AS paidAmount,
-    CONVERT(varchar(30),CASE WHEN ps.paid_invoice_number IS NOT NULL THEN 0 ELSE COALESCE(ps.balance_due,0) END) AS balanceDue,
+    CONVERT(varchar(30),CASE WHEN ps.paid_invoice_number IS NOT NULL OR ps.handed_over_at_utc IS NOT NULL THEN 0 ELSE COALESCE(ps.balance_due,0) END) AS balanceDue,
     COALESCE(ps.receipt_number,ps.paid_invoice_number) AS paymentNumber,CONVERT(varchar(36),p.public_id) AS paymentPublicId,
     CONVERT(varchar(30),COALESCE(p.amount,0)-COALESCE((SELECT SUM(pr.amount) FROM dbo.payment_refunds pr WHERE pr.payment_id=p.payment_id AND pr.status='SUCCEEDED'),0)) AS refundableAmount,
     CAST(CASE WHEN ps.handed_over_at_utc IS NULL AND p.payment_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM dbo.payment_allocations pa WHERE pa.payment_id=p.payment_id) THEN 1 ELSE 0 END AS bit) AS refundAllowed,
@@ -18172,12 +18244,12 @@ BEGIN
             (invoice_id,item_type,dispensation_item_id,item_code_snapshot,item_name_snapshot,
              quantity,unit_price,discount_amount,tax_rate_percent)
         SELECT @invoice_id,'MEDICINE',di.dispensation_item_id,m.medicine_code,
-               pi.medicine_name_snapshot,di.quantity,di.unit_price_snapshot,0,0
+               pi.medicine_name_snapshot,dbo.fn_net_dispensed_quantity(di.dispensation_item_id),di.unit_price_snapshot,0,0
         FROM dbo.dispensation_items di WITH (HOLDLOCK)
         JOIN dbo.prescription_items pi ON pi.prescription_item_id=di.prescription_item_id
         JOIN dbo.prescriptions p ON p.prescription_id=pi.prescription_id
         JOIN dbo.medicines m ON m.medicine_id=pi.medicine_id
-        WHERE p.encounter_id=@encounter_id
+        WHERE p.encounter_id=@encounter_id AND dbo.fn_net_dispensed_quantity(di.dispensation_item_id)>0
           AND NOT EXISTS (SELECT 1 FROM dbo.dispensation_item_reversals r WITH (HOLDLOCK)
                           WHERE r.dispensation_item_id=di.dispensation_item_id);
         IF EXISTS
@@ -18197,7 +18269,7 @@ BEGIN
             FROM dbo.dispensation_items di WITH (UPDLOCK,HOLDLOCK)
             JOIN dbo.prescription_items pi ON pi.prescription_item_id=di.prescription_item_id
             JOIN dbo.prescriptions p ON p.prescription_id=pi.prescription_id
-            WHERE p.encounter_id=@encounter_id
+            WHERE p.encounter_id=@encounter_id AND dbo.fn_net_dispensed_quantity(di.dispensation_item_id)>0
               AND NOT EXISTS
               (
                   SELECT 1 FROM dbo.dispensation_item_reversals r WITH (UPDLOCK,HOLDLOCK)
@@ -18331,6 +18403,7 @@ BEGIN
            CONVERT(varchar(30),bal.paid_amount) AS paidAmount,
            CONVERT(varchar(30),bal.refunded_amount) AS refundedAmount,
            CONVERT(varchar(30),bal.balance_due) AS balanceDue,
+           CONVERT(varchar(30),bal.credit_amount) AS creditAmount,CONVERT(varchar(30),bal.refund_due) AS refundDueAmount,
            CONVERT(varchar(30),CASE WHEN i.status='DRAFT' THEN prepaid.amount ELSE 0 END) AS unappliedPrepaymentAmount,
            CONVERT(varchar(30),CASE WHEN i.status='DRAFT' THEN
                CASE WHEN bal.balance_due>prepaid.amount THEN bal.balance_due-prepaid.amount ELSE 0 END
@@ -19078,4 +19151,271 @@ BEGIN
 END;
 GO
 GRANT EXECUTE ON dbo.sp_clinic_correct_service_result TO clinic_api_executor;
+GO
+
+-- Trả thuốc sau khi giao và hoàn tiền tương ứng.
+CREATE OR ALTER FUNCTION dbo.fn_medicine_return_refund(@dispensation_id bigint)
+RETURNS TABLE
+AS
+-- Khoản tiền còn phải hoàn do trả thuốc và phiếu thu dùng để hoàn. Tính từ số dư thật nên không hoàn thừa.
+RETURN
+(
+    -- Chưa lên hóa đơn: phần tiền thuốc đã thu vượt giá trị thuốc còn giữ.
+    SELECT CONVERT(bigint,NULL) AS invoice_id,CONVERT(bigint,NULL) AS payment_allocation_id,src.payment_id,
+           CONVERT(decimal(19,2),IIF(src.remaining<-ps.balance_due,src.remaining,-ps.balance_due)) AS amount
+    FROM dbo.v_dispensation_payment_status ps
+    CROSS APPLY
+    (
+        SELECT TOP(1) p.payment_id,p.amount-COALESCE(r.refunded,0) AS remaining
+        FROM dbo.dispensation_prepayments dp JOIN dbo.payments p ON p.payment_id=dp.payment_id AND p.status='SUCCEEDED'
+        OUTER APPLY (SELECT SUM(pr.amount) AS refunded FROM dbo.payment_refunds pr
+                     WHERE pr.payment_id=p.payment_id AND pr.status='SUCCEEDED') r
+        WHERE dp.dispensation_id=ps.dispensation_id AND dp.applied_invoice_id IS NULL AND p.amount>COALESCE(r.refunded,0)
+        ORDER BY dp.receipt_id DESC
+    ) src
+    WHERE ps.dispensation_id=@dispensation_id AND ps.handed_over_at_utc IS NOT NULL AND ps.balance_due<0
+      AND EXISTS (SELECT 1 FROM dbo.medicine_returns mr JOIN dbo.dispensation_items di
+                  ON di.dispensation_item_id=mr.dispensation_item_id WHERE di.dispensation_id=ps.dispensation_id)
+    UNION ALL
+    -- Đã lên hóa đơn: phần bệnh nhân trả dư sau ghi giảm; ưu tiên hoàn trên phiếu thu tiền thuốc.
+    SELECT bal.invoice_id,src.payment_allocation_id,src.payment_id,
+           CONVERT(decimal(19,2),IIF(src.remaining<bal.refund_due,src.remaining,bal.refund_due))
+    FROM dbo.v_invoice_balances bal
+    CROSS APPLY
+    (
+        SELECT TOP(1) pa.payment_allocation_id,pa.payment_id,pa.allocated_amount-COALESCE(r.refunded,0) AS remaining
+        FROM dbo.payment_allocations pa JOIN dbo.payments p ON p.payment_id=pa.payment_id AND p.status='SUCCEEDED'
+        OUTER APPLY (SELECT SUM(ra.refunded_amount) AS refunded FROM dbo.refund_allocations ra
+                     JOIN dbo.payment_refunds pr ON pr.payment_refund_id=ra.payment_refund_id AND pr.status='SUCCEEDED'
+                     WHERE ra.payment_allocation_id=pa.payment_allocation_id) r
+        WHERE pa.invoice_id=bal.invoice_id AND pa.allocated_amount>COALESCE(r.refunded,0)
+        ORDER BY CASE WHEN EXISTS (SELECT 1 FROM dbo.dispensation_prepayments dp
+                      WHERE dp.payment_id=pa.payment_id AND dp.dispensation_id=@dispensation_id) THEN 0 ELSE 1 END,
+                 pa.payment_allocation_id DESC
+    ) src
+    WHERE bal.status<>'VOID' AND bal.refund_due>0
+      AND EXISTS (SELECT 1 FROM dbo.medicine_returns mr JOIN dbo.dispensation_items di
+                  ON di.dispensation_item_id=mr.dispensation_item_id
+                  WHERE di.dispensation_id=@dispensation_id AND mr.invoice_id=bal.invoice_id)
+);
+GO
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_return_medicine
+    @actor_user_id bigint,@dispensation_item_public_id uniqueidentifier,@quantity decimal(18,3),
+    @return_location_public_id uniqueidentifier,@reason nvarchar(500),@idempotency_key uniqueidentifier,
+    @return_public_id uniqueidentifier OUTPUT
+AS
+BEGIN
+    SET NOCOUNT ON; SET XACT_ABORT ON;
+    SET @reason=TRIM(@reason); SET @return_public_id=NULL;
+    IF @quantity IS NULL OR @quantity<=0 OR @idempotency_key IS NULL OR LEN(COALESCE(@reason,N''))<10
+        THROW 54121,N'Cần số lượng trả lớn hơn 0 và lý do từ 10 ký tự.',1;
+    DECLARE @item_id bigint,@dispensation_id bigint,@branch_id bigint,@encounter_id bigint,@batch_id bigint,
+            @medicine_id bigint,@location_id bigint,@unit_price decimal(19,2);
+    SELECT @item_id=di.dispensation_item_id,@dispensation_id=d.dispensation_id,@branch_id=d.branch_id,
+           @encounter_id=rx.encounter_id,@batch_id=mb.medicine_batch_id,@medicine_id=mb.medicine_id,
+           @unit_price=di.unit_price_snapshot
+    FROM dbo.dispensation_items di JOIN dbo.dispensations d ON d.dispensation_id=di.dispensation_id
+    JOIN dbo.prescriptions rx ON rx.prescription_id=d.prescription_id
+    JOIN dbo.medicine_batches mb ON mb.medicine_batch_id=di.medicine_batch_id
+    WHERE di.public_id=@dispensation_item_public_id;
+    IF @item_id IS NULL THROW 54122,N'Dòng thuốc đã cấp không tồn tại.',1;
+    EXEC dbo.sp_assert_permission @actor_user_id,'PHARMACY_DISPENSE',@branch_id;
+    -- Không kiểm soát được bảo quản sau khi giao nên thuốc trả luôn vào cách ly.
+    SELECT @location_id=inventory_location_id FROM dbo.inventory_locations
+    WHERE public_id=@return_location_public_id AND branch_id=@branch_id AND is_active=1 AND location_type='QUARANTINE';
+    IF @location_id IS NULL THROW 54126,N'Thuốc đã giao phải trả vào khu cách ly của chi nhánh.',1;
+    BEGIN TRY
+        BEGIN TRANSACTION;
+        -- Cùng thứ tự khóa với đảo cấp phát: tồn kho rồi mới tới tính tiền.
+        DECLARE @lock int,@resource nvarchar(255)=CONCAT(N'pharmacy-stock:',@location_id,N':',@medicine_id);
+        EXEC @lock=sys.sp_getapplock @Resource=@resource,@LockMode='Exclusive',@LockOwner='Transaction',@LockTimeout=10000;
+        IF @lock<0 THROW 54103,N'Đang xử lý tồn kho. Thử lại.',1;
+        SET @resource=CONCAT(N'encounter-billing:',@encounter_id);
+        EXEC @lock=sys.sp_getapplock @Resource=@resource,@LockMode='Exclusive',@LockOwner='Transaction',@LockTimeout=10000;
+        IF @lock<0 THROW 54103,N'Đang xử lý khoản thu của lượt khám. Thử lại.',1;
+        IF EXISTS (SELECT 1 FROM dbo.medicine_returns WITH (UPDLOCK,HOLDLOCK) WHERE idempotency_key=@idempotency_key)
+        BEGIN
+            SELECT @return_public_id=public_id FROM dbo.medicine_returns
+            WHERE idempotency_key=@idempotency_key AND dispensation_item_id=@item_id AND quantity=@quantity
+              AND return_location_id=@location_id AND reason=@reason AND returned_by_user_id=@actor_user_id;
+            IF @return_public_id IS NULL THROW 54127,N'Khóa thử lại đã dùng với dữ liệu khác.',1;
+            COMMIT TRANSACTION; RETURN;
+        END;
+        IF NOT EXISTS (SELECT 1 FROM dbo.dispensations WITH (UPDLOCK,HOLDLOCK)
+                       WHERE dispensation_id=@dispensation_id AND handed_over_at_utc IS NOT NULL)
+           OR EXISTS (SELECT 1 FROM dbo.dispensation_item_reversals WHERE dispensation_item_id=@item_id)
+            THROW 54123,N'Chỉ nhận trả thuốc đã giao cho bệnh nhân.',1;
+        DECLARE @held decimal(18,3)=dbo.fn_net_dispensed_quantity(@item_id);
+        IF @quantity>@held THROW 54124,N'Số lượng trả vượt số bệnh nhân còn giữ.',1;
+        DECLARE @invoice_id bigint,@invoice_status varchar(20),@insurance decimal(19,2),@total decimal(19,2);
+        SELECT @invoice_id=i.invoice_id,@invoice_status=i.status,@insurance=i.insurance_amount,@total=i.total_amount
+        FROM dbo.invoice_items ii JOIN dbo.invoices i WITH (UPDLOCK,HOLDLOCK) ON i.invoice_id=ii.invoice_id
+        WHERE ii.dispensation_item_id=@item_id AND i.is_active_invoice=1;
+        -- Làm tròn theo phần còn giữ để khớp dòng hóa đơn nháp khi trả nhiều lần.
+        DECLARE @amount decimal(19,2)=ROUND(@held*@unit_price,2)-ROUND((@held-@quantity)*@unit_price,2);
+        IF @invoice_status='DRAFT'
+        BEGIN
+            IF @insurance>0 AND @insurance>@total-@amount
+                THROW 53432,N'Phần bảo hiểm trên hóa đơn nháp lớn hơn tổng tiền sau khi trả thuốc; thu ngân cần giảm phần bảo hiểm trước.',1;
+        END
+        ELSE IF @invoice_id IS NOT NULL
+        BEGIN
+            SET @resource=CONCAT(N'invoice-payment:',@invoice_id);
+            EXEC @lock=sys.sp_getapplock @Resource=@resource,@LockMode='Exclusive',@LockOwner='Transaction',@LockTimeout=10000;
+            IF @lock<0 THROW 54103,N'Đang xử lý thanh toán hóa đơn. Thử lại.',1;
+            -- Chỉ lưu tổng tiền bảo hiểm nên không biết phần của từng thuốc để ghi giảm.
+            IF @insurance>0 THROW 54125,N'Hóa đơn có phần bảo hiểm; cần xử lý trả thuốc riêng.',1;
+        END;
+        DECLARE @balance_after decimal(18,3),@movement_id bigint;
+        UPDATE dbo.inventory_balances WITH (UPDLOCK,HOLDLOCK)
+           SET quantity_on_hand=quantity_on_hand+@quantity,last_movement_at_utc=SYSUTCDATETIME(),
+               @balance_after=quantity_on_hand+@quantity
+         WHERE inventory_location_id=@location_id AND medicine_batch_id=@batch_id;
+        IF @@ROWCOUNT=0
+        BEGIN
+            SET @balance_after=@quantity;
+            INSERT dbo.inventory_balances(inventory_location_id,medicine_batch_id,quantity_on_hand,quantity_reserved,last_movement_at_utc)
+            VALUES(@location_id,@batch_id,@quantity,0,SYSUTCDATETIME());
+        END;
+        INSERT dbo.inventory_movements(inventory_location_id,medicine_batch_id,movement_type,quantity_delta,balance_after,
+            reference_type,reference_id,dispensation_item_id,reason,performed_by_user_id,request_id)
+        VALUES(@location_id,@batch_id,'RETURN_TO_STOCK',@quantity,@balance_after,'MEDICINE_RETURN',@item_id,@item_id,
+            @reason,@actor_user_id,TRY_CONVERT(uniqueidentifier,SESSION_CONTEXT(N'request_id')));
+        SET @movement_id=SCOPE_IDENTITY();
+        SET @return_public_id=NEWID();
+        INSERT dbo.medicine_returns(public_id,dispensation_item_id,quantity,amount,invoice_id,return_location_id,
+            inventory_movement_id,reason,idempotency_key,returned_by_user_id)
+        VALUES(@return_public_id,@item_id,@quantity,@amount,IIF(@invoice_status='DRAFT',NULL,@invoice_id),@location_id,
+            @movement_id,@reason,@idempotency_key,@actor_user_id);
+        IF @invoice_status='DRAFT'
+        BEGIN
+            IF @quantity=@held DELETE dbo.invoice_items WHERE invoice_id=@invoice_id AND dispensation_item_id=@item_id;
+            ELSE UPDATE dbo.invoice_items SET quantity=@held-@quantity WHERE invoice_id=@invoice_id AND dispensation_item_id=@item_id;
+        END
+        ELSE IF @invoice_id IS NOT NULL
+            UPDATE i SET status='PAID',updated_at_utc=SYSUTCDATETIME()
+            FROM dbo.invoices i JOIN dbo.v_invoice_balances bal ON bal.invoice_id=i.invoice_id
+            WHERE i.invoice_id=@invoice_id AND i.status IN ('ISSUED','PARTIALLY_PAID') AND bal.balance_due=0;
+        DECLARE @entity_id varchar(100)=CONVERT(varchar(36),@return_public_id),
+                @audit_json nvarchar(max)=CONCAT(N'{"dispensationItemPublicId":"',CONVERT(varchar(36),@dispensation_item_public_id),
+                    N'","quantity":"',@quantity,N'","amount":"',@amount,N'","reason":"',STRING_ESCAPE(@reason,'json'),N'"}');
+        EXEC dbo.sp_write_audit @actor_user_id,@branch_id,'MEDICINE_RETURNED','MEDICINE_RETURN',@entity_id,NULL,@audit_json;
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH IF XACT_STATE()<>0 ROLLBACK TRANSACTION; THROW; END CATCH;
+END;
+GO
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_list_medicine_return_refunds
+    @actor_user_id bigint,@branch_public_id uniqueidentifier
+AS
+BEGIN
+    SET NOCOUNT ON;
+    DECLARE @branch_id bigint=(SELECT branch_id FROM dbo.branches WHERE public_id=@branch_public_id AND is_active=1);
+    IF @branch_id IS NULL THROW 54001,N'Chi nhánh không tồn tại.',1;
+    EXEC dbo.sp_assert_permission @actor_user_id,'PAYMENT_REFUND',@branch_id;
+    WITH returned AS
+    (
+        SELECT di.dispensation_id,mr.invoice_id,MAX(mr.returned_at_utc) AS returned_at_utc
+        FROM dbo.medicine_returns mr JOIN dbo.dispensation_items di ON di.dispensation_item_id=mr.dispensation_item_id
+        JOIN dbo.dispensations d ON d.dispensation_id=di.dispensation_id AND d.branch_id=@branch_id
+        GROUP BY di.dispensation_id,mr.invoice_id
+    ), due AS
+    (
+        -- Hai phiên cấp trên cùng hóa đơn chỉ hiện một dòng hoàn.
+        SELECT returned.dispensation_id,returned.returned_at_utc,src.*,
+               ROW_NUMBER() OVER (PARTITION BY COALESCE(src.invoice_id,-returned.dispensation_id)
+                                  ORDER BY returned.dispensation_id DESC,returned.returned_at_utc DESC) AS rn
+        FROM returned CROSS APPLY dbo.fn_medicine_return_refund(returned.dispensation_id) src
+    )
+    SELECT CONVERT(varchar(36),d.public_id) AS publicId,e.encounter_code AS encounterCode,
+           pat.patient_code AS patientCode,pat.full_name AS patientName,
+           (SELECT STRING_AGG(CONVERT(nvarchar(max),CONCAT(pi.medicine_name_snapshot,N' × ',CONVERT(float,mr.quantity))),N', ')
+            FROM dbo.medicine_returns mr JOIN dbo.dispensation_items di ON di.dispensation_item_id=mr.dispensation_item_id
+            JOIN dbo.prescription_items pi ON pi.prescription_item_id=di.prescription_item_id
+            WHERE di.dispensation_id=due.dispensation_id) AS returnedItems,
+           due.returned_at_utc AS returnedAtUtc,inv.invoice_number AS invoiceNumber,
+           p.payment_number AS paymentNumber,p.payment_method AS paymentMethod,CONVERT(varchar(30),due.amount) AS refundableAmount
+    FROM due JOIN dbo.dispensations d ON d.dispensation_id=due.dispensation_id
+    JOIN dbo.prescriptions rx ON rx.prescription_id=d.prescription_id JOIN dbo.encounters e ON e.encounter_id=rx.encounter_id
+    JOIN dbo.patients pat ON pat.patient_id=rx.patient_id JOIN dbo.payments p ON p.payment_id=due.payment_id
+    LEFT JOIN dbo.invoices inv ON inv.invoice_id=due.invoice_id
+    WHERE due.rn=1 ORDER BY due.returned_at_utc,d.dispensation_id;
+END;
+GO
+CREATE OR ALTER PROCEDURE dbo.sp_clinic_refund_medicine_return
+    @actor_user_id bigint,@dispensation_public_id uniqueidentifier,@amount decimal(19,2),@refund_method varchar(20),
+    @external_transaction_id nvarchar(150)=NULL,@reason nvarchar(500),@idempotency_key uniqueidentifier,
+    @refund_public_id uniqueidentifier OUTPUT
+AS
+BEGIN
+    SET NOCOUNT ON; SET XACT_ABORT ON;
+    DECLARE @dispensation_id bigint,@branch_id bigint,@encounter_id bigint;
+    SELECT @dispensation_id=d.dispensation_id,@branch_id=d.branch_id,@encounter_id=rx.encounter_id
+    FROM dbo.dispensations d JOIN dbo.prescriptions rx ON rx.prescription_id=d.prescription_id
+    WHERE d.public_id=@dispensation_public_id;
+    IF @dispensation_id IS NULL THROW 54122,N'Phiên cấp thuốc không tồn tại.',1;
+    EXEC dbo.sp_assert_permission @actor_user_id,'PAYMENT_REFUND',@branch_id;
+    SET @reason=TRIM(@reason); SET @external_transaction_id=NULLIF(TRIM(@external_transaction_id),N''); SET @refund_public_id=NULL;
+    IF @amount IS NULL OR @amount<=0 OR @idempotency_key IS NULL OR LEN(COALESCE(@reason,N''))<10
+       OR @refund_method IS NULL OR @refund_method NOT IN ('CASH','CARD','BANK_TRANSFER','EWALLET','OTHER')
+       OR (@refund_method<>'CASH' AND @external_transaction_id IS NULL)
+        THROW 54121,N'Thông tin hoàn tiền không hợp lệ.',1;
+    BEGIN TRY
+        BEGIN TRANSACTION;
+        DECLARE @lock int,@resource nvarchar(255)=CONCAT(N'encounter-billing:',@encounter_id);
+        EXEC @lock=sys.sp_getapplock @Resource=@resource,@LockMode='Exclusive',@LockOwner='Transaction',@LockTimeout=10000;
+        IF @lock<0 THROW 54103,N'Đang xử lý khoản thu của lượt khám. Thử lại.',1;
+        IF EXISTS (SELECT 1 FROM dbo.payment_refunds WITH (UPDLOCK,HOLDLOCK) WHERE idempotency_key=@idempotency_key)
+        BEGIN
+            SELECT @refund_public_id=pr.public_id FROM dbo.payment_refunds pr
+            WHERE pr.idempotency_key=@idempotency_key AND pr.amount=@amount AND pr.refund_method=@refund_method
+              AND COALESCE(pr.external_transaction_id,N'')=COALESCE(@external_transaction_id,N'')
+              AND pr.reason=@reason AND pr.refunded_by_user_id=@actor_user_id
+              AND (EXISTS (SELECT 1 FROM dbo.dispensation_prepayments dp
+                           WHERE dp.payment_id=pr.payment_id AND dp.dispensation_id=@dispensation_id)
+                   OR EXISTS (SELECT 1 FROM dbo.payment_allocations pa JOIN dbo.invoices i ON i.invoice_id=pa.invoice_id
+                              WHERE pa.payment_id=pr.payment_id AND i.encounter_id=@encounter_id));
+            IF @refund_public_id IS NULL THROW 54127,N'Khóa thử lại đã dùng với dữ liệu khác.',1;
+            COMMIT TRANSACTION; RETURN;
+        END;
+        -- Khóa hóa đơn trước khi đọc số dư để không hoàn xen giữa một lần thu hoặc hoàn khác.
+        DECLARE @locked_invoice bigint=(SELECT TOP(1) invoice_id FROM dbo.invoices WHERE encounter_id=@encounter_id AND is_active_invoice=1);
+        IF @locked_invoice IS NOT NULL
+        BEGIN
+            SET @resource=CONCAT(N'invoice-payment:',@locked_invoice);
+            EXEC @lock=sys.sp_getapplock @Resource=@resource,@LockMode='Exclusive',@LockOwner='Transaction',@LockTimeout=10000;
+            IF @lock<0 THROW 54103,N'Đang xử lý thanh toán hóa đơn. Thử lại.',1;
+        END;
+        DECLARE @allocation_id bigint,@payment_id bigint,@due decimal(19,2),@refund_id bigint;
+        SELECT TOP(1) @allocation_id=payment_allocation_id,@payment_id=payment_id,@due=amount
+        FROM dbo.fn_medicine_return_refund(@dispensation_id);
+        IF @payment_id IS NULL THROW 54128,N'Không còn tiền phải hoàn cho lần trả thuốc này.',1;
+        IF @amount<>@due THROW 54129,N'Số tiền phải hoàn đã thay đổi.',1;
+        IF @allocation_id IS NOT NULL
+            EXEC dbo.sp_refund_payment_allocation @actor_user_id,@allocation_id,@amount,@refund_method,
+                 @external_transaction_id,@idempotency_key,@reason,@refund_id OUTPUT;
+        ELSE
+        BEGIN
+            DECLARE @business_date date,@number varchar(40);
+            EXEC dbo.sp_get_branch_business_date @branch_id,NULL,@business_date OUTPUT;
+            EXEC dbo.sp_next_document_number @branch_id,'REFUND',@business_date,'HT',@number OUTPUT;
+            INSERT dbo.payment_refunds(refund_number,payment_id,amount,refund_method,status,external_transaction_id,
+                idempotency_key,reason,refunded_by_user_id)
+            VALUES(@number,@payment_id,@amount,@refund_method,'SUCCEEDED',@external_transaction_id,
+                @idempotency_key,@reason,@actor_user_id);
+            SET @refund_id=SCOPE_IDENTITY();
+        END;
+        SELECT @refund_public_id=public_id FROM dbo.payment_refunds WHERE payment_refund_id=@refund_id;
+        DECLARE @entity_id varchar(100)=CONVERT(varchar(36),@refund_public_id),
+                @audit_json nvarchar(max)=CONCAT(N'{"dispensationPublicId":"',CONVERT(varchar(36),@dispensation_public_id),
+                    N'","amount":"',@amount,N'","reason":"',STRING_ESCAPE(@reason,'json'),N'"}');
+        EXEC dbo.sp_write_audit @actor_user_id,@branch_id,'MEDICINE_RETURN_REFUNDED','PAYMENT_REFUND',@entity_id,NULL,@audit_json;
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH IF XACT_STATE()<>0 ROLLBACK TRANSACTION; THROW; END CATCH;
+END;
+GO
+GRANT EXECUTE ON dbo.sp_clinic_return_medicine TO clinic_api_executor;
+GRANT EXECUTE ON dbo.sp_clinic_list_medicine_return_refunds TO clinic_api_executor;
+GRANT EXECUTE ON dbo.sp_clinic_refund_medicine_return TO clinic_api_executor;
 GO

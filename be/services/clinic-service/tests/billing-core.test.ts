@@ -88,6 +88,34 @@ describe('billing API', () => {
     expect(refunded.status).toBe(201); expect(refunded.body.data.publicId).toBe(refundId);
     expect(vi.mocked(repository.refundService).mock.calls[0]?.slice(1, 4)).toEqual([serviceId, body, key]);
   });
+  it('refunds returned medicine with an idempotency key and a written reason', async () => {
+    const { app, repository } = fixture(); const key = randomUUID(); const dispensationId = randomUUID();
+    repository.refundMedicineReturn = vi.fn().mockResolvedValue(refundId);
+    const url = `/api/v1/billing/medicine-return-refunds/${dispensationId}`;
+    const body = { amount: 2000, method: 'CASH', reason: 'Hoàn tiền thuốc đã trả lại' };
+    for (const invalid of [{ ...body, method: 'CARD' }, { ...body, reason: 'ngắn' }, { ...body, amount: 0 }])
+      expect((await request(app).post(url).set(authorization).set('Idempotency-Key', key).send(invalid)).status).toBe(400);
+    expect((await request(app).post(url).set(authorization).send(body)).status).toBe(400);
+    expect(repository.refundMedicineReturn).not.toHaveBeenCalled();
+    const refunded = await request(app).post(url).set(authorization).set('Idempotency-Key', key).send(body);
+    expect(refunded.status).toBe(201); expect(refunded.body.data.publicId).toBe(refundId);
+    expect(vi.mocked(repository.refundMedicineReturn).mock.calls[0]?.slice(1, 4)).toEqual([dispensationId, body, key]);
+  });
+  it('lists medicine refunds for one branch only', async () => {
+    const { app, repository } = fixture(); const id = randomUUID();
+    repository.medicineRefunds = vi.fn().mockResolvedValue([]);
+    expect((await request(app).get('/api/v1/billing/medicine-return-refunds').set(authorization)).status).toBe(400);
+    expect((await request(app).get('/api/v1/billing/medicine-return-refunds').query({ branchPublicId: id }).set(authorization)).status).toBe(200);
+    expect(vi.mocked(repository.medicineRefunds).mock.calls[0]?.[1]).toBe(id);
+  });
+  it.each([[54128, 409, 'MEDICINE_REFUND_DONE'], [54129, 422, 'MEDICINE_REFUND_AMOUNT_CHANGED'], [54127, 409, 'BILLING_CONFLICT'],
+    [54122, 404, 'BILLING_NOT_FOUND'], [54121, 400, 'BILLING_VALIDATION_ERROR'], [51002, 403, 'BILLING_FORBIDDEN']])(
+    'maps medicine refund SQL rejection %i', async (number, status, code) => {
+      const { app, repository } = fixture(); repository.refundMedicineReturn = vi.fn().mockRejectedValue({ number });
+      const response = await request(app).post(`/api/v1/billing/medicine-return-refunds/${randomUUID()}`).set(authorization)
+        .set('Idempotency-Key', randomUUID()).send({ amount: 1000, method: 'CASH', reason: 'Hoàn tiền thuốc đã trả lại' });
+      expect(response.status).toBe(status); expect(response.body.error.code).toBe(code);
+    });
   it.each([[53433, 409, 'SERVICE_REFUND_ORDER_ACTIVE'], [53434, 409, 'SERVICE_REFUND_INVOICED'], [53435, 409, 'SERVICE_REFUND_DONE'],
     [53436, 422, 'SERVICE_REFUND_AMOUNT_CHANGED'], [51002, 403, 'BILLING_FORBIDDEN'], [54003, 404, 'BILLING_NOT_FOUND']])(
     'maps service refund SQL rejection %i', async (number, status, code) => {

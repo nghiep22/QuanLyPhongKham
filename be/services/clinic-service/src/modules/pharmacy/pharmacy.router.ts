@@ -47,6 +47,8 @@ const reverse = z.object({ returnLocationPublicId: guid, disposition: z.enum(['S
         message: 'Xác nhận này chỉ dùng khi hoàn về kho bán.' });
     }
   });
+const medicineReturn = z.object({ quantity, returnLocationPublicId: guid,
+  reason: z.string().trim().min(10).max(500) }).strict();
 const reasonBody = z.object({ reason }).strict();
 
 function validate<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -167,6 +169,11 @@ export function createPharmacyRouter(auth: PrincipalAuthenticator, service: Phar
       input.returnLocationPublicId, input.disposition, input.reason, input.sellableInspectionConfirmed,
       res.locals.requestId));
     success(res, { publicId });
+  }));
+  router.post('/pharmacy/dispensation-items/:itemId/returns', route(async (req, res) => {
+    const input = validate(medicineReturn, req.body); const current = await actor(req, auth);
+    const key = validate(uuid, req.header('idempotency-key')); const itemId = validate(guid, req.params.itemId);
+    success(res, { publicId: await service.run(() => db.returnMedicine(current, itemId, input, key, res.locals.requestId)) }, 201);
   }));
   return router;
 }

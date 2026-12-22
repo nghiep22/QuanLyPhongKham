@@ -487,12 +487,22 @@ export function createApiClient(options: ApiClientOptions) {
         request<import('@clinic/generated-api-types').PharmacyResourceResponse>(
           `/api/v1/pharmacy/dispensation-items/${encodeURIComponent(itemId)}/reverse`,
           { method: 'POST', body: JSON.stringify(body) }),
+      returnMedicine: (itemId: string, body: import('@clinic/generated-api-types').MedicineReturnRequest,
+        idempotencyKey: string) => request<import('@clinic/generated-api-types').PharmacyResourceResponse>(
+        `/api/v1/pharmacy/dispensation-items/${encodeURIComponent(itemId)}/returns`,
+        { method: 'POST', headers: { 'idempotency-key': idempotencyKey }, body: JSON.stringify(body) }),
     },
     billing: {
       branches: () => request<import('@clinic/generated-api-types').BillingBranchListResponse>(
         '/api/v1/billing/branches'),
       workspace: (branchPublicId: string) => request<import('@clinic/generated-api-types').BillingWorkspaceResponse>(
         `/api/v1/billing/workspace?${new URLSearchParams({ branchPublicId })}`),
+      medicineRefunds: (branchPublicId: string) => request<import('@clinic/generated-api-types').MedicineReturnRefundListResponse>(
+        `/api/v1/billing/medicine-return-refunds?${new URLSearchParams({ branchPublicId })}`),
+      refundMedicineReturn: (dispensationId: string, body: import('@clinic/generated-api-types').MedicineReturnRefundRequest,
+        idempotencyKey: string) => request<import('@clinic/generated-api-types').BillingResourceResponse>(
+        `/api/v1/billing/medicine-return-refunds/${encodeURIComponent(dispensationId)}`,
+        { method: 'POST', headers: { 'idempotency-key': idempotencyKey }, body: JSON.stringify(body) }),
       serviceRefunds: (branchPublicId: string) => request<import('@clinic/generated-api-types').ServiceRefundListResponse>(
         `/api/v1/billing/service-refunds?${new URLSearchParams({ branchPublicId })}`),
       refundService: (serviceId: string, body: import('@clinic/generated-api-types').ServiceRefundRequest,

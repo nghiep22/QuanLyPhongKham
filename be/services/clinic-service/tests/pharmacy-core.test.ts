@@ -57,6 +57,26 @@ describe('pharmacy API', () => {
     await expect(service.run(async () => { throw { number: 53328 }; }))
       .rejects.toMatchObject({ status: 422, code: 'PHARMACY_QUANTITY_EXCEEDED' });
   });
+  it('takes back handed-over medicine with a valid quantity, reason and idempotency key', async () => {
+    const { app, repository } = fixture(); const key = randomUUID(); const returnId = randomUUID();
+    repository.returnMedicine = vi.fn().mockResolvedValue(returnId);
+    const url = `/api/v1/pharmacy/dispensation-items/${itemId}/returns`;
+    const body = { quantity: 1.5, returnLocationPublicId: locationId, reason: 'Bệnh nhân trả thuốc thừa' };
+    for (const invalid of [{ ...body, quantity: 0 }, { ...body, quantity: 1.0001 }, { ...body, reason: 'ngắn' }, { ...body, disposition: 'SELLABLE' }])
+      expect((await request(app).post(url).set(authorization).set('Idempotency-Key', key).send(invalid)).status).toBe(400);
+    expect((await request(app).post(url).set(authorization).send(body)).status).toBe(400);
+    expect(repository.returnMedicine).not.toHaveBeenCalled();
+    const result = await request(app).post(url).set(authorization).set('Idempotency-Key', key).send(body);
+    expect(result.status).toBe(201); expect(result.body.data.publicId).toBe(returnId);
+    expect(vi.mocked(repository.returnMedicine).mock.calls[0]?.slice(1, 4)).toEqual([itemId, body, key]);
+  });
+  it.each([[54121, 400, 'PHARMACY_VALIDATION_ERROR'], [54122, 404, 'PHARMACY_NOT_FOUND'], [54123, 409, 'MEDICINE_RETURN_NOT_HANDED_OVER'],
+    [54124, 422, 'MEDICINE_RETURN_QUANTITY_EXCEEDED'], [54125, 409, 'MEDICINE_RETURN_INSURED'], [54126, 422, 'MEDICINE_RETURN_LOCATION'],
+    [54127, 409, 'PHARMACY_CONFLICT'], [54130, 409, 'PHARMACY_ALREADY_HANDED_OVER'], [51002, 403, 'PHARMACY_FORBIDDEN']])(
+    'maps medicine return SQL rejection %i', async (number, status, code) => {
+      const service = new PharmacyService({} as PharmacyRepository);
+      await expect(service.run(async () => { throw { number }; })).rejects.toMatchObject({ status, code });
+    });
   it('requires authentication and returns public identifiers only', async () => {
     const { app } = fixture();
     expect((await request(app).get('/api/v1/pharmacy/branches')).status).toBe(401);

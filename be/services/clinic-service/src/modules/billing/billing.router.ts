@@ -26,7 +26,7 @@ const refund = z.object({ amount: positiveMoney, method, externalTransactionId: 
     if (value.method !== 'CASH' && !value.externalTransactionId)
       context.addIssue({ code: 'custom', path: ['externalTransactionId'], message: 'Mã giao dịch là bắt buộc.' });
   });
-const serviceRefund = refund.safeExtend({ reason: z.string().trim().min(10).max(500) });
+const detailedRefund = refund.safeExtend({ reason: z.string().trim().min(10).max(500) });
 const reasonBody = z.object({ reason: z.string().trim().min(5).max(500) }).strict();
 
 function validate<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -63,9 +63,18 @@ export function createBillingRouter(auth: PrincipalAuthenticator, service: Billi
     success(res, await service.run(() => db.serviceRefunds(current, branchPublicId, res.locals.requestId)));
   }));
   router.post('/billing/service-refunds/:serviceId', route(async (req, res) => {
-    const input = validate(serviceRefund, req.body); const current = await actor(req, auth);
+    const input = validate(detailedRefund, req.body); const current = await actor(req, auth);
     const serviceId = validate(guid, req.params.serviceId);
     success(res, { publicId: await service.run(() => db.refundService(current, serviceId, input, key(req), res.locals.requestId)) }, 201);
+  }));
+  router.get('/billing/medicine-return-refunds', route(async (req, res) => {
+    const { branchPublicId } = validate(branchQuery, req.query); const current = await actor(req, auth);
+    success(res, await service.run(() => db.medicineRefunds(current, branchPublicId, res.locals.requestId)));
+  }));
+  router.post('/billing/medicine-return-refunds/:dispensationId', route(async (req, res) => {
+    const input = validate(detailedRefund, req.body); const current = await actor(req, auth);
+    const dispensationId = validate(guid, req.params.dispensationId);
+    success(res, { publicId: await service.run(() => db.refundMedicineReturn(current, dispensationId, input, key(req), res.locals.requestId)) }, 201);
   }));
   router.get('/invoices/:invoiceId', route(async (req, res) => {
     const current = await actor(req, auth); const invoiceId = validate(guid, req.params.invoiceId);

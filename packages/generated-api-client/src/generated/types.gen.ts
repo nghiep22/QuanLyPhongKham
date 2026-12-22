@@ -1593,6 +1593,41 @@ export type ClinicalServiceCancellationRequest = {
     reason: string;
 };
 
+export type MedicineReturnRequest = {
+    quantity: number;
+    returnLocationPublicId: string;
+    reason: string;
+};
+
+export type MedicineReturnRefund = {
+    /**
+     * Dispensation the medicine was handed over from
+     */
+    publicId: string;
+    encounterCode: string;
+    patientCode: string;
+    patientName: string;
+    returnedItems: string;
+    returnedAtUtc: string;
+    invoiceNumber: string | null;
+    paymentNumber: string;
+    paymentMethod: 'CASH' | 'CARD' | 'BANK_TRANSFER' | 'EWALLET' | 'OTHER';
+    refundableAmount: string;
+};
+
+export type MedicineReturnRefundListResponse = {
+    data: Array<MedicineReturnRefund>;
+    meta: ResponseMeta;
+    requestId: RequestId;
+};
+
+export type MedicineReturnRefundRequest = {
+    amount: number;
+    method: 'CASH' | 'CARD' | 'BANK_TRANSFER' | 'EWALLET' | 'OTHER';
+    externalTransactionId?: string | null;
+    reason: string;
+};
+
 export type ServiceRefund = {
     publicId: string;
     encounterCode: string;
@@ -2608,6 +2643,7 @@ export type PrescriptionDetail = PharmacyPrescriptionSummary & {
         locationPublicId: string;
         openedAtUtc: string;
         completedAtUtc: string | null;
+        handedOverAtUtc: string | null;
     }>;
     dispensedItems: Array<{
         publicId: string;
@@ -2619,6 +2655,10 @@ export type PrescriptionDetail = PharmacyPrescriptionSummary & {
         unitPrice: string;
         dispensedAtUtc: string;
         reversed: boolean;
+        /**
+         * Quantity the patient returned after handover
+         */
+        returnedQuantity: string;
         allergyOverrideReason: string | null;
     }>;
     drugAllergies: Array<{
@@ -2860,6 +2900,8 @@ export type InvoiceRefund = {
 export type InvoiceDetail = InvoiceSummary & {
     unappliedPrepaymentAmount?: MoneyDecimal;
     estimatedBalanceDue?: MoneyDecimal;
+    creditAmount?: MoneyDecimal;
+    refundDueAmount?: MoneyDecimal;
     supersedesInvoicePublicId: string | null;
     subtotalAmount: MoneyDecimal;
     discountAmount: MoneyDecimal;
@@ -9222,6 +9264,59 @@ export type ReversePharmacyDispensationItemResponses = {
 
 export type ReversePharmacyDispensationItemResponse = ReversePharmacyDispensationItemResponses[keyof ReversePharmacyDispensationItemResponses];
 
+export type ReturnHandedOverMedicineData = {
+    body: MedicineReturnRequest;
+    headers: {
+        /**
+         * UUID that makes retries with the same operation payload return the original result.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        itemId: string;
+    };
+    query?: never;
+    url: '/api/v1/pharmacy/dispensation-items/{itemId}/returns';
+};
+
+export type ReturnHandedOverMedicineErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The requested resource does not exist in the caller's scope.
+     */
+    404: ApiErrorResponse;
+    /**
+     * The operation conflicts with uniqueness, concurrency, or account safety rules.
+     */
+    409: ApiErrorResponse;
+    /**
+     * Quantity exceeds what the patient still holds, or the location is not a quarantine area; nothing was recorded.
+     */
+    422: ApiErrorResponse;
+};
+
+export type ReturnHandedOverMedicineError = ReturnHandedOverMedicineErrors[keyof ReturnHandedOverMedicineErrors];
+
+export type ReturnHandedOverMedicineResponses = {
+    /**
+     * Return recorded or replayed idempotently.
+     */
+    201: PharmacyResourceResponse;
+};
+
+export type ReturnHandedOverMedicineResponse = ReturnHandedOverMedicineResponses[keyof ReturnHandedOverMedicineResponses];
+
 export type ListBillingBranchesData = {
     body?: never;
     path?: never;
@@ -9338,6 +9433,98 @@ export type RefundServicePrepaymentResponses = {
 };
 
 export type RefundServicePrepaymentResponse = RefundServicePrepaymentResponses[keyof RefundServicePrepaymentResponses];
+
+export type ListMedicineReturnRefundsData = {
+    body?: never;
+    path?: never;
+    query: {
+        branchPublicId: string;
+    };
+    url: '/api/v1/billing/medicine-return-refunds';
+};
+
+export type ListMedicineReturnRefundsErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The requested resource does not exist in the caller's scope.
+     */
+    404: ApiErrorResponse;
+};
+
+export type ListMedicineReturnRefundsError = ListMedicineReturnRefundsErrors[keyof ListMedicineReturnRefundsErrors];
+
+export type ListMedicineReturnRefundsResponses = {
+    /**
+     * Dispensations with a refund due, oldest return first.
+     */
+    200: MedicineReturnRefundListResponse;
+};
+
+export type ListMedicineReturnRefundsResponse = ListMedicineReturnRefundsResponses[keyof ListMedicineReturnRefundsResponses];
+
+export type RefundMedicineReturnData = {
+    body: MedicineReturnRefundRequest;
+    headers: {
+        /**
+         * UUID that makes retries with the same operation payload return the original result.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        dispensationId: string;
+    };
+    query?: never;
+    url: '/api/v1/billing/medicine-return-refunds/{dispensationId}';
+};
+
+export type RefundMedicineReturnErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The requested resource does not exist in the caller's scope.
+     */
+    404: ApiErrorResponse;
+    /**
+     * The operation conflicts with uniqueness, concurrency, or account safety rules.
+     */
+    409: ApiErrorResponse;
+    /**
+     * Confirmed amount differs from the remaining amount; no refund was recorded.
+     */
+    422: ApiErrorResponse;
+};
+
+export type RefundMedicineReturnError = RefundMedicineReturnErrors[keyof RefundMedicineReturnErrors];
+
+export type RefundMedicineReturnResponses = {
+    /**
+     * Refund recorded or replayed idempotently.
+     */
+    201: BillingResourceResponse;
+};
+
+export type RefundMedicineReturnResponse = RefundMedicineReturnResponses[keyof RefundMedicineReturnResponses];
 
 export type GetBillingWorkspaceData = {
     body?: never;

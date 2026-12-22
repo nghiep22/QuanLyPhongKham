@@ -12,6 +12,7 @@ import { invoicePrintDocument, openPrintDocument, paymentReceiptPrintDocument, r
 import { CollapsiblePanel } from '../../shared/ui/collapsible-panel'
 import { useAuth } from '../auth/auth-context'
 import { getAdminAccess } from '../auth/admin-access'
+import { MedicineRefundPanel } from './medicine-refund-panel'
 import { ServiceRefundPanel } from './service-refund-panel'
 import { workflowUrl } from '../../shared/workflow-url'
 
@@ -254,7 +255,8 @@ export function BillingPage() {
         clearPendingOperation(operation.scope); setReconciledScope(''); setError(null)
       }} />
     {selectedBranch && user?.permissions.includes('PAYMENT_REFUND')
-      && <ServiceRefundPanel key={selectedBranch} branchId={selectedBranch} userId={user.publicId} />}
+      && <div key={selectedBranch}><ServiceRefundPanel branchId={selectedBranch} userId={user.publicId} />
+        <MedicineRefundPanel branchId={selectedBranch} userId={user.publicId} /></div>}
     {workspace.isLoading ? <section className="panel page-state">Đang tải dữ liệu thu ngân…</section>
       : workspace.error ? <section className="panel error-state page-state">{message(workspace.error)}</section>
         : data && <>
@@ -301,8 +303,10 @@ export function BillingPage() {
                         <div><span>Bảo hiểm</span><strong>{money(bill.insuranceAmount)}</strong></div>
                         <div><span>Đã thu ròng</span><strong>{money(Number(bill.paidAmount) - Number(bill.refundedAmount))}</strong></div>
                         <div><span>{bill.status === 'DRAFT' ? 'Dự kiến còn thu' : 'Còn phải thu'}</span><strong>{money(bill.status === 'DRAFT' ? bill.estimatedBalanceDue ?? bill.balanceDue : bill.balanceDue)}</strong></div></div>
+                      {Number(bill.creditAmount ?? 0) > 0 && <p role="status">Ghi giảm do trả thuốc sau phát hành: <strong>{money(bill.creditAmount!)}</strong>.
+                        {Number(bill.refundDueAmount ?? 0) > 0 && <> Còn phải hoàn <strong>{money(bill.refundDueAmount!)}</strong> tại mục “Hoàn tiền thuốc trả lại”.</>}</p>}
                       {bill.status === 'DRAFT' && <div role="status"><p>Đã thu trước chờ đối trừ: <strong>{money(bill.unappliedPrepaymentAmount ?? '0')}</strong>. Khoản này được đối trừ khi phát hành.</p>
-                        {Number(bill.unappliedPrepaymentAmount ?? 0) > Number(bill.balanceDue) && <p className="form-error">Khoản thu trước vượt chi phí. Hoàn phần dư trước khi phát hành: chỉ định đã hủy hoàn tại mục “Hoàn tiền chỉ định đã hủy”, khoản khác hoàn tại tiếp nhận.</p>}</div>}
+                        {Number(bill.unappliedPrepaymentAmount ?? 0) > Number(bill.balanceDue) && <p className="form-error">Khoản thu trước vượt chi phí. Hoàn phần dư trước khi phát hành: chỉ định đã hủy hoàn tại mục “Hoàn tiền chỉ định đã hủy”, thuốc đã trả hoàn tại mục “Hoàn tiền thuốc trả lại”, khoản khác hoàn tại tiếp nhận.</p>}</div>}
                       <h3>Khoản thu</h3>{bill.items.map((item) => <article className="clinical-record" key={item.publicId}>
                         <strong>{item.name}</strong><p>{item.type} · {Number(item.quantity).toLocaleString('vi-VN')} × {money(item.unitPrice)}</p>
                         <small>Giảm {money(item.discountAmount)} · Thành tiền {money(item.lineTotal)}</small></article>)}

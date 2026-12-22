@@ -14,6 +14,7 @@ import { CollapsiblePanel } from '../../shared/ui/collapsible-panel'
 import { workflowUrl } from '../../shared/workflow-url'
 import { dispensingLots, dispensingLimit } from './dispensing-rules'
 import { MedicineHandoverPanel } from './medicine-handover-panel'
+import { MedicineReturnForm } from './medicine-return-form'
 
 function message(error: unknown) {
   if (!(error instanceof ApiClientError)) return error instanceof Error ? error.message : 'Không thể kết nối hệ thống. Hãy thử lại.'
@@ -416,11 +417,16 @@ export function PharmacyPage() {
                     </section>}
                     {canDispense && <MedicineHandoverPanel key={rx.publicId} branchId={selectedBranch} prescriptionId={rx.publicId} busy={busy} run={run} />}
                     {!!rx.dispensedItems.length && <CollapsiblePanel title="Lịch sử soạn thuốc" detail={`${rx.dispensedItems.length} dòng soạn`} defaultOpen={false} scrollable>
-                      {rx.dispensedItems.map((line) => <article className="clinical-record" key={line.publicId}>
+                      {rx.dispensedItems.map((line) => { const returned = Number(line.returnedQuantity)
+                        const held = Math.round((Number(line.quantity) - returned) * 1000) / 1000
+                        const handedOver = Boolean(rx.dispensations.find((session) => session.publicId === line.dispensationPublicId)?.handedOverAtUtc)
+                        return <article className="clinical-record" key={line.publicId}>
                         <strong>Lô {line.batchNumber} · {amount(line.quantity)} × {amount(line.unitPrice)} ₫</strong>
-                        <p>{line.reversed ? 'Đã đảo' : 'Đang hiệu lực'}</p>
+                        <p>{line.reversed ? 'Đã đảo' : handedOver ? 'Đã giao cho bệnh nhân' : 'Đang hiệu lực'}{returned > 0 && ` · Đã trả lại ${amount(returned)}`}</p>
                         {line.allergyOverrideReason && <small>Đã xác nhận dị ứng lúc cấp: {line.allergyOverrideReason}</small>}
-                        {canDispense && !line.reversed && <div className="action-row">
+                        {canDispense && user && handedOver && held > 0 && <MedicineReturnForm itemId={line.publicId} userId={user.publicId} held={held}
+                          quarantineId={quarantineId} busy={Boolean(busy)} run={run} reload={() => prescription.refetch({ throwOnError: true })} />}
+                        {canDispense && !line.reversed && !handedOver && <div className="action-row">
                           <button type="button" className="secondary" disabled={Boolean(busy)}
                             onClick={() => reverseToSellable(line)}>Hoàn về kho bán sau kiểm tra</button>
                           {quarantineId && <button type="button" className="secondary" disabled={Boolean(busy)}
@@ -429,7 +435,7 @@ export function PharmacyPage() {
                                 { returnLocationPublicId: quarantineId, disposition: 'QUARANTINE', reason: why,
                                   sellableInspectionConfirmed: false })) }}>Đảo vào cách ly</button>}
                         </div>}
-                      </article>)}</CollapsiblePanel>}
+                      </article> })}</CollapsiblePanel>}
                   </>}</div></div>
           {canInventory && <><CollapsiblePanel title="Nhập kho" defaultOpen={false}>
             <form className="clinical-form-grid" onSubmit={(event) => void receive(event)}>

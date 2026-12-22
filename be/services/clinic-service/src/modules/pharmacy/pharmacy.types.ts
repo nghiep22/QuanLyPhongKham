@@ -27,10 +27,10 @@ export type PrescriptionDetail = PrescriptionSummary & {
     dose: string; frequency: string; durationDays: number | null; timingInstruction: string | null;
     usageInstruction: string; allergenNames: string[]; allergyOverrideReason: string | null }>;
   dispensations: Array<{ publicId: string; code: string; status: string; locationPublicId: string;
-    openedAtUtc: string; completedAtUtc: string | null }>;
+    openedAtUtc: string; completedAtUtc: string | null; handedOverAtUtc: string | null }>;
   dispensedItems: Array<{ publicId: string; dispensationPublicId: string; prescriptionItemPublicId: string;
     batchPublicId: string; batchNumber: string; quantity: string; unitPrice: string;
-    dispensedAtUtc: string; reversed: boolean; allergyOverrideReason: string | null }>;
+    dispensedAtUtc: string; reversed: boolean; returnedQuantity: string; allergyOverrideReason: string | null }>;
   drugAllergies: Array<{ allergenName: string; severity: string; reaction: string | null }>;
   allergyAlerts: Array<{ prescriptionItemPublicId: string; medicinePublicId: string; medicineName: string;
     allergenName: string; severity: string; reaction: string | null; prescribingOverrideReason: string | null }>;
@@ -39,6 +39,7 @@ export type ReconciliationDifference = { locationPublicId: string; batchPublicId
   batchNumber: string; balanceQuantity: string; ledgerQuantity: string };
 export type MedicineInput = { code: string; genericName: string; activeIngredient: string; strength: string;
   dosageForm: string; route: string; baseUnit: string; salePrice: number; allergenNames: string[] };
+export type MedicineReturnInput = { quantity: number; returnLocationPublicId: string; reason: string };
 export type BatchInput = { branchPublicId: string; medicinePublicId: string; batchNumber: string;
   expiryDate: string; purchasePrice: number; salePrice: number };
 export type PrescriptionInput = { validDays: number; clinicalNotes?: string | null;
@@ -72,5 +73,7 @@ export interface PharmacyRepository {
   reverse(actor: ClinicPrincipal, dispensationItemId: string, returnLocationId: string,
     disposition: 'SELLABLE' | 'QUARANTINE', reason: string, sellableInspectionConfirmed: boolean,
     requestId: string): Promise<string>;
+  returnMedicine(actor: ClinicPrincipal, dispensationItemId: string, input: MedicineReturnInput,
+    idempotencyKey: string, requestId: string): Promise<string>;
   reconcile(actor: ClinicPrincipal, branchId: string, requestId: string): Promise<ReconciliationDifference[]>;
 }

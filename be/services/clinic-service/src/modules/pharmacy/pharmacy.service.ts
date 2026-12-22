@@ -28,11 +28,19 @@ export class PharmacyService {
         throw new HttpError(409, 'PHARMACY_ENCOUNTER_CANCELLED', 'Lượt khám đã hủy. Không cấp thuốc theo đơn này.');
       if (code === 53432)
         throw new HttpError(409, 'PHARMACY_INSURANCE_EXCEEDS_TOTAL', 'Phần bảo hiểm trên hóa đơn nháp lớn hơn tổng tiền sau khi trả thuốc. Thu ngân cần giảm phần bảo hiểm trước.');
+      const returns: Record<number, [number, string, string]> = {
+        54123: [409, 'MEDICINE_RETURN_NOT_HANDED_OVER', 'Thuốc chưa giao cho bệnh nhân. Dùng chức năng đảo cấp phát thay cho trả thuốc.'],
+        54124: [422, 'MEDICINE_RETURN_QUANTITY_EXCEEDED', 'Số lượng trả vượt số bệnh nhân còn giữ. Tải lại và đối chiếu.'],
+        54125: [409, 'MEDICINE_RETURN_INSURED', 'Hóa đơn có phần bảo hiểm nên chưa thể nhận trả tự động. Chưa có thay đổi nào được ghi; báo thu ngân xử lý riêng.'],
+        54126: [422, 'MEDICINE_RETURN_LOCATION', 'Thuốc đã giao phải trả vào khu cách ly đang hoạt động của chi nhánh.'],
+        54130: [409, 'PHARMACY_ALREADY_HANDED_OVER', 'Thuốc đã giao cho bệnh nhân. Dùng chức năng nhận trả thuốc.'],
+      };
+      if (code !== undefined && returns[code]) throw new HttpError(...returns[code]);
       if (code === 53328)
         throw new HttpError(422, 'PHARMACY_QUANTITY_EXCEEDED', 'Số lượng cấp vượt số lượng còn lại của dòng kê. Nhập lại số lượng.');
       if (code === 51001 || code === 51002 || [53301, 53303, 53306, 53312].includes(code ?? 0))
         throw new HttpError(403, 'PHARMACY_FORBIDDEN', 'Bạn không có quyền thao tác tại chi nhánh hoặc đơn thuốc này.');
-      if ([53902, 53903, 53905, 53907, 53908, 53911, 53913, 53914, 53915, 53916].includes(code ?? 0))
+      if ([53902, 53903, 53905, 53907, 53908, 53911, 53913, 53914, 53915, 53916, 54122].includes(code ?? 0))
         throw new HttpError(404, 'PHARMACY_NOT_FOUND', 'Không tìm thấy tài nguyên nhà thuốc.');
       if (code === 53910 || code === 53923)
         throw new HttpError(409, 'PHARMACY_ALLERGY_CONFLICT', code === 53910
@@ -42,11 +50,11 @@ export class PharmacyService {
         53314, 53315, 53317, 53318, 53319, 53320, 53321, 53322, 53323, 53325, 53326,
         53327, 53328, 53329, 53330, 53331, 53332, 53333, 53334, 53335, 53336, 53340,
         53341, 53342, 53344, 53345, 53347, 53348, 53353, 53354, 53355, 53922, 52045,
-        52046, 52047, 52048, 52049, 52063, 52064, 52065, 52066].includes(code ?? 0))
+        52046, 52047, 52048, 52049, 52063, 52064, 52065, 52066, 54103, 54127].includes(code ?? 0))
         throw new HttpError(409, 'PHARMACY_CONFLICT',
           'Trạng thái đơn, lô hoặc tồn kho vừa thay đổi hoặc chưa đủ điều kiện. Hãy tải lại.');
       if ([53904, 53906, 53909, 53918, 53921, 53300, 53305, 53310, 53311, 53316, 53324,
-        53337, 53338, 53343, 53346, 53352].includes(code ?? 0))
+        53337, 53338, 53343, 53346, 53352, 54121].includes(code ?? 0))
         throw new HttpError(400, 'PHARMACY_VALIDATION_ERROR', 'Dữ liệu nhà thuốc không hợp lệ.');
       throw error;
     }

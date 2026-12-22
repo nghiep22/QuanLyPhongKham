@@ -1,5 +1,22 @@
 # Database
 
+## Trả thuốc sau khi giao và hoàn tiền
+
+Áp dụng sau `20261222_service_result_correction.sql` và trước khi chạy bản API mới, vì API gọi các thủ tục mới. Baseline đã chứa thay đổi.
+
+```powershell
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -I -f 65001 -i .\be\database\migrations\20261222_medicine_returns.sql
+npx tsx be/database/tests/medicine-returns.test.mts
+```
+
+- Nhà thuốc nhận trả theo từng dòng đã giao, trả được nhiều lần nhưng không quá số bệnh nhân còn giữ. Thuốc luôn vào khu cách ly. Trước khi giao vẫn dùng đảo cấp phát; sau khi giao thì đảo bị chặn.
+- Chưa có hóa đơn: hóa đơn sau này chỉ tính số còn giữ. Đang nháp: dòng thuốc giảm ngay. Đã phát hành: hóa đơn giữ nguyên, phần trả ghi giảm trong `medicine_returns`.
+- Thu ngân hoàn tiền ở bước riêng, cần quyền `PAYMENT_REFUND`. Số phải hoàn tính từ số dư thật và phải khớp khi ghi nhận.
+- Hóa đơn đã phát hành có phần bảo hiểm bị chặn nhận trả, vì hệ thống chưa lưu phần bảo hiểm của từng thuốc.
+- Nhận trả không mở lại đơn để cấp tiếp. Báo cáo doanh thu trừ phần ghi giảm vào ngày trả.
+
+`PREVIEW_MIGRATION=1` nạp thử migration trong transaction rồi rollback. File rollback từ chối chạy khi đã có phiếu trả.
+
 ## Đính chính kết quả dịch vụ
 
 Áp dụng sau `20261222_service_order_cancellation.sql` và trước khi chạy bản API mới, vì API đọc các cột mới. Baseline đã chứa thay đổi.

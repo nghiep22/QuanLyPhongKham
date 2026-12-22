@@ -3548,6 +3548,35 @@ paths:
               schema: { $ref: '#/components/schemas/PharmacyResourceResponse' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/pharmacy/dispensation-items/{itemId}/returns:
+    post:
+      operationId: returnHandedOverMedicine
+      summary: Take back part or all of a handed-over medicine line into quarantine
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+        - { name: itemId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MedicineReturnRequest' }
+      responses:
+        '201':
+          description: Return recorded or replayed idempotently.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PharmacyResourceResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422':
+          description: Quantity exceeds what the patient still holds, or the location is not a quarantine area; nothing was recorded.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiErrorResponse' }
   /api/v1/billing/branches:
     get:
       operationId: listBillingBranches
@@ -3589,6 +3618,51 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/ServiceRefundRequest' }
+      responses:
+        '201':
+          description: Refund recorded or replayed idempotently.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingResourceResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422':
+          description: Confirmed amount differs from the remaining amount; no refund was recorded.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiErrorResponse' }
+  /api/v1/billing/medicine-return-refunds:
+    get:
+      operationId: listMedicineReturnRefunds
+      summary: List money still owed to patients who returned medicine after handover
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/BranchPublicIdQuery' }]
+      responses:
+        '200':
+          description: Dispensations with a refund due, oldest return first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MedicineReturnRefundListResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/billing/medicine-return-refunds/{dispensationId}:
+    post:
+      operationId: refundMedicineReturn
+      summary: Refund the listed amount for returned medicine from its original payment
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+        - { name: dispensationId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MedicineReturnRefundRequest' }
       responses:
         '201':
           description: Refund recorded or replayed idempotently.
@@ -7128,6 +7202,47 @@ components:
       required: [reason]
       properties:
         reason: { type: string, minLength: 10, maxLength: 500 }
+    MedicineReturnRequest:
+      type: object
+      additionalProperties: false
+      required: [quantity, returnLocationPublicId, reason]
+      properties:
+        quantity: { type: number, exclusiveMinimum: 0, maximum: 999999999, multipleOf: 0.001 }
+        returnLocationPublicId: { type: string, format: uuid }
+        reason: { type: string, minLength: 10, maxLength: 500 }
+    MedicineReturnRefund:
+      type: object
+      additionalProperties: false
+      required: [publicId, encounterCode, patientCode, patientName, returnedItems, returnedAtUtc, invoiceNumber,
+        paymentNumber, paymentMethod, refundableAmount]
+      properties:
+        publicId: { type: string, format: uuid, description: Dispensation the medicine was handed over from }
+        encounterCode: { type: string }
+        patientCode: { type: string }
+        patientName: { type: string }
+        returnedItems: { type: string }
+        returnedAtUtc: { type: string, format: date-time }
+        invoiceNumber: { type: [string, 'null'] }
+        paymentNumber: { type: string }
+        paymentMethod: { type: string, enum: [CASH, CARD, BANK_TRANSFER, EWALLET, OTHER] }
+        refundableAmount: { type: string }
+    MedicineReturnRefundListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta, requestId]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/MedicineReturnRefund' } }
+        meta: { $ref: '#/components/schemas/ResponseMeta' }
+        requestId: { $ref: '#/components/schemas/RequestId' }
+    MedicineReturnRefundRequest:
+      type: object
+      additionalProperties: false
+      required: [amount, method, reason]
+      properties:
+        amount: { type: number, exclusiveMinimum: 0, maximum: 999999999999, multipleOf: 0.01 }
+        method: { type: string, enum: [CASH, CARD, BANK_TRANSFER, EWALLET, OTHER] }
+        externalTransactionId: { type: [string, 'null'], minLength: 1, maxLength: 150 }
+        reason: { type: string, minLength: 10, maxLength: 500 }
     ServiceRefund:
       type: object
       additionalProperties: false
@@ -8648,7 +8763,7 @@ components:
               type: array
               items:
                 type: object
-                required: [publicId, code, status, locationPublicId, openedAtUtc, completedAtUtc]
+                required: [publicId, code, status, locationPublicId, openedAtUtc, completedAtUtc, handedOverAtUtc]
                 properties:
                   publicId: { type: string, format: uuid }
                   code: { type: string }
@@ -8656,11 +8771,12 @@ components:
                   locationPublicId: { type: string, format: uuid }
                   openedAtUtc: { type: string, format: date-time }
                   completedAtUtc: { type: [string, 'null'], format: date-time }
+                  handedOverAtUtc: { type: [string, 'null'], format: date-time }
             dispensedItems:
               type: array
               items:
                 type: object
-                required: [publicId, dispensationPublicId, prescriptionItemPublicId, batchPublicId, batchNumber, quantity, unitPrice, dispensedAtUtc, reversed, allergyOverrideReason]
+                required: [publicId, dispensationPublicId, prescriptionItemPublicId, batchPublicId, batchNumber, quantity, unitPrice, dispensedAtUtc, reversed, returnedQuantity, allergyOverrideReason]
                 properties:
                   publicId: { type: string, format: uuid }
                   dispensationPublicId: { type: string, format: uuid }
@@ -8671,6 +8787,7 @@ components:
                   unitPrice: { type: string }
                   dispensedAtUtc: { type: string, format: date-time }
                   reversed: { type: boolean }
+                  returnedQuantity: { type: string, description: Quantity the patient returned after handover }
                   allergyOverrideReason: { type: [string, 'null'] }
             drugAllergies:
               type: array
@@ -8960,6 +9077,8 @@ components:
           properties:
             unappliedPrepaymentAmount: { $ref: '#/components/schemas/MoneyDecimal' }
             estimatedBalanceDue: { $ref: '#/components/schemas/MoneyDecimal' }
+            creditAmount: { $ref: '#/components/schemas/MoneyDecimal' }
+            refundDueAmount: { $ref: '#/components/schemas/MoneyDecimal' }
             supersedesInvoicePublicId: { type: [string, 'null'], format: uuid }
             subtotalAmount: { $ref: '#/components/schemas/MoneyDecimal' }
             discountAmount: { $ref: '#/components/schemas/MoneyDecimal' }
