@@ -98,7 +98,10 @@ try {
   await actor(ids.labId);
   await finalize(ids.labId);
   const after = await workspace(ids.labId);
-  assert.equal((after.recordsets as unknown as unknown[][])[2].length, 0, 'completed result leaves the pending work list');
+  const finished = (after.recordsets as unknown as Array<Array<Record<string, unknown>>>)[2];
+  assert.equal(finished.filter((row) => row.status !== 'COMPLETED').length, 0, 'completed result leaves the pending work');
+  // Kết quả do chính kỹ thuật viên nhập vẫn hiện để đính chính khi lượt còn đang khám.
+  assert.deepEqual(finished.map((row) => [row.status, row.resultSummary, row.resultVersion]), [['COMPLETED', 'QA result', 1]]);
   await actor(ids.adminId);
   const bill = await transaction.request().input('actor_user_id', sql.BigInt, ids.adminId)
     .input('invoice_public_id', sql.UniqueIdentifier, ids.invoiceId).execute('dbo.sp_clinic_get_invoice');

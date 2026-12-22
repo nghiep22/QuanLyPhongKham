@@ -3,6 +3,10 @@ import type { ClinicalEncounterDetail } from '@clinic/generated-api-types'
 import { apiClient } from '../../shared/api/client'
 type Action = (label: string, operation: () => Promise<unknown>) => Promise<boolean>
 
+function resultText(result: { summary: string | null; conclusion: string | null; result?: unknown }) {
+  return [result.summary, result.conclusion, result.result ? JSON.stringify(result.result) : null].filter(Boolean).join(' · ')
+}
+
 export function ClinicalServiceResultRow({ service, open, busy, run, onDirtyChange, onCancel }: {
   service: ClinicalEncounterDetail['services'][number]; open: boolean; busy: string; run: Action
   onDirtyChange: (id: string, dirty: boolean) => void
@@ -12,9 +16,22 @@ export function ClinicalServiceResultRow({ service, open, busy, run, onDirtyChan
   const [checkedReceipt, setCheckedReceipt] = useState('')
   const paymentRequired = service.requiresPrepayment || (service.type !== 'CONSULTATION' && Number(service.quantity) * Number(service.unitPrice) > 0)
   const [structuredValues, setStructuredValues] = useState<Record<string, string | boolean>>({})
-  const dirty = Boolean(summary || conclusion || Object.values(structuredValues).some((value) => value !== ''))
+  const [correction, setCorrection] = useState<{ resultId: string; original: unknown } | null>(null)
+  const [reason, setReason] = useState('')
+  const dirty = Boolean(correction || summary || conclusion || Object.values(structuredValues).some((value) => value !== ''))
   useEffect(() => { onDirtyChange(service.publicId, dirty) }, [dirty, onDirtyChange, service.publicId])
   useEffect(() => () => onDirtyChange(service.publicId, false), [onDirtyChange, service.publicId])
+  const reset = () => { setSummary(''); setConclusion(''); setStructuredValues({}); setCorrection(null); setReason('') }
+  const startCorrection = () => {
+    const current = service.result
+    if (!current) return
+    const values = current.result && typeof current.result === 'object' && !Array.isArray(current.result)
+      ? current.result as Record<string, unknown> : {}
+    setSummary(current.summary ?? ''); setConclusion(current.conclusion ?? ''); setReason('')
+    setStructuredValues(Object.fromEntries(Object.entries(values).filter(([, value]) => value != null)
+      .map(([name, value]) => [name, typeof value === 'boolean' ? value : String(value)])))
+    setCorrection({ resultId: current.publicId, original: current.result })
+  }
   const finalize = async (event: FormEvent) => {
     event.preventDefault()
     const result: Record<string, unknown> = {}
@@ -26,10 +43,13 @@ export function ClinicalServiceResultRow({ service, open, busy, run, onDirtyChan
         result[name] = field.type === 'number' || field.type === 'integer' ? Number(raw) : raw.trim()
       }
     }
-    if (await run('Chốt kết quả', () => apiClient.clinical.finalizeResult(service.publicId, {
-      summary: summary.trim() || null, conclusion: conclusion.trim() || null,
-      ...(Object.keys(result).length ? { result } : {}),
-    }))) { setSummary(''); setConclusion(''); setStructuredValues({}) }
+    // Dịch vụ không có schema: giữ nguyên dữ liệu có cấu trúc cũ vì form không hiển thị được để sửa.
+    const structured = correction && !service.resultSchema ? correction.original as Record<string, unknown> | null : result
+    const body = { summary: summary.trim() || null, conclusion: conclusion.trim() || null,
+      ...(structured && Object.keys(structured).length ? { result: structured } : {}) }
+    if (await run(correction ? 'Đính chính kết quả' : 'Chốt kết quả', () => correction
+      ? apiClient.clinical.correctResult(service.publicId, { ...body, expectedResultId: correction.resultId, reason: reason.trim() })
+      : apiClient.clinical.finalizeResult(service.publicId, body))) reset()
   }
   const cancelled = service.status === 'CANCELLED'
   const cancelOrder = () => {
@@ -49,9 +69,17 @@ export function ClinicalServiceResultRow({ service, open, busy, run, onDirtyChan
     {paymentRequired && !cancelled && <p className={service.prepaymentNumber ? 'form-success' : 'workflow-hint'}>
       {service.prepaymentNumber ? `Đã thanh toán · phiếu thu ${service.prepaymentNumber}`
         : 'Chờ quầy tiếp nhận ghi nhận tiền và đóng dấu phiếu chỉ định.'}</p>}
-    {service.result && <div className="clinical-record">Kết quả đã xác nhận · phiên bản {service.result.version}: {' '}
-      {service.result.summary || service.result.conclusion || JSON.stringify(service.result.result)}</div>}
-    {open && service.type !== 'CONSULTATION' && !service.result && service.status !== 'CANCELLED' &&
+    {service.result && <div className="clinical-record">
+      <p>{service.result.version > 1 ? 'Kết quả đã đính chính' : 'Kết quả đã xác nhận'} · phiên bản {service.result.version}
+        {' · '}{service.result.enteredBy}: {resultText(service.result)}</p>
+      {service.result.correctionReason && <p>Lý do đính chính: {service.result.correctionReason}</p>}
+      {service.result.previousVersions.length > 0 && <details><summary>Các phiên bản trước</summary>
+        {service.result.previousVersions.map((entry) => <p key={entry.publicId}>Phiên bản {entry.version} · {entry.enteredBy}
+          {' · '}{new Date(entry.finalizedAtUtc).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}: {resultText(entry)}
+          {entry.correctionReason && ` · Lý do đính chính: ${entry.correctionReason}`}</p>)}</details>}
+      {open && !correction && service.status === 'COMPLETED' && <button type="button" className="secondary" disabled={Boolean(busy)}
+        onClick={startCorrection}>Đính chính kết quả</button>}</div>}
+    {open && service.type !== 'CONSULTATION' && (!service.result || correction) && service.status !== 'CANCELLED' &&
       <form className="clinical-notes" onSubmit={(event) => void finalize(event)}>
         <label>Tóm tắt kết quả<textarea maxLength={10000} rows={2} value={summary} onChange={(event) => setSummary(event.target.value)} /></label>
         <label>Kết luận<textarea maxLength={10000} rows={2} value={conclusion} onChange={(event) => setConclusion(event.target.value)} /></label>
@@ -75,13 +103,16 @@ export function ClinicalServiceResultRow({ service, open, busy, run, onDirtyChan
               value={String(structuredValues[name] ?? '')}
               onChange={(event) => setStructuredValues((current) => ({ ...current, [name]: event.target.value }))} /></label>
           })}</fieldset>}
-        {paymentRequired && service.prepaymentNumber && <label className="checkbox"><input type="checkbox"
+        {correction && <label>Lý do đính chính<input required minLength={10} maxLength={500} value={reason}
+          onChange={(event) => setReason(event.target.value)} /></label>}
+        {!correction && paymentRequired && service.prepaymentNumber && <label className="checkbox"><input type="checkbox"
           checked={checkedReceipt === service.prepaymentNumber} disabled={Boolean(busy)}
           onChange={(event) => setCheckedReceipt(event.target.checked ? service.prepaymentNumber! : '')} />
           Đã đối chiếu phiếu {service.prepaymentNumber} có dấu đỏ đã thanh toán tại lễ tân</label>}
-        <button type="submit" disabled={Boolean(busy) || (paymentRequired && (!service.prepaymentNumber || checkedReceipt !== service.prepaymentNumber))
-          || !service.resultSchema && !summary.trim() && !conclusion.trim()}>Lưu kết quả</button>
-        {onCancel && <button type="button" className="secondary" disabled={Boolean(busy) || dirty} onClick={cancelOrder}
+        <button type="submit" disabled={Boolean(busy) || (correction ? reason.trim().length < 10 : paymentRequired && (!service.prepaymentNumber || checkedReceipt !== service.prepaymentNumber))
+          || !service.resultSchema && !summary.trim() && !conclusion.trim() && !correction?.original}>{correction ? 'Lưu bản đính chính' : 'Lưu kết quả'}</button>
+        {correction && <button type="button" className="secondary" disabled={Boolean(busy)} onClick={reset}>Bỏ đính chính</button>}
+        {onCancel && !correction && <button type="button" className="secondary" disabled={Boolean(busy) || dirty} onClick={cancelOrder}
           title={dirty ? 'Xóa kết quả đang nhập trước khi hủy chỉ định' : undefined}>Hủy chỉ định</button>}
       </form>}
   </article>

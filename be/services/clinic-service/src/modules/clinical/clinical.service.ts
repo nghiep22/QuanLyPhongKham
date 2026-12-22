@@ -2,7 +2,7 @@ import { HttpError } from '../../shared/http/errors.js';
 import type { ClinicPrincipal } from '../identity/index.js';
 import type {
   AmendmentInput, ClinicalNotesInput, ClinicalRepository, DiagnosisInput, EncounterStatus,
-  FinalizeResultInput, OrderServiceInput, VitalSignsInput,
+  CorrectResultInput, FinalizeResultInput, OrderServiceInput, VitalSignsInput,
 } from './clinical.types.js';
 
 function errorNumber(error: unknown): number | undefined {
@@ -52,6 +52,9 @@ function mapError(error: unknown): never {
   if (code === 53282) throw new HttpError(409, 'ENCOUNTER_BILLING_BUSY', 'Nhà thuốc hoặc thu ngân đang xử lý lượt khám này. Hãy thử lại.');
   if (code === 53283) throw new HttpError(409, 'SERVICE_ORDER_NOT_CANCELLABLE', 'Chỉ hủy được chỉ định chưa có kết quả; công khám không hủy riêng. Hãy tải lại hồ sơ.');
   if (code === 53284) throw new HttpError(409, 'SERVICE_PAID_AT_REGISTRATION', 'Dịch vụ này đã thu cùng phí tiếp nhận. Cần hoàn phí tiếp nhận trước khi hủy.');
+  if (code === 53285) throw new HttpError(409, 'SERVICE_RESULT_LOCKED', 'Chỉ đính chính được kết quả đã chốt khi lượt khám còn đang khám. Sau khi ký, bác sĩ bổ sung bằng phụ lục.');
+  if (code === 53286) throw new HttpError(409, 'SERVICE_RESULT_CHANGED', 'Kết quả đã có phiên bản mới. Tải lại để đối chiếu trước khi đính chính.');
+  if (code === 53287) throw new HttpError(403, 'SERVICE_RESULT_NOT_OWNED', 'Kỹ thuật viên chỉ đính chính kết quả do mình nhập. Hãy báo bác sĩ phụ trách.');
   if (code === 53281) throw new HttpError(422, 'SERVICE_ROOM_UNAVAILABLE', 'Phòng mặc định của dịch vụ không còn khả dụng. Liên hệ quản lý danh mục trước khi chỉ định.');
   if (code === 53271) {
     throw new HttpError(409, 'CLINICAL_SERVICE_NOT_PAID', 'Chỉ định chưa được quầy ghi nhận thanh toán.');
@@ -126,6 +129,9 @@ export class ClinicalService {
     reason: string, expectedRowVersion: string, requestId: string) {
     try { await this.repository.cancelServiceOrder(actor, encounterPublicId, servicePublicId, reason, expectedRowVersion, requestId); }
     catch (error) { mapError(error); }
+  }
+  async correctResult(actor: ClinicPrincipal, servicePublicId: string, input: CorrectResultInput, requestId: string) {
+    try { return await this.repository.correctResult(actor, servicePublicId, input, requestId); } catch (error) { mapError(error); }
   }
   async finalizeResult(actor: ClinicPrincipal, servicePublicId: string, input: FinalizeResultInput, requestId: string) {
     try { return await this.repository.finalizeResult(actor, servicePublicId, input, requestId); } catch (error) { mapError(error); }

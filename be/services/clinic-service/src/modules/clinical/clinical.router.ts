@@ -47,6 +47,7 @@ const finalize = z.object({ summary: nullableText(10_000), conclusion: nullableT
   result: z.record(z.string(), z.unknown()).nullable().optional() }).strict()
   .refine((value) => Boolean(value.summary || value.conclusion || hasMeaningfulResult(value.result)),
     'Kết quả FINAL không được để trống.');
+const correction = finalize.safeExtend({ expectedResultId: uuid, reason: z.string().trim().min(10).max(500) });
 const amendment = z.object({ reason: z.string().trim().min(10).max(1000), content: z.string().trim().min(1).max(20_000) }).strict();
 
 function validate<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -135,6 +136,9 @@ export function createClinicalRouter(auth: PrincipalAuthenticator, service: Clin
   router.post('/clinical/services/:serviceId/results/finalize', asyncRoute(async (request, response) => success(response,
     await service.finalizeResult(await actor(request, auth), validate(uuid, request.params.serviceId),
       validate(finalize, request.body), response.locals.requestId), 201)));
+  router.post('/clinical/services/:serviceId/results/correct', asyncRoute(async (request, response) => success(response,
+    await service.correctResult(await actor(request, auth), validate(uuid, request.params.serviceId),
+      validate(correction, request.body), response.locals.requestId), 201)));
   router.post('/encounters/:encounterId/complete', asyncRoute(async (request, response) => {
     const encounterId = validate(uuid, request.params.encounterId); const current = await actor(request, auth);
     await service.complete(current, encounterId, response.locals.requestId);

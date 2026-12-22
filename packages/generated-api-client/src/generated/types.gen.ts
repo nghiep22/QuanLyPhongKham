@@ -2219,6 +2219,30 @@ export type ClinicalFinalizeResultRequest = {
     } | null;
 };
 
+export type ClinicalCorrectResultRequest = {
+    /**
+     * Result version shown to the user when they started correcting.
+     */
+    expectedResultId: string;
+    reason: string;
+    summary?: string | null;
+    conclusion?: string | null;
+    result?: {
+        [key: string]: unknown;
+    } | null;
+};
+
+export type ClinicalServiceResultVersion = {
+    publicId: string;
+    version: number;
+    summary: string | null;
+    conclusion: string | null;
+    result: unknown;
+    correctionReason: string | null;
+    enteredBy: string;
+    finalizedAtUtc: string;
+};
+
 export type ClinicalAmendmentRequest = {
     reason: string;
     content: string;
@@ -2239,15 +2263,10 @@ export type ClinicalEncounterService = {
     prepaymentNumber: string | null;
     prepaidAtUtc: string | null;
     resultSchema: ClinicalResultSchema | null;
-    result: {
-        publicId: string;
-        version: number;
-        status: 'FINAL';
-        summary: string | null;
-        conclusion: string | null;
-        result: unknown;
-        finalizedAtUtc: string;
-    } | null;
+    result: (ClinicalServiceResultVersion & {
+        status: 'FINAL' | 'AMENDED';
+        previousVersions: Array<ClinicalServiceResultVersion>;
+    }) | null;
 };
 
 export type ClinicalCarePatient = {
@@ -8346,6 +8365,49 @@ export type FinalizeClinicalServiceResultResponses = {
 };
 
 export type FinalizeClinicalServiceResultResponse = FinalizeClinicalServiceResultResponses[keyof FinalizeClinicalServiceResultResponses];
+
+export type CorrectClinicalServiceResultData = {
+    body: ClinicalCorrectResultRequest;
+    path: {
+        serviceId: string;
+    };
+    query?: never;
+    url: '/api/v1/clinical/services/{serviceId}/results/correct';
+};
+
+export type CorrectClinicalServiceResultErrors = {
+    /**
+     * Request validation failed.
+     */
+    400: ApiErrorResponse;
+    /**
+     * Authentication data is missing, invalid, expired, reused, or revoked.
+     */
+    401: ApiErrorResponse;
+    /**
+     * The account is unavailable for login.
+     */
+    403: ApiErrorResponse;
+    /**
+     * The requested resource does not exist in the caller's scope.
+     */
+    404: ApiErrorResponse;
+    /**
+     * The operation conflicts with uniqueness, concurrency, or account safety rules.
+     */
+    409: ApiErrorResponse;
+};
+
+export type CorrectClinicalServiceResultError = CorrectClinicalServiceResultErrors[keyof CorrectClinicalServiceResultErrors];
+
+export type CorrectClinicalServiceResultResponses = {
+    /**
+     * New result version recorded.
+     */
+    201: ClinicalCommandResponse;
+};
+
+export type CorrectClinicalServiceResultResponse = CorrectClinicalServiceResultResponses[keyof CorrectClinicalServiceResultResponses];
 
 export type CompleteClinicalEncounterData = {
     body?: never;

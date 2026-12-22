@@ -1,5 +1,20 @@
 # Database
 
+## Đính chính kết quả dịch vụ
+
+Áp dụng sau `20261222_service_order_cancellation.sql` và trước khi chạy bản API mới, vì API đọc các cột mới. Baseline đã chứa thay đổi.
+
+```powershell
+sqlcmd -S localhost -d PrivateClinicManagement -E -C -b -I -f 65001 -i .\be\database\migrations\20261222_service_result_correction.sql
+npx tsx be/database/tests/service-result-correction.test.mts
+```
+
+- Mỗi lần đính chính thêm một phiên bản `AMENDED` kèm lý do; phiên bản cũ giữ nguyên và vẫn nằm trong nội dung ký.
+- Bác sĩ phụ trách đính chính được mọi kết quả của lượt; kỹ thuật viên chỉ đính chính kết quả do mình nhập.
+- Chỉ đính chính khi lượt đang khám. Sau khi ký, bác sĩ bổ sung bằng phụ lục.
+
+`PREVIEW_MIGRATION=1` nạp thử migration trong transaction rồi rollback. Rollback giữ cột `correction_reason` và các phiên bản đã có.
+
 ## Hủy riêng một chỉ định và hoàn tiền chỉ định
 
 Áp dụng sau `20261222_insurance_and_cancelled_prescriptions.sql`. Baseline đã chứa thay đổi.

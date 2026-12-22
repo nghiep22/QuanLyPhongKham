@@ -236,6 +236,8 @@ function structuredResultSections(item: ClinicalEncounterDetail, timeZone?: stri
         { label: 'Tóm tắt', value: result?.summary, fullWidth: true },
         { label: 'Kết luận', value: result?.conclusion, fullWidth: true, emphasis: true },
         { label: 'Thời điểm chốt', value: formatViDateTime(result?.finalizedAtUtc, timeZone) },
+        ...(result && result.version > 1 ? [{ label: 'Bản đính chính', fullWidth: true,
+          value: `Phiên bản ${result.version} · ${result.correctionReason ?? ''}` }] : []),
       ],
       ...(rows.length ? { table: { columns: [
         { key: 'name', label: 'Chỉ số' }, { key: 'value', label: 'Kết quả' }, { key: 'unit', label: 'Đơn vị' },

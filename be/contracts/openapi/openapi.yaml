@@ -3090,6 +3090,31 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/clinical/services/{serviceId}/results/correct:
+    post:
+      operationId: correctClinicalServiceResult
+      summary: Append an AMENDED result version with a reason while the encounter is still in progress
+      description: >-
+        The attending doctor may correct any result of the encounter. A technician may correct only a result they entered.
+        Earlier versions stay unchanged.
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/EncounterServiceId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ClinicalCorrectResultRequest' }
+      responses:
+        '201':
+          description: New result version recorded.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClinicalCommandResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v1/encounters/{encounterId}/complete:
     post:
       operationId: completeClinicalEncounter
@@ -8084,6 +8109,31 @@ components:
             - type: object
               additionalProperties: true
             - type: 'null'
+    ClinicalCorrectResultRequest:
+      type: object
+      required: [expectedResultId, reason]
+      properties:
+        expectedResultId: { type: string, format: uuid, description: Result version shown to the user when they started correcting. }
+        reason: { type: string, minLength: 10, maxLength: 500 }
+        summary: { type: [string, 'null'], maxLength: 10000 }
+        conclusion: { type: [string, 'null'], maxLength: 10000 }
+        result:
+          oneOf:
+            - type: object
+              additionalProperties: true
+            - type: 'null'
+    ClinicalServiceResultVersion:
+      type: object
+      required: [publicId, version, summary, conclusion, result, correctionReason, enteredBy, finalizedAtUtc]
+      properties:
+        publicId: { type: string, format: uuid }
+        version: { type: integer }
+        summary: { type: [string, 'null'] }
+        conclusion: { type: [string, 'null'] }
+        result: {}
+        correctionReason: { type: [string, 'null'] }
+        enteredBy: { type: string }
+        finalizedAtUtc: { type: string, format: date-time }
     ClinicalAmendmentRequest:
       type: object
       required: [reason, content]
@@ -8114,16 +8164,15 @@ components:
             - type: 'null'
         result:
           oneOf:
-            - type: object
-              required: [publicId, version, status, summary, conclusion, result, finalizedAtUtc]
-              properties:
-                publicId: { type: string, format: uuid }
-                version: { type: integer }
-                status: { type: string, enum: [FINAL] }
-                summary: { type: [string, 'null'] }
-                conclusion: { type: [string, 'null'] }
-                result: {}
-                finalizedAtUtc: { type: string, format: date-time }
+            - allOf:
+                - { $ref: '#/components/schemas/ClinicalServiceResultVersion' }
+                - type: object
+                  required: [status, previousVersions]
+                  properties:
+                    status: { type: string, enum: [FINAL, AMENDED] }
+                    previousVersions:
+                      type: array
+                      items: { $ref: '#/components/schemas/ClinicalServiceResultVersion' }
             - type: 'null'
     ClinicalCarePatient:
       type: object

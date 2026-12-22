@@ -77,6 +77,10 @@ export type OrderServiceInput = {
   requiresPrepayment?: boolean;
 };
 
+export type ServiceResultVersion = { publicId: string; version: number; summary: string | null; conclusion: string | null;
+  result: unknown; correctionReason: string | null; enteredBy: string; finalizedAtUtc: string };
+export type ServiceResult = ServiceResultVersion & { status: string; previousVersions: ServiceResultVersion[] };
+export type CorrectResultInput = FinalizeResultInput & { expectedResultId: string; reason: string };
 export type FinalizeResultInput = {
   summary?: string | null;
   conclusion?: string | null;
@@ -107,8 +111,7 @@ export type ClinicalEncounterDetail = ClinicalEncounterSummary & ClinicalNotesIn
     prepaymentNumber: string | null;
     prepaidAtUtc: string | null;
     resultSchema: ClinicalResultSchema | null;
-    result: null | { publicId: string; version: number; status: string; summary: string | null;
-      conclusion: string | null; result: unknown; finalizedAtUtc: string };
+    result: ServiceResult | null;
   }>;
   amendments: Array<{ publicId: string; number: number; reason: string; content: string; hash: string;
     amendedAtUtc: string; amendedBy: string }>;
@@ -191,6 +194,8 @@ export interface ClinicalRepository {
   cancelServiceOrder(actor: ClinicPrincipal, encounterPublicId: string, servicePublicId: string,
     reason: string, expectedRowVersion: string, requestId: string): Promise<void>;
   orderService(actor: ClinicPrincipal, encounterPublicId: string, input: OrderServiceInput,
+    requestId: string): Promise<ClinicalCommandResult>;
+  correctResult(actor: ClinicPrincipal, encounterServicePublicId: string, input: CorrectResultInput,
     requestId: string): Promise<ClinicalCommandResult>;
   finalizeResult(actor: ClinicPrincipal, encounterServicePublicId: string, input: FinalizeResultInput,
     requestId: string): Promise<ClinicalCommandResult>;

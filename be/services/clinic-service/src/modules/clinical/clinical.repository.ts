@@ -2,7 +2,7 @@ import { executeCommand, sql } from '../../infrastructure/database/sql-database.
 import type { ClinicPrincipal } from '../identity/index.js';
 import type {
   AmendmentInput, ClinicalCareWorkspace, ClinicalEncounterDetail, ClinicalEncounterSummary,
-  ClinicalRepository, ClinicalNotesInput, DiagnosisInput, DoctorNextQueueTicket, EncounterStatus, FinalizeResultInput,
+  ClinicalRepository, ClinicalNotesInput, DiagnosisInput, CorrectResultInput, DoctorNextQueueTicket, EncounterStatus, FinalizeResultInput, ServiceResult, ServiceResultVersion,
   OrderServiceInput, PatientClinicalRecord, PatientClinicalRecordSummary, VitalSignsInput,
 } from './clinical.types.js';
 
@@ -25,6 +25,16 @@ function summary(row: Row): ClinicalEncounterSummary {
     room: row.roomPublicId == null ? null : { publicId: String(row.roomPublicId), name: String(row.roomName), location: nullable(row.roomLocation) },
     queue: row.queueDisplayNumber == null ? null : { displayNumber: String(row.queueDisplayNumber), status: String(row.queueStatus) },
   };
+}
+
+function serviceResult(row: Row): ServiceResult | null {
+  if (row.resultPublicId == null) return null;
+  return { publicId: String(row.resultPublicId), version: Number(row.resultVersion), status: String(row.resultStatus),
+    summary: nullable(row.resultSummary), conclusion: nullable(row.resultConclusion),
+    result: row.resultJson == null ? null : JSON.parse(String(row.resultJson)) as unknown,
+    correctionReason: nullable(row.resultCorrectionReason), enteredBy: String(row.resultEnteredBy),
+    finalizedAtUtc: utc(row.resultFinalizedAtUtc),
+    previousVersions: JSON.parse(String(row.previousVersionsJson ?? '[]')) as ServiceResultVersion[] };
 }
 
 function detail(result: Awaited<ReturnType<typeof executeCommand<Row>>>): ClinicalEncounterDetail {
@@ -61,10 +71,7 @@ function detail(result: Awaited<ReturnType<typeof executeCommand<Row>>>): Clinic
       prepaymentNumber: nullable(row.prepaymentNumber), prepaidAtUtc: nullableUtc(row.prepaidAtUtc),
       resultSchema: row.resultSchemaJson == null ? null
         : JSON.parse(String(row.resultSchemaJson)) as ClinicalEncounterDetail['services'][number]['resultSchema'],
-      result: row.resultPublicId == null ? null : { publicId: String(row.resultPublicId),
-        version: Number(row.resultVersion), status: String(row.resultStatus), summary: nullable(row.resultSummary),
-        conclusion: nullable(row.resultConclusion), result: row.resultJson == null ? null : JSON.parse(String(row.resultJson)) as unknown,
-        finalizedAtUtc: utc(row.resultFinalizedAtUtc) } })),
+      result: serviceResult(row) })),
     amendments: (sets[4] ?? []).map((row) => ({ publicId: String(row.publicId), number: Number(row.number),
       reason: String(row.reason), content: String(row.content), hash: hex(row.hash), amendedAtUtc: utc(row.amendedAtUtc),
       amendedBy: String(row.amendedBy) })),
@@ -146,7 +153,7 @@ export class SqlClinicalRepository implements ClinicalRepository {
         destinationRoom: r.destinationRoomPublicId == null ? null : { publicId: String(r.destinationRoomPublicId),
           name: String(r.destinationRoomName), location: nullable(r.destinationRoomLocation) },
         requiresPrepayment: Boolean(r.requiresPrepayment), prepaymentNumber: nullable(r.prepaymentNumber), prepaidAtUtc: nullableUtc(r.prepaidAtUtc),
-        resultSchema: r.resultSchemaJson == null ? null : JSON.parse(String(r.resultSchemaJson)), result: null,
+        resultSchema: r.resultSchemaJson == null ? null : JSON.parse(String(r.resultSchemaJson)), result: serviceResult(r),
         encounterCode: String(r.encounterCode), patientCode: String(r.patientCode), patientName: String(r.patientName),
         dateOfBirth: dateOnly(r.dateOfBirth), gender: String(r.gender), roomName: nullable(r.roomName), displayNumber: nullable(r.displayNumber) })),
     };
@@ -254,6 +261,17 @@ export class SqlClinicalRepository implements ClinicalRepository {
       { name: 'requires_prepayment', type: sql.Bit, value: input.requiresPrepayment ?? false },
       outId('encounter_service_public_id')], context(actor, requestId));
     return { publicId: String(result.output.encounter_service_public_id) };
+  }
+  async correctResult(actor: ClinicPrincipal, encounterServicePublicId: string, input: CorrectResultInput, requestId: string) {
+    const result = await executeCommand('dbo.sp_clinic_correct_service_result', [actorParam(actor),
+      { name: 'encounter_service_public_id', type: sql.UniqueIdentifier, value: encounterServicePublicId },
+      { name: 'expected_result_public_id', type: sql.UniqueIdentifier, value: input.expectedResultId },
+      { name: 'reason', type: sql.NVarChar(500), value: input.reason },
+      { name: 'summary', type: sql.NVarChar(sql.MAX), value: input.summary ?? null },
+      { name: 'conclusion', type: sql.NVarChar(sql.MAX), value: input.conclusion ?? null },
+      { name: 'result_json', type: sql.NVarChar(sql.MAX), value: input.result == null ? null : JSON.stringify(input.result) },
+      outId('service_result_public_id')], context(actor, requestId));
+    return { publicId: String(result.output.service_result_public_id) };
   }
   async finalizeResult(actor: ClinicPrincipal, encounterServicePublicId: string, input: FinalizeResultInput, requestId: string) {
     const result = await executeCommand('dbo.sp_clinic_finalize_service_result', [actorParam(actor),

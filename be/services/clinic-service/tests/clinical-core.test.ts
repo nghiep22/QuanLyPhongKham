@@ -117,6 +117,7 @@ class MemoryClinical implements ClinicalRepository {
   orderService(_actor: ClinicPrincipal, _id: string, _input: OrderServiceInput) {
     return Promise.resolve({ publicId: randomUUID() });
   }
+  correctResult() { return Promise.resolve({ publicId: randomUUID() }); }
   finalizeResult(_actor: ClinicPrincipal, _id: string, _input: FinalizeResultInput) {
     if (this.finalizeError != null) return Promise.reject({ number: this.finalizeError });
     return Promise.resolve({ publicId: randomUUID() });
@@ -277,6 +278,26 @@ describe('clinical core API', () => {
       .set(auth).set('If-Match', '"AAAAAAAAAAE="').send({ code: 'R51', name: 'Headache', reason: 'Correction with explanation' });
     expect(response.status).toBe(status);
   });
+
+  it('validates and forwards a result correction', async () => {
+    const correct = vi.spyOn(repository, 'correctResult'); const serviceId = randomUUID();
+    const url = `/api/v1/clinical/services/${serviceId}/results/correct`; const server = app(repository);
+    const body = { expectedResultId: randomUUID(), reason: 'Nhập nhầm mẫu bệnh phẩm', summary: 'Kết quả đúng' };
+    for (const invalid of [{ ...body, reason: 'ngắn' }, { ...body, summary: ' ' }, { reason: body.reason, summary: body.summary }])
+      expect((await request(server).post(url).set(auth).send(invalid)).status).toBe(400);
+    expect(correct).not.toHaveBeenCalled();
+    expect((await request(server).post(url).set(auth).send(body)).status).toBe(201);
+    expect(correct).toHaveBeenCalledWith(principal, serviceId, expect.objectContaining(body), expect.any(String));
+  });
+
+  it.each([[53285, 409, 'SERVICE_RESULT_LOCKED'], [53286, 409, 'SERVICE_RESULT_CHANGED'], [53287, 403, 'SERVICE_RESULT_NOT_OWNED'],
+    [53259, 403, 'CLINICAL_FORBIDDEN'], [53267, 400, 'CLINICAL_RESULT_SCHEMA_MISMATCH']])(
+    'maps result correction SQL rejection %i', async (number, status, code) => {
+      vi.spyOn(repository, 'correctResult').mockRejectedValueOnce({ number });
+      const response = await request(app(repository)).post(`/api/v1/clinical/services/${randomUUID()}/results/correct`).set(auth)
+        .send({ expectedResultId: randomUUID(), reason: 'Nhập nhầm mẫu bệnh phẩm', conclusion: 'Bình thường' });
+      expect(response.status).toBe(status); expect(response.body.error.code).toBe(code);
+    });
 
   it('requires a reason and If-Match before cancelling one service order', async () => {
     const cancel = vi.spyOn(repository, 'cancelServiceOrder'); const serviceId = randomUUID();

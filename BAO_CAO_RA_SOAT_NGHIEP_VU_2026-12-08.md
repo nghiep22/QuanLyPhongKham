@@ -190,4 +190,5 @@ Truy vấn kiểm chứng trực tiếp định nghĩa procedure trong SQL khôn
 
 - NV-02, NV-05: hai migration ngày 08/12 đã áp dụng trên database local, test SQL đạt. Chưa nghiệm thu trên giao diện.
 - NV-01: đã có mã hủy từng chỉ định (màn khám) và hoàn tiền chỉ định đã hủy (Thu ngân). Migration `20261222_service_order_cancellation.sql` đã áp dụng trên database local, test SQL đạt. Giao diện đã thử với phản hồi giả lập và ca bị từ chối; chưa hủy, hoàn một chỉ định thật từ đầu đến cuối.
-- Còn mở: NV-03, NV-04, NV-07–10.
+- NV-03: đã có mã đính chính kết quả bằng phiên bản mới kèm lý do. Migration `20261222_service_result_correction.sql` đã áp dụng trên database local, test SQL đạt. Giao diện bác sĩ và kỹ thuật viên đã thử với kết quả giả lập và ca bị từ chối; chưa đính chính một kết quả thật từ đầu đến cuối.
+- Còn mở: NV-04, NV-07–10.

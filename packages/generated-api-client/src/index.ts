@@ -603,6 +603,11 @@ export function createApiClient(options: ApiClientOptions) {
           `/api/v1/encounters/${encodeURIComponent(encounterId)}/services`,
           { method: 'POST', body: JSON.stringify(body) },
         ),
+      correctResult: (serviceId: string, body: import('@clinic/generated-api-types').ClinicalCorrectResultRequest) =>
+        request<import('@clinic/generated-api-types').ClinicalCommandResponse>(
+          `/api/v1/clinical/services/${encodeURIComponent(serviceId)}/results/correct`,
+          { method: 'POST', body: JSON.stringify(body) },
+        ),
       finalizeResult: (serviceId: string, body: import('@clinic/generated-api-types').ClinicalFinalizeResultRequest) =>
         request<import('@clinic/generated-api-types').ClinicalCommandResponse>(
           `/api/v1/clinical/services/${encodeURIComponent(serviceId)}/results/finalize`,

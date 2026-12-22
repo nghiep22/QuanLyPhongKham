@@ -55,6 +55,7 @@ export function ClinicalCarePage() {
   if (!data) return null
   const nursing = data.role === 'NURSE'
   const entries = nursing ? data.patients : data.services
+  const waiting = nursing ? entries.length : data.services.filter((item) => item.status !== 'COMPLETED').length
   const selected = entries.find((item) => item.publicId === selectedId)
   const choose = (id: string) => {
     if (busy || (dirty.current && !window.confirm('Có nội dung chưa lưu. Bỏ nội dung và chuyển phiếu?'))) return
@@ -66,12 +67,13 @@ export function ClinicalCarePage() {
     {error && <p className="form-error" role="alert">{error}</p>}
     {notice && <p className="form-success" role="status">{notice}</p>}
     <div className="clinical-workspace"><CollapsiblePanel title={nursing ? 'Lượt đang chăm sóc' : 'Chỉ định cần xử lý'}
-      detail={`${entries.length} phiếu`} scrollable className="compact-list-panel">
+      detail={`${waiting} phiếu`} scrollable className="compact-list-panel">
       {!entries.length && <p>Chưa có công việc đang mở tại chi nhánh.</p>}
       {entries.map((item) => <button type="button" className="secondary clinical-list-item" key={item.publicId}
         aria-pressed={selected?.publicId === item.publicId} disabled={Boolean(busy)} onClick={() => choose(item.publicId)}>
         <strong>{item.displayNumber} · {item.patientName}</strong><span>{item.patientCode} · {item.dateOfBirth}</span>
         <span>{'name' in item ? `${item.code} · ${item.name}` : item.code} · {item.roomName}</span>
+        {!nursing && item.status === 'COMPLETED' && <span>Đã trả kết quả</span>}
       </button>)}</CollapsiblePanel>
       <section className="panel">{!selected ? <p>Chọn một phiếu để kiểm tra thông tin và ghi nhận kết quả.</p> : <>
         <h2>{selected.patientName}</h2><p>{selected.patientCode} · Ngày sinh {selected.dateOfBirth} · {selected.gender}</p>

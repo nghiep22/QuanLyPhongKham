@@ -38,7 +38,7 @@ function errorMessage(error: unknown) {
   if (error.code === 'CLINICAL_QUEUE_STATE_CONFLICT') return 'Số đã đổi trạng thái. Hãy tải lại hàng chờ.'
   if (error.code === 'CLINICAL_VERSION_CONFLICT') return 'Nội dung khám đã đổi ở phiên khác. Đối chiếu bản mới trước khi lưu.'
   if (['CLINICAL_PRIMARY_DIAGNOSIS_REQUIRED', 'CLINICAL_SERVICES_INCOMPLETE', 'CLINICAL_DRAFT_PRESCRIPTION',
-    'ENCOUNTER_BILLING_BUSY', 'SERVICE_ORDER_NOT_CANCELLABLE', 'SERVICE_PAID_AT_REGISTRATION'].includes(error.code)) return error.message
+    'ENCOUNTER_BILLING_BUSY', 'SERVICE_ORDER_NOT_CANCELLABLE', 'SERVICE_PAID_AT_REGISTRATION', 'SERVICE_RESULT_LOCKED', 'SERVICE_RESULT_CHANGED'].includes(error.code)) return error.message
   if (error.status === 409) return 'Trạng thái hồ sơ vừa thay đổi hoặc còn công việc chưa hoàn tất. Hãy tải lại.'
   return error.message
 }
