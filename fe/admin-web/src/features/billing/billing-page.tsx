@@ -305,7 +305,7 @@ export function BillingPage() {
               className={`clinical-list-item ${selectedId === entry.publicId ? 'selected' : ''}`}
               disabled={Boolean(busy) || reconciling} onClick={() => selectInvoice(entry.publicId)}><span className="status">{entry.status}</span>
               <strong>{entry.patientName}</strong><small>{entry.number} · {entry.encounterCode}</small>
-              <small>Còn thu {money(entry.balanceDue)}</small></button>)}
+              <small>{entry.status === 'DRAFT' ? 'Tạm tính' : 'Còn thu'} {money(entry.balanceDue)}</small></button>)}
             {!data.invoices.length && <p>{listQuery ? 'Không có hóa đơn nào khớp từ khóa.' : 'Chưa có hóa đơn tại chi nhánh.'}</p>}</CollapsiblePanel>
             <div className="clinical-detail">{!selectedId ? <section className="panel page-state">Chọn hóa đơn để thao tác.</section>
               : invoice.isLoading ? <section className="panel page-state">Đang tải hóa đơn…</section>

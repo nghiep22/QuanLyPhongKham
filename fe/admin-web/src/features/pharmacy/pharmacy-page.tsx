@@ -2,6 +2,7 @@ import { usePendingOperations } from '../../shared/api/use-pending-operations'
 import { PendingOperationPanel } from '../../shared/ui/pending-operation-panel'
 import { useWorkingBranch } from '../../shared/use-working-branch'
 import { ApiClientError } from '@clinic/generated-api-client'
+import { medicineDirections } from '@clinic/patient-appointments'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -361,8 +362,8 @@ export function PharmacyPage() {
                         Dị ứng thuốc: {rx.drugAllergies.map((allergy) => `${allergy.allergenName} (${allergy.severity})`).join(', ')}</div>}
                       {rx.items.map((item) => <article className="clinical-record" key={item.publicId}>
                         <strong>{item.medicineName} · {item.strength}</strong>
-                        <p>Liều: {item.dose} · Cách dùng: {item.frequency}, {item.usageInstruction}
-                          {' · '}Số lượng: {amount(item.prescribedQuantity)} {data.medicines.find((medicine) =>
+                        {medicineDirections(item).map((line) => <p key={line}>{line}</p>)}
+                        <p>Số lượng: {amount(item.prescribedQuantity)} {data.medicines.find((medicine) =>
                             medicine.publicId === item.medicinePublicId)?.baseUnit ?? ''}</p>
                       </article>)}
                       {!rx.items.length && <p>Đơn chưa có thuốc.</p>}
@@ -435,11 +436,15 @@ export function PharmacyPage() {
                       {rx.dispensedItems.map((line) => { const returned = Number(line.returnedQuantity)
                         const held = Math.round((Number(line.quantity) - returned) * 1000) / 1000
                         const handedOver = Boolean(rx.dispensations.find((session) => session.publicId === line.dispensationPublicId)?.handedOverAtUtc)
+                        const item = rx.items.find((entry) => entry.publicId === line.prescriptionItemPublicId)
+                        const medicineName = item ? `${item.medicineName} · ${item.strength}` : 'Thuốc không còn trong đơn'
+                        const unit = data.medicines.find((medicine) => medicine.publicId === item?.medicinePublicId)?.baseUnit ?? ''
                         return <article className="clinical-record" key={line.publicId}>
-                        <strong>Lô {line.batchNumber} · {amount(line.quantity)} × {amount(line.unitPrice)} ₫</strong>
+                        <strong>{medicineName}</strong>
+                        <p>Lô {line.batchNumber} · {amount(line.quantity)} {unit} × {amount(line.unitPrice)} ₫</p>
                         <p>{line.reversed ? 'Đã đảo' : handedOver ? 'Đã giao cho bệnh nhân' : 'Đang hiệu lực'}{returned > 0 && ` · Đã trả lại ${amount(returned)}`}</p>
                         {line.allergyOverrideReason && <small>Đã xác nhận dị ứng lúc cấp: {line.allergyOverrideReason}</small>}
-                        {canDispense && user && handedOver && held > 0 && <MedicineReturnForm itemId={line.publicId} userId={user.publicId} held={held}
+                        {canDispense && user && handedOver && held > 0 && <MedicineReturnForm itemId={line.publicId} medicineName={medicineName} unit={unit} userId={user.publicId} held={held}
                           quarantineId={quarantineId} busy={Boolean(busy)} run={run} reload={() => prescription.refetch({ throwOnError: true })} />}
                         {canDispense && !line.reversed && !handedOver && <div className="action-row">
                           <button type="button" className="secondary" disabled={Boolean(busy)}

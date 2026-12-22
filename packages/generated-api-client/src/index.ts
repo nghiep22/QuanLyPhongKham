@@ -30,7 +30,7 @@ export function createApiClient(options: ApiClientOptions) {
       throw new ApiClientError(
         response.status,
         body?.error?.code ?? 'HTTP_ERROR',
-        body?.error?.message ?? `API request failed with status ${response.status}`,
+        body?.error?.message ?? `Hệ thống báo lỗi (mã ${response.status}).`,
         body?.requestId ?? response.headers.get('x-request-id') ?? undefined,
       );
     }
@@ -883,7 +883,7 @@ export function createApiClient(options: ApiClientOptions) {
 
 export class ApiNetworkError extends Error {
   constructor(cause: unknown) {
-    super('The API could not be reached.', { cause });
+    super('Không nhận được phản hồi từ máy chủ. Kiểm tra kết nối mạng.', { cause });
     this.name = 'ApiNetworkError';
   }
 }

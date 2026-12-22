@@ -1,22 +1,17 @@
 import { ApiClientError } from '@clinic/generated-api-client'
 import type { ServiceRefundRequest } from '@clinic/generated-api-types'
 import { useQueryClient, type UseQueryResult } from '@tanstack/react-query'
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { clearPendingOperation, executeIdempotent, hasPendingOperation } from '../../shared/api/idempotent-operation'
 import { CollapsiblePanel } from '../../shared/ui/collapsible-panel'
 import { usePaymentConfirmation } from '../../shared/use-payment-confirmation'
+import { isWaiting, money, refundOutcome, type RefundRow } from './refund-outcome'
 
 export type RefundBody = ServiceRefundRequest
 type Method = RefundBody['method']
-/** `key` identifies one refundable state: it must change once that refund has been recorded. */
-export type RefundRow = {
-  key: string; publicId: string; patientName: string; patientCode: string; subject: string; summary: string; detail: string
-  paymentNumber: string; paymentMethod: Method; refundableAmount: string; refundNumber: string | null
-}
 const methodLabels: Record<Method, string> = {
   CASH: 'Tiền mặt', CARD: 'Thẻ', BANK_TRANSFER: 'Chuyển khoản', EWALLET: 'Ví điện tử', OTHER: 'Khác',
 }
-export const money = (value: string | number) => `${Number(value).toLocaleString('vi-VN')} ₫`
 
 export function RefundPanel({ title, emptyText, scopePrefix, codePrefix, branchId, query, submitRefund }: {
   title: string; emptyText: string; scopePrefix: string; codePrefix: string; branchId: string
@@ -24,7 +19,7 @@ export function RefundPanel({ title, emptyText, scopePrefix, codePrefix, branchI
   submitRefund: (publicId: string, body: RefundBody, idempotencyKey: string) => Promise<unknown>
 }) {
   const client = useQueryClient()
-  const [selectedKey, setSelectedKey] = useState('')
+  const [chosen, setChosen] = useState<RefundRow | null>(null)
   const [method, setMethod] = useState<Method>('CASH')
   const [transactionId, setTransactionId] = useState('')
   const [reason, setReason] = useState('')
@@ -32,17 +27,21 @@ export function RefundPanel({ title, emptyText, scopePrefix, codePrefix, branchI
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const rows = query.data ?? []
-  const waiting = rows.filter((row) => Number(row.refundableAmount) > 0)
-  const selected = waiting.find((row) => row.key === selectedKey)
+  const waiting = rows.filter(isWaiting)
+  const selected = waiting.find((row) => row.key === chosen?.key)
+  // The list refreshes by itself, so a refund with an unclear result can be settled while its form is open.
+  const outcome = chosen && query.data && !busy ? refundOutcome(chosen, query.data) : null
+  const settled = outcome !== null
   const [confirmed, setConfirmed] = usePaymentConfirmation(selected ? {
     branchId, subjectId: selected.publicId, patientId: selected.patientCode, serviceId: selected.publicId,
     amount: selected.refundableAmount, method, externalTransactionId: `${transactionId}|REFUND:${reason}`,
   } : null)
-  const scope = `${scopePrefix}:${selectedKey}`
+  const scope = `${scopePrefix}:${chosen?.key ?? ''}`
   const pending = Boolean(selected && hasPendingOperation(scope))
+  useEffect(() => { if (settled && hasPendingOperation(scope)) clearPendingOperation(scope) }, [settled, scope])
   const isRejection = (cause: unknown) => cause instanceof ApiClientError && cause.code.startsWith(codePrefix)
   const choose = (row: RefundRow) => {
-    setSelectedKey(row.key); setMethod(row.paymentMethod); setTransactionId(''); setReason('')
+    setChosen(row); setMethod(row.paymentMethod); setTransactionId(''); setReason('')
     setConfirmed(false); setError(''); setNotice('')
   }
   const reconcile = async () => {
@@ -50,12 +49,7 @@ export function RefundPanel({ title, emptyText, scopePrefix, codePrefix, branchI
     setBusy(true); setError(''); setNotice('')
     try {
       const latest = await query.refetch({ throwOnError: true })
-      const row = latest.data?.find((item) => item.key === selectedKey)
-      if (latest.data && (!row || Number(row.refundableAmount) <= 0)) {
-        clearPendingOperation(scope); setSelectedKey('')
-        setNotice(row?.refundNumber ? `Đã đối chiếu: khoản này đã hoàn theo phiếu ${row.refundNumber}.`
-          : 'Đã đối chiếu: khoản này không còn chờ hoàn.')
-      } else setNotice('Hệ thống chưa ghi nhận khoản hoàn. Giữ nguyên thông tin rồi gửi lại cùng giao dịch.')
+      if (chosen && latest.data && refundOutcome(chosen, latest.data) === null) setNotice('Hệ thống chưa ghi nhận khoản hoàn. Giữ nguyên thông tin rồi gửi lại cùng giao dịch.')
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Không tải được trạng thái mới.') }
     finally { setBusy(false) }
   }
@@ -68,7 +62,7 @@ export function RefundPanel({ title, emptyText, scopePrefix, codePrefix, branchI
     try {
       await executeIdempotent(scope, body, (key) => submitRefund(selected.publicId, body, key), undefined, isRejection)
       setNotice(`Đã ghi nhận hoàn ${money(selected.refundableAmount)} cho ${selected.patientName}.`)
-      setSelectedKey('')
+      setChosen(null)
       await Promise.all([query.refetch(), client.invalidateQueries({ queryKey: ['billing-workspace', branchId] }),
         client.invalidateQueries({ queryKey: ['billing-invoice'] })])
     } catch (cause) {
@@ -79,9 +73,9 @@ export function RefundPanel({ title, emptyText, scopePrefix, codePrefix, branchI
   }
 
   return <CollapsiblePanel title={title}
-    detail={`${waiting.length} chờ hoàn`} defaultOpen={waiting.length > 0 || Boolean(notice)} scrollable={!selected}>
-    {notice && <div className="form-success" role="status">{notice}</div>}
-    {error && <div className="form-error" role="alert">{error}</div>}
+    detail={`${waiting.length} chờ hoàn`} defaultOpen={waiting.length > 0 || Boolean(notice) || settled} scrollable={!selected}>
+    {(outcome ?? notice) && <div className="form-success" role="status">{outcome ?? notice}</div>}
+    {error && !settled && <div className="form-error" role="alert">{error}</div>}
     {query.isPending ? <p>Đang tải khoản chờ hoàn…</p> : query.isError
       ? <div className="form-error" role="alert">Không tải được khoản chờ hoàn.
         <button type="button" className="secondary" onClick={() => void query.refetch()}>Thử lại</button></div>
@@ -109,7 +103,7 @@ export function RefundPanel({ title, emptyText, scopePrefix, codePrefix, branchI
         <div className="action-row"><button type="submit" disabled={!confirmed || reason.trim().length < 10}>
           {busy ? 'Đang ghi nhận…' : 'Ghi nhận đã hoàn tiền'}</button>
           {pending && <button type="button" className="secondary" onClick={() => void reconcile()}>Tải lại để đối chiếu</button>}
-          <button type="button" className="secondary" onClick={() => setSelectedKey('')}>Đóng</button></div>
+          <button type="button" className="secondary" onClick={() => setChosen(null)}>Đóng</button></div>
       </fieldset></form>}
   </CollapsiblePanel>
 }

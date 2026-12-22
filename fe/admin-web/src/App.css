@@ -501,6 +501,16 @@ header { display: flex; align-items: center; justify-content: space-between; gap
 .clinical-view-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
 .clinical-view-tabs button { width: auto; padding: 8px 10px; font-size: 12px; }
 .clinical-workspace { display: grid; grid-template-columns: minmax(290px, .65fr) minmax(520px, 1.35fr); gap: 20px; align-items: start; }
+/* The sidebar stays visible above 900px, so these layouts must fit what is left of the window. */
+@media (max-width: 1220px) {
+  .clinical-workspace { grid-template-columns: minmax(220px, .5fr) minmax(0, 1fr); gap: 16px; }
+  .staff-workspace, .schedule-workspace { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 1120px) {
+  .patient-search-bar, .appointment-toolbar, .reception-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .patient-workspace { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 1000px) { .clinical-workspace { grid-template-columns: minmax(0, 1fr); } }
 .clinical-list-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
 .summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 18px 0; }
 .summary-grid > div { display: grid; gap: 5px; padding: 12px; border-radius: 10px; background: #eef5f7; }

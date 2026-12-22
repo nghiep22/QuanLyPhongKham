@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { apiClient } from '../../shared/api/client'
-import { RefundPanel, money, type RefundRow } from './refund-panel'
+import { money, type RefundRow } from './refund-outcome'
+import { RefundPanel } from './refund-panel'
 
 export function ServiceRefundPanel({ branchId, userId }: { branchId: string; userId: string }) {
   const query = useQuery({ queryKey: ['service-refunds', branchId], refetchInterval: 10_000,

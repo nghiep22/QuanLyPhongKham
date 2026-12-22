@@ -7,7 +7,8 @@ export const prescriptionStatusLabels: Record<PatientPrescription['status'], str
   EXPIRED: 'Đơn đã hết hiệu lực', CANCELLED: 'Đã hủy',
 };
 
-export function medicineDirections(item: Item): string[] {
+export function medicineDirections(item: Pick<Item,
+  'dose' | 'frequency' | 'durationDays' | 'timingInstruction' | 'usageInstruction'>): string[] {
   return [`Liều dùng: ${item.dose} · ${item.frequency}${item.durationDays ? ` · ${item.durationDays} ngày` : ''}`,
     ...(item.timingInstruction ? [`Thời điểm: ${item.timingInstruction}`] : []),
     `Cách dùng: ${item.usageInstruction}`];
